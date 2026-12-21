@@ -109,6 +109,19 @@
 - **Note on scenario labels:** Do NOT describe scenario types as causal (e.g., `delayed_delivery` has lower mean risk than `normal` in the data). Describe `scenario_labels` solely as an internal consistency check.
 - **Note on Stage 3 risk terminology:** Always call Stage 3 risk **"unmitigated risk"** (no new orders, transfers, or promotions during horizon).
 
+### Stage 5 — Grounded Policy RAG, Tool Layer & Human Approval (`2026-12-21`)
+- **Zero modifications to frozen Stage 4 files** (`opt_config.py`, `engine.py`, `evaluate.py`, and all saved Stage 4 results untouched — verified empty `git diff`).
+- Created 6 short **synthetic** policy documents under `policies/` matching **all 12** `policy_parameters.csv` entries verbatim:
+  - `policies/purchasing_policy.md` (`baseline_sS` default, `proposed_heuristic` labelled alternative — never claimed better)
+  - `policies/transfer_policy.md`, `policies/promotion_policy.md`, `policies/cold_chain_policy.md`, `policies/expiry_policy.md`, `policies/escalation_policy.md`
+- Created `.env.example` (optional empty env vars only; no API keys in code; no heavy deps installed).
+- Created `src/agent/` package:
+  - `src/agent/rag.py`: offline TF-IDF section-level retriever (`scikit-learn`, already installed), returns `doc_name`, `section`, `text`, `score`, plus untrusted-data prompt-injection flagging and relevance abstention threshold (`0.14`).
+  - `src/agent/baseline_adapter.py`: non-destructive adapter generating **`28` validated Pydantic day-0 `Recommendation` objects** for the default `baseline_sS` policy (`data/processed/recommendations_baseline_sS_v2.csv` + SQLite table `recommendations_baseline_sS_v2`).
+  - `src/agent/tools.py`: `get_stockout_risk` (unmitigated risk), `get_recommendations` (defaults to `baseline_sS`), `search_policy`, human-only `approve_recommendation` / `reject_recommendation` (`proposed -> approved|rejected`, blocks `actor_type != 'human'`), simulated `execute_recommendation` gate (`PermissionError` unless `approved`), and immutable SQLite `approval_audit_log` (`who`, `when`, `what`, `reason`).
+  - `src/agent/assistant.py`: `MockOfflineLLMClient` + `KitchenIQAssistant` enforcing citations, verbatim tool numbers, safe abstention on unanswerable queries, prompt-injection defence, and refusal of chat approval commands.
+- Created `tests/test_agent_rag.py` — full suite **`pytest -v tests/`: `32/32` passed in `23.30s`** (all 12 policy numbers verified, unapproved/rejected execution blocked, LLM approval blocked, audit log verified, unanswerable refused, prompt injection ignored, default policy = `baseline_sS`, grounded citations & verbatim numbers).
+
 ## Observed Metrics (Upstream Models — Unchanged, Read-Only)
 - **Validation 1-step (Oct–Nov 2025, `n=6,974` active):** coverage `80.01%`, mean width `22.35`, below `9.41%`, above `10.58%`, symmetric padding `0.22929`.
 - **Retrospective Test 1-step (Dec 2025, `n=3,413` active):** `point` WAPE `17.70%` (MAE `7.69`, Bias `-1.56`), `p50` WAPE `17.77%` (MAE `7.72`, Bias `-2.14`); calibrated coverage `78.32%`, below `8.26%`, above `13.42%`. *(uses realized weather, so results are optimistic)*
@@ -137,5 +150,4 @@
 - None.
 
 ## Remaining Tasks
-- Stage 5+: Policy documents & grounded RAG layer aligned to `policy_parameters`, agent/tool layer with explicit human-in-the-loop approval gates (no consequential action runs without approval), and dashboard/UI.
-- Awaiting user instruction (`"continue"`).
+- Optional Stage 6: Read-only dashboard/UI (showing `baseline_sS` default, unmitigated risk, human approval buttons, audit log, and explicit synthetic/historical/realized-weather banners) or optional live env-var LLM provider integration.
