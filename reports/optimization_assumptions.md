@@ -8,7 +8,7 @@
 > - **Unmitigated risk terminology:** Stage 3 stock-out risk is **unmitigated risk** (no new orders, transfers, or promotions during the 7-day horizon).
 > - **Governance:** Every recommendation is a validated Pydantic object with **`status = "proposed"`**. **No action was executed.**
 > - **Frozen configuration:** `src/optimization/opt_config.py` was committed at **`3b9a1da`** (`2026-12-21 11:55:57 +0530`) **before** writing or running the engine. Zero parameters were changed after seeing results.
-> - **Post-Stage-4 evaluation accounting update:** End-of-horizon salvage credit for usable, unexpired ending stock (valued at `default_unit_cost`, applied identically to all 3 policies including initial inventory) was **added in `src/optimization/evaluate.py` AFTER seeing the initial Stage 4 results**. `opt_config.py`, `engine.py`, and all recommendations were **not** changed. Both old (no salvage) and new (with salvage) totals are reported side by side below.
+> - **Post-Stage-4 evaluation accounting updates:** Both (a) end-of-horizon **on-hand salvage credit** for usable, unexpired ending stock, and (b) end-of-horizon **in-transit credit** for stock ordered but not yet received (excluding cancelled/failed orders and items that would be expired on arrival), each valued at `default_unit_cost` identically across all 3 policies including initial inventory, were **added in `src/optimization/evaluate.py` AFTER seeing Stage 4 results**. `opt_config.py`, `engine.py`, and all recommendations were **not** changed. All three totals are reported side by side below.
 
 ---
 
@@ -34,44 +34,45 @@
 - **Feasibility breakdown (`620` origin-outlet-ingredient cases):** `258` `no_shortage`, `282` `resolved_by_po`, `74` `not_preventable`, `4` `resolved_by_both`, `2` `resolved_by_transfer`.
 - **Unmitigated vs mitigated mean MC stock-out probability:** `0.5883` (`do_nothing` unmitigated) → `0.2317` (`baseline_sS`) → **`0.2261`** (`proposed_heuristic`).
 
-### Primary Evaluation: Realized Planning-Week Demand (CRN Supplier Draws — Old vs New Accounting)
-| Policy | SO Freq (%) | Unmet Qty | SL (%) | Holding | Procurement | Transfer | Waste Qty | Waste Cost | Penalty | Ending Unexp Qty | Salvage Credit | **Total (No Salvage)** | **Total (With Salvage)** |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `do_nothing` | `61.33` | `10,392.60` | `66.53` | `41,210.08` | `0.00` | `0.00` | `440.16` | `45,848.54` | `7,132,073.10` | `3,448.87` | `470,891.59` | `7,219,131.72` | `6,748,240.13` |
-| `baseline_sS` | **`23.59`** | **`2,660.31`** | **`91.43`** | `77,084.39` | `4,711,619.34` | `0.00` | **`440.21`** | **`45,851.39`** | **`1,892,086.20`** | `16,211.80` | `2,347,989.31` | `6,726,641.32` | `4,378,652.01` |
-| `proposed_heuristic` | `24.74` | `2,799.66` | `90.98` | `95,944.89` | `2,644,456.34` | `1,961.63` | `774.12` | `66,554.05` | `1,902,954.56` | `11,114.33` | `1,621,332.82` | **`4,711,871.47`** | **`3,090,538.65`** |
+### Primary Evaluation: Realized Planning-Week Demand (CRN — Three Totals Side by Side)
+| Policy | SL% | Waste Qty | Ending Unexp Qty | Salvage Credit | In-Transit Qty | In-Transit Credit | **No Salvage** | **On-Hand Salvage** | **On-Hand + In-Transit** |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `do_nothing` | `66.53` | `440.16` | `3,448.87` | `470,891.59` | `454.18` | `108,958.93` | `7,219,131.72` | `6,748,240.13` | `6,639,281.21` |
+| **`baseline_sS`** | **`91.43`** | **`440.21`** | `16,211.80` | `2,347,989.31` | **`9,205.64`** | **`1,574,626.75`** | `6,726,641.32` | `4,378,652.01` | **`2,804,025.26`** |
+| `proposed_heuristic` | `90.98` | `774.12` | `11,114.33` | `1,621,332.82` | `762.32` | `156,700.56` | **`4,711,871.47`** | **`3,090,538.65`** | `2,933,838.09` |
 
-### Secondary Evaluation: Monte Carlo Demand Paths (`n_sims=500`, CRN — Old vs New Accounting)
-| Policy | SO Freq (%) | Unmet Qty | SL (%) | Holding | Procurement | Transfer | Waste Qty | Waste Cost | Penalty | Ending Unexp Qty | Salvage Credit | **Total (No Salvage)** | **Total (With Salvage)** |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `do_nothing` | `58.83` | `10,053.00` | `66.96` | `42,363.77` | `0.00` | `0.00` | `474.34` | `52,484.39` | `6,873,699.79` | `3,692.53` | `499,328.71` | `6,968,547.95` | `6,469,219.24` |
-| `baseline_sS` | `23.17` | **`2,623.62`** | **`91.38`** | `77,675.56` | `4,635,980.00` | `0.00` | **`474.50`** | **`52,494.78`** | `1,850,693.89` | `16,279.37` | `2,385,329.25` | `6,616,844.23` | `4,231,514.98` |
-| `proposed_heuristic` | **`22.61`** | `2,720.86` | `91.06` | `97,596.27` | `2,644,456.34` | `1,961.63` | `819.37` | `73,876.53` | **`1,841,093.14`** | `11,607.72` | `1,702,578.50` | **`4,658,983.91`** | **`2,956,405.41`** |
+### Secondary Evaluation: Monte Carlo Demand Paths (`n_sims=500`, CRN — Three Totals Side by Side)
+| Policy | SL% | Waste Qty | Ending Unexp Qty | Salvage Credit | In-Transit Qty | In-Transit Credit | **No Salvage** | **On-Hand Salvage** | **On-Hand + In-Transit** |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `do_nothing` | `66.96` | `474.34` | `3,692.53` | `499,328.71` | `454.18` | `108,958.93` | `6,968,547.95` | `6,469,219.24` | `6,360,260.31` |
+| **`baseline_sS`** | **`91.38`** | **`474.50`** | `16,279.37` | `2,385,329.25` | **`9,375.88`** | **`1,546,097.65`** | `6,616,844.23` | `4,231,514.98` | **`2,685,417.33`** |
+| `proposed_heuristic` | `91.06` | `819.37` | `11,607.72` | `1,702,578.50` | `762.32` | `156,700.56` | **`4,658,983.91`** | **`2,956,405.41`** | `2,799,704.86` |
 
-> **Honest Interpretation & Two Remaining Accounting Observations:**
-> 1. **Operational tie/edge to `baseline_sS`:** On realized demand service level (`91.43%` vs `90.98%`), unmet qty (`2,660` vs `2,800`), and expiry waste (`440` vs `774`), **`baseline_sS` slightly outperforms `proposed_heuristic`**.
-> 2. **Why `proposed_heuristic` remains lower net cost even WITH salvage:** `baseline_sS` still shows `procurement - salvage = INR 2,363,630` vs `INR 1,023,123` for `proposed_heuristic` because **`baseline_sS` charges full PO cost when orders are placed on days 4–7 even if those orders are still in transit at day 7** (not yet on-hand in `ending_unexpired_qty`), whereas `proposed_heuristic`'s upfront POs mostly land inside days 1–6. Only on-hand usable unexpired stock receives salvage credit here.
+> **Honest Headline Finding — The Ranking Reversed Under Full Cutoff Accounting:**
+> Once **both** on-hand salvage credit and end-of-horizon in-transit credit are applied identically across policies, **`baseline_sS` beats `proposed_heuristic` on every dataset (`warmup_v2` and `stress_test_v1`), both demand modes (realized and MC), and every penalty multiplier (`0.5×`, `1.0×`, `2.0×`)**!
+> The earlier win for `proposed_heuristic` was purely a 7-day horizon cutoff artifact caused by `INR 1.57M` (`warmup_v2`) / `INR 1.49M` (`stress_test_v1`) of `baseline_sS` orders still in transit on day 7. `baseline_sS` wins because rolling replenishment reacts mid-horizon and keeps `ING012` Milk expiry waste far lower (`440.21` vs `774.12` total CRN waste).
 
 ### Why Is Expiry Waste Higher Under `proposed_heuristic`? *(Diagnostic Only — No Tuning)*
 A deterministic ingredient-by-ingredient trace on `warmup_v2` realized demand isolates **100% of the extra expiry waste to a single perishable ingredient: `ING012` (Milk, shelf life = `4` days)**:
 - `ING012` Milk waste: **`27.36 L`** (`baseline_sS`) vs **`403.53 L`** (`proposed_heuristic`) → diff **`+376.16 L`** (deterministic trace; `+333.91` under CRN supplier jitter). Every other ingredient has **`0.00`** difference between the two policies!
 - **Cause:** `proposed_heuristic` places **one upfront lump-sum PO** covering the full 7-day shortage plus cycle buffer arriving early in the horizon — exceeding Milk's `4`-day shelf life, so the excess above ~4 days of consumption expires on days 5–6. In contrast, `baseline_sS` places smaller rolling tranches (`target_cycle <= 0.5 × shelf_life = 2d`) only when `IP <= s`, allowing fresh Milk to turn over before expiry.
 
-### Sensitivity Analysis (Old No-Salvage vs New With-Salvage — `warmup_v2` Realized Demand)
-| Mult | Policy | Old Total (No Salvage) | Salvage Credit | **New Total (With Salvage)** |
-|---:|---|---:|---:|---:|
-| **`0.5x`** | `do_nothing` | **`3,653,095.17`** | `470,891.59` | `3,182,203.58` |
-| **`0.5x`** | `baseline_sS` | `5,780,598.22` | `2,347,989.31` | `3,432,608.91` |
-| **`0.5x`** | `proposed_heuristic` | `3,760,394.19` | `1,621,332.82` | **`2,139,061.37`** |
-| **`1.0x`** | `do_nothing` | `7,219,131.72` | `470,891.59` | `6,748,240.13` |
-| **`1.0x`** | `baseline_sS` | `6,726,641.32` | `2,347,989.31` | `4,378,652.01` |
-| **`1.0x`** | `proposed_heuristic` | **`4,711,871.47`** | `1,621,332.82` | **`3,090,538.65`** |
-| **`2.0x`** | `do_nothing` | `14,351,204.82` | `470,891.59` | `13,880,313.24` |
-| **`2.0x`** | `baseline_sS` | `8,618,727.52` | `2,347,989.31` | `6,270,738.21` |
-| **`2.0x`** | `proposed_heuristic` | **`6,614,826.03`** | `1,621,332.82` | **`4,993,493.21`** |
+### Sensitivity Analysis (`warmup_v2` Realized Demand — Three Totals Side by Side)
+| Mult | Policy | **No Salvage** | **On-Hand Salvage** | In-Transit Credit | **On-Hand + In-Transit** |
+|---:|---|---:|---:|---:|---:|
+| **`0.5x`** | `do_nothing` | **`3,653,095.17`** | `3,182,203.58` | `108,958.93` | `3,073,244.65` |
+| **`0.5x`** | **`baseline_sS`** | `5,780,598.22` | `3,432,608.91` | `1,574,626.75` | **`1,857,982.16`** |
+| **`0.5x`** | `proposed_heuristic` | `3,760,394.19` | **`2,139,061.37`** | `156,700.56` | `1,982,360.81` |
+| **`1.0x`** | `do_nothing` | `7,219,131.72` | `6,748,240.13` | `108,958.93` | `6,639,281.21` |
+| **`1.0x`** | **`baseline_sS`** | `6,726,641.32` | `4,378,652.01` | `1,574,626.75` | **`2,804,025.26`** |
+| **`1.0x`** | `proposed_heuristic` | **`4,711,871.47`** | **`3,090,538.65`** | `156,700.56` | `2,933,838.09` |
+| **`2.0x`** | `do_nothing` | `14,351,204.82` | `13,880,313.24` | `108,958.93` | `13,771,354.31` |
+| **`2.0x`** | **`baseline_sS`** | `8,618,727.52` | `6,270,738.21` | `1,574,626.75` | **`4,696,111.46`** |
+| **`2.0x`** | `proposed_heuristic` | **`6,614,826.03`** | **`4,993,493.21`** | `156,700.56` | `4,836,792.65` |
 
-- **Old (no salvage) ranking:** `0.5x`: `do_nothing < proposed < baseline` | `1.0x/2.0x`: `proposed < baseline < do_nothing` (**changed? YES**)
-- **New (with salvage) ranking:** `0.5x`: `proposed < do_nothing < baseline` | `1.0x/2.0x`: `proposed < baseline < do_nothing` (**changed? YES** — `do_nothing` and `baseline_sS` swap between `0.5x` and `1.0x`, while `proposed_heuristic` is #1 across all three!)
+- **No-salvage ranking changed?** **YES** (`do_nothing` #1 at `0.5x`, `proposed` #1 at `1.0x`/`2.0x`).
+- **On-hand-salvage ranking changed?** **YES** (`do_nothing`/`baseline` swap between `0.5x` and `1.0x`).
+- **On-hand + in-transit ranking changed?** **NO** (`baseline_sS < proposed_heuristic < do_nothing` at ALL three multipliers!).
 
 ### Promotions Section (`warmup_v2` — **EXCLUDED** from Headline Comparison)
 - `11` proposed promotions (`SIMULATED +30% uplift`, `15%` discount, `INR 250` setup cost each).
@@ -85,13 +86,21 @@ A deterministic ingredient-by-ingredient trace on `warmup_v2` realized demand is
 - **Proposed recommendations (`461`):** `396` `purchase_order`, `46` `escalation`, `11` `transfer`, `8` `promotion`.
 - **Feasibility (`620`):** `178` `no_shortage`, `385` `resolved_by_po`, `46` `not_preventable`, `11` `resolved_by_both`.
 - **Unmitigated vs mitigated mean MC prob:** `0.7318` → `0.1947` (`baseline_sS`) / `0.2022` (`proposed_heuristic`).
-- **Primary realized demand (Old No-Salvage → New With-Salvage):**
-  - `do_nothing`: SL `68.34%`, waste `1,020.25`, salvage `280,756.61`, old `6,674,726.63` → **new `6,393,970.02`**
-  - `baseline_sS`: SL `95.35%`, waste `1,020.25`, salvage `2,293,840.11`, old `6,006,711.84` → **new `3,712,871.72`**
-  - `proposed_heuristic`: SL `95.83%`, waste `1,344.78`, salvage `1,698,690.49`, old `4,147,595.59` → **new `2,448,905.10`**
-- **Sensitivity (`stress_test_v1` realized demand, Old vs New):**
-  - `0.5x`: `do_nothing` `3,443,064.15` → `3,162,307.55` | `baseline_sS` `5,513,111.67` → `3,219,271.56` | `proposed_heuristic` `3,636,435.84` → **`1,937,745.35`**
-  - `1.0x`: `do_nothing` `6,674,726.63` → `6,393,970.02` | `baseline_sS` `6,006,711.84` → `3,712,871.72` | `proposed_heuristic` `4,147,595.59` → **`2,448,905.10`**
-  - `2.0x`: `do_nothing` `13,138,051.58` → `12,857,294.98` | `baseline_sS` `6,993,912.17` → `4,700,072.06` | `proposed_heuristic` `5,169,915.09` → **`3,471,224.60`**
-  - **Ranking changed?** **YES** for both old (`do_nothing` #1 at `0.5x`) and new (`do_nothing`/`baseline_sS` swap between `0.5x` and `1.0x`).
+- **Primary realized demand (Three Totals Side by Side):**
+  - `do_nothing`: SL `68.34%`, waste `1,020.25`, salvage `280,756.61`, in-transit `57.07` (`INR 8,677.15`), no-sal `6,674,726.63` | on-hand `6,393,970.02` | **on-hand+in-transit `6,385,292.88`**
+  - **`baseline_sS`**: SL `95.35%`, waste `1,020.25`, salvage `2,293,840.11`, in-transit `8,688.49` (**`INR 1,490,604.14`**), no-sal `6,006,711.84` | on-hand `3,712,871.72` | **on-hand+in-transit `2,222,267.59`** (**#1**)
+  - `proposed_heuristic`: SL `95.83%`, waste `1,344.78`, salvage `1,698,690.49`, in-transit `519.64` (`INR 74,551.78`), no-sal `4,147,595.59` | on-hand `2,448,905.10` | **on-hand+in-transit `2,374,353.32`** (**#2**)
+- **Sensitivity (`stress_test_v1` realized demand — Three Totals Side by Side):**
+  | Mult | Policy | **No Salvage** | **On-Hand Salvage** | In-Transit Credit | **On-Hand + In-Transit** |
+  |---:|---|---:|---:|---:|---:|
+  | `0.5x` | `do_nothing` | `3,443,064.15` | `3,162,307.55` | `8,677.15` | `3,153,630.40` |
+  | `0.5x` | **`baseline_sS`** | `5,513,111.67` | `3,219,271.56` | `1,490,604.14` | **`1,728,667.42`** |
+  | `0.5x` | `proposed_heuristic` | `3,636,435.84` | `1,937,745.35` | `74,551.78` | `1,863,193.57` |
+  | `1.0x` | `do_nothing` | `6,674,726.63` | `6,393,970.02` | `8,677.15` | `6,385,292.88` |
+  | `1.0x` | **`baseline_sS`** | `6,006,711.84` | `3,712,871.72` | `1,490,604.14` | **`2,222,267.59`** |
+  | `1.0x` | `proposed_heuristic` | `4,147,595.59` | `2,448,905.10` | `74,551.78` | `2,374,353.32` |
+  | `2.0x` | `do_nothing` | `13,138,051.58` | `12,857,294.98` | `8,677.15` | `12,848,617.83` |
+  | `2.0x` | **`baseline_sS`** | `6,993,912.17` | `4,700,072.06` | `1,490,604.14` | **`3,209,467.92`** |
+  | `2.0x` | `proposed_heuristic` | `5,169,915.09` | `3,471,224.60` | `74,551.78` | `3,396,672.82` |
+  - **Ranking changed?** **NO** under on-hand + in-transit (`baseline_sS < proposed_heuristic < do_nothing` at all three multipliers!).
 - **Promotions (separate):** `8` promos, `18.94` units targeted, `INR 2,000` setup cost, `INR 8,891.44` simulated net benefit.

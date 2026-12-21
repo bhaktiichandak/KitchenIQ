@@ -55,6 +55,7 @@ def _simulate_policy_paths(
     opening_batches: pd.DataFrame,
     demand_paths: np.ndarray,
     base_scheduled_arrivals: np.ndarray,
+    base_scheduled_in_transit: np.ndarray,
     supplier_items: pd.DataFrame,
     transfer_costs: pd.DataFrame,
     policy_map: dict[str, float],
@@ -86,8 +87,11 @@ def _simulate_policy_paths(
     tr_out = np.zeros((n_sims, h_days, n_outlets, n_ings), dtype=np.float64)
     tr_in = np.zeros((n_sims, h_days, n_outlets, n_ings), dtype=np.float64)
     prop_po_arr = np.zeros((n_sims, h_days, n_outlets, n_ings), dtype=np.float64)
+    prop_po_in_transit = np.zeros((n_sims, n_outlets, n_ings), dtype=np.float64)
     total_transfer_cost = 0.0
     total_prop_po_cost = 0.0
+
+    sl_map = dict(zip(ing_meta["ingredient_id"], ing_meta["shelf_life_days"].astype(int)))
 
     if policy == "proposed_heuristic":
         for rec in recs_origin:
@@ -112,6 +116,10 @@ def _simulate_policy_paths(
                 if np.any(in_win):
                     sims_in = np.nonzero(in_win)[0]
                     np.add.at(prop_po_arr, (sims_in, eff_off[in_win], r_i, ii), rec.quantity)
+                # Exclude cancelled/failed orders and items that would be expired on arrival (shelf_life > 0).
+                beyond = eff_off >= h_days
+                if np.any(beyond) and sl_map[rec.ingredient_id] > 0:
+                    prop_po_in_transit[beyond, r_i, ii] += rec.quantity
                 total_prop_po_cost += rec.cost_inr
 
     # Pre-index opening batches
@@ -128,6 +136,8 @@ def _simulate_policy_paths(
     sum_waste_cost = 0.0
     sum_salvage_qty = 0.0
     sum_salvage_credit = 0.0
+    sum_in_transit_qty = 0.0
+    sum_in_transit_credit = 0.0
     sum_penalty_cost = 0.0
     stockout_cases_prob: dict[tuple[str, str], float] = {}
     stockout_case_count = 0.0
@@ -173,6 +183,7 @@ def _simulate_policy_paths(
 
             # Dynamic (s, S) orders during the horizon for baseline_sS policy
             dyn_arr = np.zeros((n_sims, h_days), dtype=np.float64)
+            dyn_in_transit = np.zeros(n_sims, dtype=np.float64)
             on_order_rem = np.zeros(n_sims, dtype=np.float64)
             si_row = primary_si[(oid, iid)]
             lt_mean = float(si_row["lead_time_days_mean"])
@@ -258,11 +269,20 @@ def _simulate_policy_paths(
                             a_idx = int(eff_arr[s_i])
                             if a_idx < h_days:
                                 dyn_arr[s_i, a_idx] += ord_qty[s_i]
+                            elif shelf_life > 0:
+                                # Ordered but not yet received at end of horizon (unexpired on arrival).
+                                dyn_in_transit[s_i] += ord_qty[s_i]
                             if a_idx < in_transit_po_arr.shape[1]:
                                 in_transit_po_arr[s_i, a_idx] += ord_qty[s_i]
 
             end_unexpired_mask = exp_sorted >= (h_days - 1)
             end_unexpired_qty = stock_sorted[:, end_unexpired_mask].sum(axis=1)
+            # Identical rule across all 3 policies: pre-origin still-in-transit + policy orders still in transit.
+            in_transit_end_qty = (
+                base_scheduled_in_transit[:, oi, ii]
+                + prop_po_in_transit[:, oi, ii]
+                + dyn_in_transit
+            )
 
             sum_dem += float(dem.sum(axis=1).mean())
             sum_unmet += float(unmet_tot.mean())
@@ -272,6 +292,8 @@ def _simulate_policy_paths(
             sum_waste_cost += float((expired_tot * u_cost * oc.EXPIRY_WASTE_COST_MULT).mean())
             sum_salvage_qty += float(end_unexpired_qty.mean())
             sum_salvage_credit += float((end_unexpired_qty * u_cost).mean())
+            sum_in_transit_qty += float(in_transit_end_qty.mean())
+            sum_in_transit_credit += float((in_transit_end_qty * u_cost).mean())
             sum_penalty_cost += float((unmet_tot * u_pen).mean())
             p_so = float(so_any.mean())
             stockout_cases_prob[(oid, iid)] = p_so
@@ -280,6 +302,7 @@ def _simulate_policy_paths(
     service_level = 100.0 * (1.0 - sum_unmet / max(sum_dem, 1e-9)) if sum_dem > 0.0 else 100.0
     total_cost_no_salvage = sum_holding_cost + sum_proc_cost + total_transfer_cost + sum_waste_cost + sum_penalty_cost
     total_cost_with_salvage = total_cost_no_salvage - sum_salvage_credit
+    total_cost_with_salvage_and_intransit = total_cost_with_salvage - sum_in_transit_credit
 
     return {
         "policy": policy,
@@ -296,9 +319,12 @@ def _simulate_policy_paths(
         "expiry_waste_cost_inr": sum_waste_cost,
         "ending_unexpired_qty": sum_salvage_qty,
         "salvage_credit_inr": sum_salvage_credit,
+        "in_transit_qty": sum_in_transit_qty,
+        "in_transit_credit_inr": sum_in_transit_credit,
         "stockout_penalty_cost_inr": sum_penalty_cost,
         "total_simulated_cost_inr": total_cost_no_salvage,
         "total_cost_with_salvage_inr": total_cost_with_salvage,
+        "total_cost_with_salvage_and_intransit_inr": total_cost_with_salvage_and_intransit,
         "stockout_prob_map": stockout_cases_prob,
     }
 
@@ -315,9 +341,12 @@ def _aggregate_policy_rows(rows: list[dict[str, Any]], penalty_mult: float = 1.0
     wc_inr = sum(r["expiry_waste_cost_inr"] for r in rows)
     sal_qty = sum(r["ending_unexpired_qty"] for r in rows)
     sal_inr = sum(r["salvage_credit_inr"] for r in rows)
+    it_qty = sum(r["in_transit_qty"] for r in rows)
+    it_inr = sum(r["in_transit_credit_inr"] for r in rows)
     pen = sum(r["stockout_penalty_cost_inr"] for r in rows) * penalty_mult
     tot_no_sal = hold + proc + tr + wc_inr + pen
     tot_with_sal = tot_no_sal - sal_inr
+    tot_with_both = tot_with_sal - it_inr
     return {
         "policy": rows[0]["policy"],
         "stockout_freq_pct": round(100.0 * sum_so / max(1, n_cases), 2),
@@ -330,9 +359,12 @@ def _aggregate_policy_rows(rows: list[dict[str, Any]], penalty_mult: float = 1.0
         "expiry_waste_cost_inr": round(wc_inr, 2),
         "ending_unexpired_qty": round(sal_qty, 2),
         "salvage_credit_inr": round(sal_inr, 2),
+        "in_transit_qty": round(it_qty, 2),
+        "in_transit_credit_inr": round(it_inr, 2),
         "stockout_penalty_cost_inr": round(pen, 2),
         "total_cost_no_salvage_inr": round(tot_no_sal, 2),
         "total_cost_with_salvage_inr": round(tot_with_sal, 2),
+        "total_cost_with_salvage_and_intransit_inr": round(tot_with_both, 2),
         "total_simulated_cost_inr": round(tot_no_sal, 2),
     }
 
@@ -409,11 +441,16 @@ def run_stage4_and_evaluate(
             outlet_ids=outlet_ids, ingredient_ids=ingredient_ids,
             n_sims=1, rng=np.random.default_rng(0), deterministic=True,
         )
-        base_deliv_mc = sample_delivery_arrivals(
-            deliveries, supplier_items, origin=origin, dates=dates,
+        # Sample extended horizon (h_days + 14) so pre-origin deliveries delayed past day 6
+        # are captured accurately as in-transit at end of horizon across ALL 3 policies.
+        ext_dates = list(pd.date_range(dates[0], periods=oc.HORIZON_DAYS + 14, freq="D"))
+        base_deliv_ext = sample_delivery_arrivals(
+            deliveries, supplier_items, origin=origin, dates=ext_dates,
             outlet_ids=outlet_ids, ingredient_ids=ingredient_ids,
             n_sims=n_sims_mc, rng=np.random.default_rng(oc.EVAL_SEED + 500), deterministic=False,
         )
+        base_deliv_mc = base_deliv_ext[:, :oc.HORIZON_DAYS, :, :]
+        base_in_transit_mc = base_deliv_ext[:, oc.HORIZON_DAYS:, :, :].sum(axis=1)
         recs_o = [r for r in recs if r.origin == origin]
 
         for pol in ("do_nothing", "baseline_sS", "proposed_heuristic"):
@@ -422,6 +459,7 @@ def run_stage4_and_evaluate(
                 ing_meta=ing_meta, opening_batches=batches,
                 demand_paths=np.repeat(real_ing, n_sims_mc, axis=0),
                 base_scheduled_arrivals=base_deliv_mc,
+                base_scheduled_in_transit=base_in_transit_mc,
                 supplier_items=supplier_items, transfer_costs=transfer_costs,
                 policy_map=policy_map, recs_origin=recs_o, penalties=penalties,
                 base_p50_ing_daily=base_p50_daily,
@@ -434,6 +472,7 @@ def run_stage4_and_evaluate(
                 ing_meta=ing_meta, opening_batches=batches,
                 demand_paths=mc_ing,
                 base_scheduled_arrivals=base_deliv_mc,
+                base_scheduled_in_transit=base_in_transit_mc,
                 supplier_items=supplier_items, transfer_costs=transfer_costs,
                 policy_map=policy_map, recs_origin=recs_o, penalties=penalties,
                 base_p50_ing_daily=base_p50_daily,
@@ -444,21 +483,26 @@ def run_stage4_and_evaluate(
     primary_realized = [_aggregate_policy_rows(realized_rows[p], 1.0) for p in ("do_nothing", "baseline_sS", "proposed_heuristic")]
     secondary_mc = [_aggregate_policy_rows(mc_rows[p], 1.0) for p in ("do_nothing", "baseline_sS", "proposed_heuristic")]
 
-    # Sensitivity across 0.5x, 1.0x, 2.0x stock-out penalty multipliers (both no-salvage & with-salvage)
+    # Sensitivity across 0.5x, 1.0x, 2.0x stock-out penalty multipliers (all 3 totals side by side)
     sens_rows: list[dict[str, Any]] = []
     rankings_no_sal: dict[str, list[str]] = {}
     rankings_with_sal: dict[str, list[str]] = {}
+    rankings_with_both: dict[str, list[str]] = {}
     for mult in oc.STOCKOUT_PENALTY_SENSITIVITY_MULTS:
         aggs = [_aggregate_policy_rows(realized_rows[p], mult) for p in ("do_nothing", "baseline_sS", "proposed_heuristic")]
         rankings_no_sal[f"{mult}x"] = [x["policy"] for x in sorted(aggs, key=lambda x: x["total_cost_no_salvage_inr"])]
         rankings_with_sal[f"{mult}x"] = [x["policy"] for x in sorted(aggs, key=lambda x: x["total_cost_with_salvage_inr"])]
+        rankings_with_both[f"{mult}x"] = [x["policy"] for x in sorted(aggs, key=lambda x: x["total_cost_with_salvage_and_intransit_inr"])]
         for x in aggs:
             sens_rows.append({
                 "penalty_mult": mult,
                 "policy": x["policy"],
                 "total_cost_no_salvage_inr": x["total_cost_no_salvage_inr"],
-                "total_cost_with_salvage_inr": x["total_cost_with_salvage_inr"],
                 "salvage_credit_inr": x["salvage_credit_inr"],
+                "total_cost_with_salvage_inr": x["total_cost_with_salvage_inr"],
+                "in_transit_qty": x["in_transit_qty"],
+                "in_transit_credit_inr": x["in_transit_credit_inr"],
+                "total_cost_with_salvage_and_intransit_inr": x["total_cost_with_salvage_and_intransit_inr"],
                 "stockout_penalty_cost_inr": x["stockout_penalty_cost_inr"],
                 "total_simulated_cost_inr": x["total_cost_no_salvage_inr"],
             })
@@ -483,6 +527,7 @@ def run_stage4_and_evaluate(
 
     ranking_changed_no_sal = len({tuple(v) for v in rankings_no_sal.values()}) > 1
     ranking_changed_with_sal = len({tuple(v) for v in rankings_with_sal.values()}) > 1
+    ranking_changed_with_both = len({tuple(v) for v in rankings_with_both.values()}) > 1
 
     payload: dict[str, Any] = {
         "variant": variant,
@@ -498,14 +543,17 @@ def run_stage4_and_evaluate(
         "sensitivity_penalty_multipliers": sens_rows,
         "sensitivity_rankings_no_salvage": rankings_no_sal,
         "sensitivity_rankings_with_salvage": rankings_with_sal,
-        "sensitivity_rankings": rankings_with_sal,
+        "sensitivity_rankings_with_salvage_and_intransit": rankings_with_both,
+        "sensitivity_rankings": rankings_with_both,
         "ranking_changed_no_salvage": ranking_changed_no_sal,
         "ranking_changed_with_salvage": ranking_changed_with_sal,
-        "ranking_changed_across_sensitivity": ranking_changed_with_sal,
+        "ranking_changed_with_salvage_and_intransit": ranking_changed_with_both,
+        "ranking_changed_across_sensitivity": ranking_changed_with_both,
         "promotions_separate_section": promo_summary,
         "accounting_note": (
-            "Salvage credit for usable, unexpired ending stock (valued at default_unit_cost, applied identically "
-            "to all 3 policies including initial inventory) was added in evaluate.py AFTER inspecting initial Stage 4 results. "
+            "Both on-hand salvage credit and end-of-horizon in-transit credit (stock ordered but not yet received, "
+            "excluding cancelled/failed orders and items expired on arrival, valued at default_unit_cost identically "
+            "for all 3 policies) were added in evaluate.py AFTER inspecting initial Stage 4 results. "
             "opt_config.py, engine.py, and all recommendations were NOT changed."
         ),
         "disclaimers": [

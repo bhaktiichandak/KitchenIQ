@@ -92,13 +92,18 @@
   - **Sensitivity (`0.5x`/`1.0x`/`2.0x` penalty):** **Ranking changes at `0.5x`** (`do_nothing` #1 at `INR 3.65M` < `proposed_heuristic` `3.76M` < `baseline_sS` `5.78M`); `1.0x`/`2.0x` rank `proposed_heuristic` < `baseline_sS` < `do_nothing`.
   - **Promotions (separate, EXCLUDED from headline):** `11` promos (`SIMULATED +30%` uplift, `15%` discount), `19.96` units targeted, setup cost `INR 2,750`, simulated net benefit `INR 13,988.72`.
 - **Secondary variant (`stress_test_v1`, reported separately):** `461` recs (`396` PO, `46` escalation, `11` transfer, `8` promo); realized SL: `do_nothing` `68.34%` / `baseline_sS` `95.35%` / `proposed_heuristic` `95.83%`.
-- **Post-Stage-4 evaluation accounting fix (`evaluate.py` ONLY — added AFTER seeing initial Stage 4 results):**
+- **Post-Stage-4 evaluation accounting fixes (`evaluate.py` ONLY — both added AFTER seeing results):**
   - `opt_config.py`, `engine.py`, and all recommendation CSVs were **NOT** modified (verified empty `git diff`).
-  - Added end-of-horizon salvage credit for usable, unexpired ending stock valued at `default_unit_cost`, applied identically to all 3 policies including initial inventory.
-  - **`warmup_v2` realized (`1.0x`):** `do_nothing` `7,219,131.72` → **`6,748,240.13`** | `baseline_sS` `6,726,641.32` → **`4,378,652.01`** | `proposed_heuristic` `4,711,871.47` → **`3,090,538.65`**.
-  - **`warmup_v2` sensitivity with salvage:** `0.5x` `proposed (2.14M) < do_nothing (3.18M) < baseline (3.43M)` | `1.0x` `proposed (3.09M) < baseline (4.38M) < do_nothing (6.75M)` | `2.0x` `proposed (4.99M) < baseline (6.27M) < do_nothing (13.88M)` (ranking still flips between `0.5x` and `1.0x`).
-  - **`stress_test_v1` realized (`1.0x`):** `do_nothing` `6,674,726.63` → **`6,393,970.02`** | `baseline_sS` `6,006,711.84` → **`3,712,871.72`** | `proposed_heuristic` `4,147,595.59` → **`2,448,905.10`**.
-  - **Remaining accounting nuance diagnosed:** `baseline_sS` still pays full PO cost for orders placed on days 4–7 that are **still in transit at day 7** (not on-hand in `ending_unexpired_qty`), so those in-transit POs get no salvage credit.
+  - Added (1) end-of-horizon on-hand salvage credit (usable unexpired ending stock) and (2) end-of-horizon in-transit credit (ordered but not yet received, excluding cancelled/failed orders and items expired on arrival), both valued at `default_unit_cost` identically for all 3 policies.
+  - **HEADLINE RESULT FLIPPED under full cutoff accounting (on-hand + in-transit):** `baseline_sS` beats `proposed_heuristic` on **both** datasets, **both** demand modes, and **all three** penalty multipliers (`0.5×`/`1.0×`/`2.0×`) — ranking changed? **`False`**!
+  - **`warmup_v2` realized (`1.0×`, No-Salvage | On-Hand | On-Hand+In-Transit):**
+    - `do_nothing` (`in_transit=454.18`, `INR 108,958.93`): `7,219,131.72` | `6,748,240.13` | `6,639,281.21`
+    - **`baseline_sS`** (`in_transit=9,205.64`, `INR 1,574,626.75`): `6,726,641.32` | `4,378,652.01` | **`2,804,025.26`** (**#1**)
+    - `proposed_heuristic` (`in_transit=762.32`, `INR 156,700.56`): `4,711,871.47` | `3,090,538.65` | `2,933,838.09` (**#2**)
+  - **`stress_test_v1` realized (`1.0×`, No-Salvage | On-Hand | On-Hand+In-Transit):**
+    - `do_nothing` (`in_transit=57.07`, `INR 8,677.15`): `6,674,726.63` | `6,393,970.02` | `6,385,292.88`
+    - **`baseline_sS`** (`in_transit=8,688.49`, `INR 1,490,604.14`): `6,006,711.84` | `3,712,871.72` | **`2,222,267.59`** (**#1**)
+    - `proposed_heuristic` (`in_transit=519.64`, `INR 74,551.78`): `4,147,595.59` | `2,448,905.10` | `2,374,353.32` (**#2**)
   - **Waste diagnostic (no tuning):** **100%** of the extra waste under `proposed_heuristic` comes from **`ING012` Milk (shelf life = 4d)**: deterministic trace `27.36 L` (`baseline_sS`) vs **`403.53 L`** (`proposed_heuristic`, `+376.16 L`; every other ingredient `0.00` diff). Cause: one-shot upfront PO covers full 7-day need + buffer arriving early, exceeding Milk's 4-day shelf life, whereas `baseline_sS` orders smaller rolling tranches (`<= 2d` cycle).
 - **Full pytest suite:** **`26/26` passed in `15.31s`** (includes tight-capacity fixture, cold-chain block, expiry buffer, pack/MOQ, unpreventable escalation, hand-computed transfer/PO/promo, anti-leakage perturbation, and determinism).
 - **Note on scenario labels:** Do NOT describe scenario types as causal (e.g., `delayed_delivery` has lower mean risk than `normal` in the data). Describe `scenario_labels` solely as an internal consistency check.
