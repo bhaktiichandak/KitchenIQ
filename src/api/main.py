@@ -37,10 +37,19 @@ from src.forecasting.uploads import (
     validate_and_save_sales_csv,
     validate_and_save_stock_csv,
 )
+from src.forecasting.explain_today import answer_manager_qa, explain_today_forecast
 from src.io_utils import read_csv_safe
 from src.ledger.seed_demo_ledger import seed_demo_opening_count
 from src.ledger.shortage_risk import compute_expiry_offers_from_df, compute_shortage_risk_and_actions
 from src.ledger.stock_ledger import DEFAULT_LEDGER_DB, StockLedger
+from src.ledger.supplier_emails import (
+    DRY_RUN_NOTICE,
+    SUPPLIER_REPLIES_NOTICE,
+    EmailApprovalRequiredError,
+    EmailConflictError,
+    SupplierEmailWorkflow,
+    get_smtp_status,
+)
 
 DEFAULT_APPROVALS_DB: Path = config.SIMULATED_DATA_DIR / "approvals_v3.sqlite"
 
@@ -97,6 +106,47 @@ class LedgerPoRequest(BaseModel):
     note: str = Field(default="", max_length=300)
 
 
+class EmailDraftCreateRequest(BaseModel):
+    outlet_id: str = Field(..., min_length=1, max_length=20)
+    ingredient_id: str = Field(..., min_length=1, max_length=20)
+    ingredient_name: str = Field(..., min_length=1, max_length=120)
+    supplier_id: str = Field(..., min_length=1, max_length=20)
+    supplier_name: str = Field(..., min_length=1, max_length=200)
+    quantity: float = Field(..., gt=0.0)
+    unit: str = Field(..., min_length=1, max_length=20)
+    unit_price: float = Field(..., ge=0.0)
+    expected_arrival_date: str
+    created_by: str = Field(default="manager", min_length=1, max_length=120)
+    is_demo: bool = False
+    note: str = Field(default="", max_length=300)
+
+
+class EmailDraftEditRequest(BaseModel):
+    subject: str = Field(..., min_length=1, max_length=300)
+    body: str = Field(..., min_length=1, max_length=6000)
+    actor: str = Field(..., min_length=1, max_length=120)
+    reason: str = Field(default="Edited email draft wording", max_length=300)
+
+
+class EmailSendRequest(BaseModel):
+    actor: str = Field(..., min_length=1, max_length=120)
+    reason: str = Field(default="Triggered test-mode send / dry-run preview", max_length=300)
+
+
+class EmailReceiveRequest(BaseModel):
+    delivery_date: str
+    expiry_date: str
+    received_qty: float | None = Field(default=None, gt=0.0)
+    actor: str = Field(default="manager", min_length=1, max_length=120)
+    reason: str = Field(default="Delivery received", max_length=300)
+
+
+class ManagerQaRequest(BaseModel):
+    question: str = Field(..., min_length=1, max_length=1000)
+    outlet_id: str = Field(default="OUT01", min_length=1, max_length=20)
+    mode: Literal["synthetic", "uploaded"] = "synthetic"
+
+
 def _clean_value(v: Any) -> Any:
     """Convert NaN/Inf floats to JSON-safe None."""
     if isinstance(v, float) and (math.isnan(v) or math.isinf(v)):
@@ -121,6 +171,7 @@ def create_app(*, sqlite_path: Path | None = None, ledger_db_path: Path | None =
     tools = KitchenIQTools(sqlite_path=db_path, dataset_version="v3_warmup")
     assistant = KitchenIQAssistant(tools=tools, llm_client=MockOfflineLLMClient())
     ledger = StockLedger(sqlite_path=l_path)
+    email_wf = SupplierEmailWorkflow(sqlite_path=l_path)
 
     app = FastAPI(
         title="KitchenIQ Stage 6 API (v3 / v3_fixed)",
@@ -131,7 +182,7 @@ def create_app(*, sqlite_path: Path | None = None, ledger_db_path: Path | None =
         CORSMiddleware,
         allow_origins=["http://127.0.0.1:5173", "http://localhost:5173"],
         allow_credentials=False,
-        allow_methods=["GET", "POST"],
+        allow_methods=["GET", "POST", "PUT"],
         allow_headers=["Content-Type"],
     )
 
@@ -590,16 +641,31 @@ def create_app(*, sqlite_path: Path | None = None, ledger_db_path: Path | None =
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.get("/api/ledger")
-    def get_ledger(outlet_id: str = "OUT01") -> dict[str, Any]:
+    def get_ledger(
+        outlet_id: str = "OUT01",
+        reconcile_ingredient_id: str = "ING017",
+    ) -> dict[str, Any]:
+        has_data = ledger.has_stock_data(outlet_id)
+        reconciliation = None
+        if has_data:
+            try:
+                reconciliation = ledger.get_ingredient_reconciliation(outlet_id, reconcile_ingredient_id)
+            except ValueError:
+                reconciliation = None
         return {
             "outlet_id": outlet_id,
             "stock_label": "Estimated stock (FEFO batch ledger)",
-            "has_stock_data": ledger.has_stock_data(outlet_id),
+            "has_stock_data": has_data,
             "balances": ledger.get_estimated_balances(outlet_id),
             "batches": _df_to_records(ledger.get_batches_df(outlet_id)),
-            "events": ledger.get_events(outlet_id, limit=50),
+            "events": ledger.get_events(outlet_id, limit=80),
             "applied_sales_depletions": ledger.get_applied_sales_depletions(outlet_id),
             "po_pipeline": ledger.get_po_pipeline(outlet_id),
+            "worked_example_reconciliation": reconciliation,
+            "smtp_status": get_smtp_status(),
+            "supplier_replies_notice": SUPPLIER_REPLIES_NOTICE,
+            "email_drafts": email_wf.list_drafts(outlet_id),
+            "email_audit_log": email_wf.list_audit_log(limit=50),
         }
 
     @app.post("/api/ledger/event")
@@ -676,6 +742,154 @@ def create_app(*, sqlite_path: Path | None = None, ledger_db_path: Path | None =
             mode=mode,
             approvals_db_path=db_path,
         )
+
+    @app.get("/api/emails")
+    def get_emails(outlet_id: str | None = None) -> dict[str, Any]:
+        return {
+            "smtp_status": get_smtp_status(),
+            "dry_run_notice": DRY_RUN_NOTICE,
+            "supplier_replies_notice": SUPPLIER_REPLIES_NOTICE,
+            "drafts": email_wf.list_drafts(outlet_id),
+            "audit_log": email_wf.list_audit_log(limit=80),
+        }
+
+    @app.post("/api/emails/draft")
+    def create_email_draft(body: EmailDraftCreateRequest) -> dict[str, Any]:
+        try:
+            return email_wf.create_draft_from_action(
+                outlet_id=body.outlet_id,
+                ingredient_id=body.ingredient_id,
+                ingredient_name=body.ingredient_name,
+                supplier_id=body.supplier_id,
+                supplier_name=body.supplier_name,
+                quantity=body.quantity,
+                unit=body.unit,
+                unit_price=body.unit_price,
+                expected_arrival_date=body.expected_arrival_date,
+                created_by=body.created_by,
+                is_demo=body.is_demo,
+                note=body.note,
+            )
+        except EmailConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.put("/api/emails/{draft_id}")
+    def edit_email_draft(draft_id: str, body: EmailDraftEditRequest) -> dict[str, Any]:
+        try:
+            return email_wf.edit_draft(
+                draft_id=draft_id,
+                subject=body.subject,
+                body=body.body,
+                actor=body.actor,
+                reason=body.reason,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except EmailConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/emails/{draft_id}/approve")
+    def approve_email_draft(draft_id: str, body: ApprovalRequest) -> dict[str, Any]:
+        try:
+            return email_wf.decide_draft(
+                draft_id=draft_id,
+                decision="approved",
+                actor=body.actor,
+                reason=body.reason,
+                actor_type="human",
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except EmailConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except EmailApprovalRequiredError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/emails/{draft_id}/reject")
+    def reject_email_draft(draft_id: str, body: ApprovalRequest) -> dict[str, Any]:
+        try:
+            return email_wf.decide_draft(
+                draft_id=draft_id,
+                decision="rejected",
+                actor=body.actor,
+                reason=body.reason,
+                actor_type="human",
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except EmailConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except EmailApprovalRequiredError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/emails/{draft_id}/send")
+    def send_email_draft(draft_id: str, body: EmailSendRequest) -> dict[str, Any]:
+        try:
+            return email_wf.send_draft(
+                draft_id=draft_id,
+                actor=body.actor,
+                reason=body.reason,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except EmailConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except EmailApprovalRequiredError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/emails/{draft_id}/receive")
+    def receive_email_po(draft_id: str, body: EmailReceiveRequest) -> dict[str, Any]:
+        try:
+            return email_wf.mark_po_received(
+                draft_id=draft_id,
+                delivery_date=body.delivery_date,
+                expiry_date=body.expiry_date,
+                received_qty=body.received_qty,
+                actor=body.actor,
+                reason=body.reason,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except EmailConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/cafe/explain")
+    def get_cafe_explain(
+        outlet_id: str = "OUT01",
+        menu_item_id: str | None = None,
+        mode: Literal["synthetic", "uploaded"] = "synthetic",
+    ) -> dict[str, Any]:
+        try:
+            return explain_today_forecast(
+                outlet_id=outlet_id,
+                menu_item_id=menu_item_id or None,
+                mode=mode,
+            )
+        except (FileNotFoundError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/cafe/qa")
+    def post_cafe_qa(body: ManagerQaRequest) -> dict[str, Any]:
+        try:
+            return answer_manager_qa(
+                body.question,
+                outlet_id=body.outlet_id,
+                mode=body.mode,
+            )
+        except (FileNotFoundError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/cafe/expiry-offers/{offer_id}/approve")
     def approve_expiry_offer(offer_id: str, body: ApprovalRequest) -> dict[str, Any]:

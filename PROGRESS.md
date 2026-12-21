@@ -225,12 +225,30 @@
   - Live browser check (`OUT01`, `0` console errors, `0` failed HTTP requests): seeded DEMO opening count (`31` rows, `32` events, `ING012` `3.50 L` expired excluded), recorded physical count correction (`ING017` `18 → 15 kg`, `Δ -3.00`), verified `Today's Actions` shows 4 `CRITICAL` triggers (`ING006` PO `135.00 kg`, `ING017` PO `126.00 kg`, `ING012` PO `40.00 L`, `ING004` PO `25.00 kg`), and verified `Expiry Offers` reads the same ledger (`1 expired batch(es) excluded`, Cream `ING009` / Dal Makhani `OFFER`, `15%`, `58` extra plates, BE `20.7%`, clears `1.9%`, `₹3,616.54`).
   - Screenshots saved to `docs/screenshots/10_stage8_ledger.png` and `docs/screenshots/11_stage8_home_actions.png`. Committed locally; **not pushed**.
 
+### Stage 8 (Steps 3–4 + 3-Day Demo Depletion — Checkpoint before Steps 5–6): Dry-Run Supplier Email Drafts & TreeSHAP Manager Q&A — COMPLETE
+- **3-day-prior DEMO opening count & worked reconciliation (`src/ledger/seed_demo_ledger.py`, `src/ledger/stock_ledger.py`):**
+  - Demo opening count now seeds at `today - 3d` (`2026-12-18`) and automatically runs idempotent `apply_sales_depletion` across `2026-12-18`, `2026-12-19`, `2026-12-20` + `2.0 kg` DEMO waste on `ING017` Paneer.
+  - Added `get_ingredient_reconciliation(...)` and UI **Worked Reconciliation** card (`Paneer (ING017)`: `Opening 105.00 kg − Sales × recipe 85.99 kg [−24.53, −31.95, −29.51] − Waste 2.00 kg = Current estimated stock 17.01 kg`, `identity_check_diff = 0.0000`).
+  - Expired Milk demo batch (`3.50 L`) shifted to expire before `opening_date` (`2026-12-17`) so FEFO sales depletion must skip it too (fixing the test catch where `2026-12-20` was legitimately consumed first).
+- **Step 3 — Supplier PO Email Drafts (`src/ledger/supplier_emails.py`):**
+  - Full lifecycle inside `ledger_v1.sqlite`: `draft → approved → sent (dry-run preview until SMTP configured) → received` (or `rejected`).
+  - Drafting creates a `draft` row in `ledger_po_pipeline` immediately (updating `on_order_qty` and blocking duplicate open PO drafts with `HTTP 409`). Editing allowed only while `draft`; human-only approve/reject (`HTTP 409` on double decision, `HTTP 403` on unapproved send, `HTTP 409` on double send); rejecting releases `on_order_qty`; physical stock added **only** on `mark_po_received`.
+  - **Strict dry-run preview mode** until ALL required SMTP env vars (`KITCHENIQ_SMTP_HOST`, `KITCHENIQ_SMTP_USER`, `KITCHENIQ_SMTP_PASS`, `KITCHENIQ_TEST_EMAIL_TO`) are added in `.env` (added empty placeholders to `.env.example`). When configured, test mode sends **only** to `KITCHENIQ_TEST_EMAIL_TO`. Explicit UI notice everywhere: **`"Supplier replies are not read automatically."`**
+- **Step 4 — Manager Q&A (`src/forecasting/explain_today.py`):**
+  - 100% offline (`mock_offline_manager_qa`), **expected plates only** (explicitly states no customer/footfall count data exists).
+  - Deterministic comparisons vs `lag_1`, `lag_7`, and `rolling_mean_28` + native LightGBM `booster_.predict(X, pred_contrib=True)` exact TreeSHAP contributions (`max_additivity_error = 1.4e-13`).
+  - Uses mandatory phrasing **`"higher/lower than usual because the model weighs these inputs"`** and explicitly states **`"NOT proven real-world causes"`**.
+- **UI & API:** Added `/api/emails/*` and `/api/cafe/{explain,qa}` routes (`src/api/main.py`), `Draft Email` button on `Cafe Home → Today's Actions`, Worked Reconciliation + Email Drafts/Edit/Approve/Reject/Dry-Run Preview/Receive + Audit Log on `Stock Ledger & Emails`, and `Manager Q&A (Today)` tab with TreeSHAP bar chart on `Manager Q&A & Policy`.
+- **Verification:**
+  - `pytest -q tests/` → **`75 passed, 2757 warnings in 38.54s`** (includes 5 new tests in `tests/test_stage8_steps3_4.py`).
+  - `npm.cmd run build` → **`✓ built in 712ms`**.
+  - Live browser check (`OUT01`, `0` console errors, `0` failed requests out of `50`): verified Paneer reconciliation (`17.01 kg`, `diff 0.0000`), drafted Chicken PO (`4 → 3` triggers), edited/approved/dry-run previewed email (`created → edited → approved → dry_run_preview`), verified `Manager Q&A` (`943.4` expected plates, `TreeSHAP err=1.4e-13`), and verified customer-count refusal.
+  - Screenshots saved to `docs/screenshots/12_stage8_ledger_depletion_emails.png`, `13_stage8_home_draft_onorder.png`, `14_stage8_manager_qa.png`. Committed locally; **not pushed**.
+
 ## Blockers
 - None for local development. Remote `origin` is configured (`https://github.com/bhaktiichandak/KitchenIQ.git`, pushed at `48fe61f`); **holding push per user instruction**.
 
 ## Remaining Tasks
-- **Stage 8 Steps 3–6 (waiting for user go-ahead):**
-  - Step 3: Supplier email draft → edit → approve/reject → single test-mode send (`smtplib`, `.env`, `KITCHENIQ_TEST_EMAIL_TO`, `409` double-send guard; UI note that supplier replies are not read automatically).
-  - Step 4: Manager Q&A (expected plates only — no customer data; comparisons vs `lag_1`/`lag_7`/`rolling_mean_28` + native LightGBM `pred_contrib=True` model contributions, never causes).
-  - Step 5: Synthetic supplier markdown RAG (`policies/suppliers/SUP01.md..SUP08.md` matching CSVs + updated retriever).
-  - Step 6: `mock_offline` default + optional LLM wording adapter with numeric verification guardrail (verify official LLM model names from docs before user adds a key).
+- **Stage 8 Steps 5–6 (waiting for user go-ahead):**
+  - Step 5: Synthetic supplier policy markdown RAG (`policies/suppliers/SUP01.md..SUP08.md` matching CSVs + updated retriever).
+  - Step 6: Keep `mock_offline` default + optional LLM wording adapter with numeric verification guardrail (verify official LLM model names from docs before user adds a key).

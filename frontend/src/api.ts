@@ -426,6 +426,69 @@ export interface LedgerBalanceRow {
   label: string;
 }
 
+export interface LedgerReconciliation {
+  outlet_id: string;
+  ingredient_id: string;
+  ingredient_name: string;
+  unit: string;
+  as_of_date: string;
+  opening_qty: number;
+  opening_expired_qty: number;
+  delivery_qty: number;
+  sales_depletion_qty: number;
+  sales_depletion_by_date: { date: string; qty: number; note: string }[];
+  waste_qty: number;
+  physical_adjustment_qty: number;
+  expired_qty_excluded: number;
+  estimated_stock_qty: number;
+  identity_check_diff: number;
+  formula_text: string;
+}
+
+export interface SmtpStatus {
+  smtp_configured: boolean;
+  mode: "smtp_test_mode" | "dry_run_preview";
+  missing_env_vars: string[];
+  test_recipient: string | null;
+  notice: string;
+}
+
+export interface SupplierEmailDraft {
+  draft_id: string;
+  po_id: string;
+  outlet_id: string;
+  ingredient_id: string;
+  ingredient_name: string;
+  supplier_id: string;
+  supplier_name: string;
+  quantity: number;
+  unit: string;
+  unit_price: number;
+  total_cost: number;
+  expected_arrival_date: string;
+  to_email: string;
+  subject: string;
+  body: string;
+  status: "draft" | "approved" | "rejected" | "sent" | "received";
+  send_mode: string;
+  send_count: number;
+  decided_by: string | null;
+  decided_reason: string | null;
+  sent_at_utc: string | null;
+  last_preview: { from: string; to: string; subject: string; body: string; real_supplier_emailed: boolean; supplier_replies_notice: string } | null;
+}
+
+export interface EmailAuditRow {
+  audit_id: number;
+  draft_id: string;
+  po_id: string;
+  action: string;
+  actor: string;
+  actor_type: string;
+  reason: string;
+  timestamp_utc: string;
+}
+
 export interface LedgerResponse {
   outlet_id: string;
   stock_label: string;
@@ -433,7 +496,13 @@ export interface LedgerResponse {
   balances: LedgerBalanceRow[];
   batches: { batch_id: number; ingredient_id: string; unit: string; opening_qty: number; available_qty: number; received_date: string; expiry_date: string; is_demo: number; note: string }[];
   events: { event_id: number; event_type: string; event_date: string; ingredient_id: string; qty_delta: number; unit: string; variance_qty: number | null; actor: string; note: string; timestamp_utc: string }[];
+  applied_sales_depletions: { sale_date: string; outlet_id: string; sales_rows: number; total_depleted_qty: number; applied_at_utc: string }[];
   po_pipeline: { po_id: string; ingredient_id: string; supplier_id: string; quantity: number; unit: string; total_cost: number; expected_arrival_date: string; status: string }[];
+  worked_example_reconciliation: LedgerReconciliation | null;
+  smtp_status: SmtpStatus;
+  supplier_replies_notice: string;
+  email_drafts: SupplierEmailDraft[];
+  email_audit_log: EmailAuditRow[];
 }
 
 export interface ShortageActionRow {
@@ -452,6 +521,7 @@ export interface ShortageActionRow {
   suggested_order_qty: number;
   supplier_id: string;
   supplier_name: string;
+  unit_price_inr: number;
   estimated_po_cost_inr: number;
   expected_arrival_date: string;
 }
@@ -466,8 +536,92 @@ export interface CafeActionsResponse {
   items: ShortageActionRow[];
 }
 
-export function getLedger(outletId: string): Promise<LedgerResponse> {
-  return fetchJson(`/api/ledger?outlet_id=${encodeURIComponent(outletId)}`);
+export function getLedger(outletId: string, reconcileIngredientId = "ING017"): Promise<LedgerResponse> {
+  return fetchJson(`/api/ledger?outlet_id=${encodeURIComponent(outletId)}&reconcile_ingredient_id=${encodeURIComponent(reconcileIngredientId)}`);
+}
+
+export function createEmailDraft(payload: Record<string, unknown>): Promise<SupplierEmailDraft> {
+  return fetchJson("/api/emails/draft", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function editEmailDraft(draftId: string, payload: { subject: string; body: string; actor: string; reason?: string }): Promise<SupplierEmailDraft> {
+  return fetchJson(`/api/emails/${encodeURIComponent(draftId)}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function decideEmailDraft(draftId: string, action: "approve" | "reject", actor: string, reason: string): Promise<SupplierEmailDraft> {
+  return fetchJson(`/api/emails/${encodeURIComponent(draftId)}/${action}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ actor, reason }),
+  });
+}
+
+export function sendEmailDraft(draftId: string, actor: string, reason = "Manager preview / test send"): Promise<Record<string, unknown>> {
+  return fetchJson(`/api/emails/${encodeURIComponent(draftId)}/send`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ actor, reason }),
+  });
+}
+
+export function receiveEmailPo(
+  draftId: string,
+  payload: { delivery_date: string; expiry_date: string; received_qty?: number; actor?: string; reason?: string }
+): Promise<Record<string, unknown>> {
+  return fetchJson(`/api/emails/${encodeURIComponent(draftId)}/receive`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export interface ManagerQaComparison {
+  label: string;
+  ref_plates: number | null;
+  delta_plates: number | null;
+  delta_pct: number | null;
+}
+
+export interface ManagerQaExplanation {
+  outlet_id: string;
+  menu_item_id: string | null;
+  scope_label: string;
+  today: string;
+  mode: string;
+  weather_day: { weather_condition: string; temperature_c: number; rainfall_mm: number };
+  no_customer_data_note: string;
+  expected_plates: { p10: number; p50: number; p90: number; raw_model_p50_sum: number; model_baseline_sum: number };
+  comparisons: { yesterday_lag1: ManagerQaComparison; last_week_lag7: ManagerQaComparison; avg_28d: ManagerQaComparison };
+  direction_vs_usual: string;
+  headline: string;
+  top_model_contributions: { feature: string; label: string; raw_value: string | number | null; contribution_plates: number; direction: "up" | "down" }[];
+  max_additivity_error: number;
+  causal_disclaimer: string;
+}
+
+export interface ManagerQaResponse {
+  question: string;
+  mode: string;
+  asked_customers: boolean;
+  answer: string;
+  explanation: ManagerQaExplanation;
+  citations: string[];
+}
+
+export function askManagerQa(question: string, outletId = "OUT01", mode: "synthetic" | "uploaded" = "synthetic"): Promise<ManagerQaResponse> {
+  return fetchJson("/api/cafe/qa", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ question, outlet_id: outletId, mode }),
+  });
 }
 
 export function seedDemoLedger(outletId = "OUT01"): Promise<Record<string, unknown>> {

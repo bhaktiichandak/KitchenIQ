@@ -12,12 +12,12 @@ type Screen = "home" | "ledger" | "overview" | "risk" | "escalations" | "recomme
 
 const NAV_ITEMS: { id: Screen; label: string; sub: string }[] = [
   { id: "home", label: "Cafe Home (Today)", sub: "Today + 7 days forecast" },
-  { id: "ledger", label: "Stock Ledger", sub: "Estimated FEFO batches" },
+  { id: "ledger", label: "Stock Ledger & Emails", sub: "FEFO batches • dry-run POs" },
   { id: "overview", label: "Overview (Replay)", sub: "Dec 2025 v3_fixed policies" },
   { id: "risk", label: "Stock-Out Risk", sub: "Unmitigated 7-day MC" },
   { id: "escalations", label: "Escalations", sub: "warmup only • a/b/OTHER" },
   { id: "recommendations", label: "Recommendations", sub: "warmup only • approval" },
-  { id: "assistant", label: "Assistant", sub: "Read-only • no LLM" },
+  { id: "assistant", label: "Manager Q&A & Policy", sub: "Plates • TreeSHAP • no LLM" },
 ];
 
 export default function App() {

@@ -1,10 +1,17 @@
-"""Clearly labelled DEMO opening stock count seeder for Stage 8 Steps 1-2.
+"""Clearly labelled DEMO opening stock count seeder (anchored 3 days before today).
 
-Creates realistic **synthetic DEMO** opening batches at ``OUT01`` anchored to ``date.today()``:
-  - Healthy stock for most ingredients (expiring ``today + 10d``).
-  - A few deliberate **near-shortage** items (low cover so frozen ``baseline_sS`` triggers orders!).
-  - 1 **expired** batch (``today - 1d``) to prove strict exclusion.
-  - 1 **near-expiry surplus** batch (``today + 2d``) so Expiry Offers reads the same ledger.
+Creates realistic **synthetic DEMO** opening batches at ``outlet_id`` dated ``today - 3 days``
+so that **3 days of automatic sales depletion** (``today - 3d``, ``today - 2d``, ``today - 1d``)
+appear right in ``stock_ledger_events`` — proving idempotent sales depletion and showing an
+exact worked calculation: ``opening - sales × recipe - waste = current``.
+
+- Includes 4 deliberate **near-shortage** items after 3 days of depletion (so frozen
+  ``baseline_sS`` triggers orders in Today's Actions).
+- Includes 1 small **demo waste** event (``2.0 kg`` Paneer on ``today - 1d``) so every term in
+  the reconciliation formula is non-zero.
+- Includes 1 **expired** batch (``today - 1d``) to prove strict exclusion.
+- Includes 1 **near-expiry surplus** batch (Cream ``today + 2d``) so Expiry Offers reads the
+  same ledger.
 """
 
 from __future__ import annotations
@@ -12,9 +19,37 @@ from __future__ import annotations
 from datetime import date, timedelta
 from typing import Any
 
+import pandas as pd
+
 from src import config
+from src.forecasting.extend_2026 import EXTENDED_SYNTH_SALES_CSV
 from src.io_utils import read_csv_safe
 from src.ledger.stock_ledger import StockLedger
+
+
+def _load_recent_sales_window(outlet_id: str, start_d: date, end_d: date) -> pd.DataFrame:
+    """Load real historical/synthetic-2026 sales rows for ``[start_d, end_d]``."""
+    frames: list[pd.DataFrame] = []
+    if start_d.year <= 2025:
+        raw = read_csv_safe(config.RAW_SALES_CSV)
+        frames.append(raw[["date", "outlet_id", "menu_item_id", "demand_quantity"]])
+    if EXTENDED_SYNTH_SALES_CSV.exists():
+        ext = read_csv_safe(EXTENDED_SYNTH_SALES_CSV)
+        frames.append(ext[["date", "outlet_id", "menu_item_id", "demand_quantity"]])
+    if not frames:
+        return pd.DataFrame(columns=["date", "outlet_id", "menu_item_id", "demand_quantity"])
+    all_df = pd.concat(frames, ignore_index=True)
+    all_df["date_str"] = pd.to_datetime(all_df["date"]).dt.strftime("%Y-%m-%d")
+    s_str = start_d.isoformat()
+    e_str = end_d.isoformat()
+    sub = all_df.loc[
+        (all_df["outlet_id"] == outlet_id)
+        & (all_df["date_str"] >= s_str)
+        & (all_df["date_str"] <= e_str),
+        ["date_str", "outlet_id", "menu_item_id", "demand_quantity"],
+    ].copy()
+    sub = sub.rename(columns={"date_str": "date"})
+    return sub
 
 
 def seed_demo_opening_count(
@@ -22,39 +57,49 @@ def seed_demo_opening_count(
     *,
     outlet_id: str = "OUT01",
     today: date | None = None,
+    opening_days_ago: int = 3,
 ) -> dict[str, Any]:
     today_d = today if today is not None else date.today()
-    today_str = today_d.isoformat()
+    open_d = today_d - timedelta(days=opening_days_ago)
+    yesterday_d = today_d - timedelta(days=1)
+    open_str = open_d.isoformat()
+
     ing = read_csv_safe(config.SIMULATED_DATA_DIR / "ingredients.csv")
 
-    # Deliberate near-shortage items (synthetic demo)
-    low_stock_demo = {
-        "ING006": 12.0,   # Chicken (heavy daily usage -> critical shortage before arrival)
-        "ING017": 18.0,   # Paneer (critical/high shortage)
-        "ING012": 10.0,   # Milk (low cover)
-        "ING004": 4.0,    # Cabbage (low cover)
+    # Sized at (today - 3d) so AFTER 3 days of real synthetic sales depletion (+ 2 kg Paneer waste):
+    #   ING006 Chicken: ~115 - ~99 ≈ ~16 kg (CRITICAL near-shortage)
+    #   ING017 Paneer:  ~105 - ~86 - 2.0 waste ≈ ~17 kg (CRITICAL near-shortage + worked example!)
+    #   ING012 Milk:    ~40  - ~29 ≈ ~11 L (CRITICAL near-shortage)
+    #   ING004 Cabbage: ~20  - ~15 ≈ ~5 kg (CRITICAL near-shortage)
+    #   ING009 Cream:   ~118 - ~22 ≈ ~96 L (near-expiry surplus for Expiry Offers!)
+    #   Others:         250 units (healthy cover after 3 days of sales)
+    opening_demo_qty = {
+        "ING006": 115.0,  # Chicken
+        "ING017": 105.0,  # Paneer (featured worked calculation!)
+        "ING012": 40.0,   # Milk
+        "ING004": 20.0,   # Cabbage
+        "ING009": 118.0,  # Cream (near-expiry surplus)
     }
 
     seeded = 0
     for r in ing.itertuples(index=False):
         iid = str(r.ingredient_id)
-        if iid in low_stock_demo:
-            qty = low_stock_demo[iid]
+        if iid in ("ING006", "ING017", "ING012", "ING004"):
+            qty = opening_demo_qty[iid]
             exp = (today_d + timedelta(days=4)).isoformat()
-            note = "DEMO near-shortage opening count (synthetic)"
+            note = f"DEMO opening count ({opening_days_ago}d ago, near-shortage after depletion)"
         elif iid == "ING009":
-            # Healthy main batch + extra near-expiry batch so Expiry Offers also reads the ledger
-            qty = 95.0
+            qty = opening_demo_qty[iid]
             exp = (today_d + timedelta(days=2)).isoformat()
-            note = "DEMO near-expiry surplus Cream (synthetic)"
+            note = f"DEMO opening count ({opening_days_ago}d ago, near-expiry surplus Cream)"
         else:
-            qty = 180.0
+            qty = 250.0
             exp = (today_d + timedelta(days=10)).isoformat()
-            note = "DEMO healthy opening count (synthetic)"
+            note = f"DEMO opening count ({opening_days_ago}d ago, healthy stock)"
 
         ledger.add_opening_or_delivery(
             event_type="opening_count",
-            event_date=today_str,
+            event_date=open_str,
             outlet_id=outlet_id,
             ingredient_id=iid,
             qty=qty,
@@ -65,25 +110,53 @@ def seed_demo_opening_count(
         )
         seeded += 1
 
-    # Add 1 clearly EXPIRED batch (today - 1d) to prove strict exclusion
+    # 1 clearly EXPIRED batch (expired before opening_days_ago so sales depletion MUST skip it!)
+    expired_d = open_d - timedelta(days=1)
     ledger.add_opening_or_delivery(
         event_type="opening_count",
-        event_date=(today_d - timedelta(days=5)).isoformat(),
+        event_date=(expired_d - timedelta(days=5)).isoformat(),
         outlet_id=outlet_id,
         ingredient_id="ING012",
         qty=3.5,
-        expiry_date=(today_d - timedelta(days=1)).isoformat(),
+        expiry_date=expired_d.isoformat(),
         actor="demo_seed",
-        note="DEMO expired batch (must be excluded)",
+        note="DEMO expired batch (expired before depletion window; must be excluded)",
         is_demo=True,
     )
     seeded += 1
 
+    # Automatically deplete real sales from [today - 3d .. today - 1d] ONCE per date!
+    sales_window = _load_recent_sales_window(outlet_id, open_d, yesterday_d)
+    dep_summary = ledger.apply_sales_depletion(sales_window)
+
+    # Record 1 small clearly labelled DEMO waste event on ING017 Paneer so worked math shows waste > 0
+    waste_res = ledger.record_waste(
+        event_date=yesterday_d.isoformat(),
+        outlet_id=outlet_id,
+        ingredient_id="ING017",
+        qty=2.0,
+        actor="demo_seed",
+        note="DEMO spoilage waste (synthetic example)",
+    )
+
+    reconciliation = ledger.get_ingredient_reconciliation(
+        outlet_id, "ING017", as_of_date=today_d.isoformat()
+    )
+
     return {
         "status": "ok",
         "outlet_id": outlet_id,
-        "today": today_str,
+        "today": today_d.isoformat(),
+        "opening_date": open_str,
+        "sales_window": f"{open_str} to {yesterday_d.isoformat()}",
         "batches_seeded": seeded,
+        "sales_depletion": dep_summary,
+        "demo_waste_event": waste_res,
+        "worked_example_reconciliation": reconciliation,
         "is_demo": True,
-        "note": "DEMO synthetic opening count with 4 near-shortage items, 1 near-expiry surplus batch, and 1 expired batch.",
+        "note": (
+            f"DEMO synthetic opening count seeded {opening_days_ago} days before today ({open_str}), "
+            f"auto-depleted across {dep_summary['applied_pairs']} sales day(s) "
+            f"({open_str} to {yesterday_d.isoformat()}) + 2.0 kg DEMO Paneer waste."
+        ),
     }

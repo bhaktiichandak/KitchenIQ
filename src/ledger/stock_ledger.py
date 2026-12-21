@@ -540,6 +540,101 @@ class StockLedger:
             })
         return out
 
+    def get_ingredient_reconciliation(
+        self,
+        outlet_id: str,
+        ingredient_id: str,
+        *,
+        as_of_date: str | None = None,
+    ) -> dict[str, Any]:
+        """Exact ledger reconciliation for one ingredient: opening + delivery - sales×recipe - waste (+ count adj) = current."""
+        as_of = as_of_date or date.today().isoformat()
+        ing = read_csv_safe(config.SIMULATED_DATA_DIR / "ingredients.csv").set_index("ingredient_id")
+        if ingredient_id not in ing.index:
+            raise ValueError(f"Unknown ingredient_id: {ingredient_id}")
+        ing_name = str(ing.loc[ingredient_id, "ingredient_name"])
+        unit = str(ing.loc[ingredient_id, "unit"])
+
+        with sqlite3.connect(self.sqlite_path) as conn:
+            ev_rows = conn.execute(
+                """
+                SELECT event_type, event_date, qty_delta, expiry_date, note, actor
+                FROM stock_ledger_events
+                WHERE outlet_id = ? AND ingredient_id = ?
+                ORDER BY event_date ASC, event_id ASC
+                """,
+                (outlet_id, ingredient_id),
+            ).fetchall()
+
+            b_row = conn.execute(
+                """
+                SELECT
+                    COALESCE(SUM(CASE WHEN expiry_date >= ? THEN remaining_qty ELSE 0.0 END), 0.0),
+                    COALESCE(SUM(CASE WHEN expiry_date < ? THEN remaining_qty ELSE 0.0 END), 0.0)
+                FROM ledger_batches
+                WHERE outlet_id = ? AND ingredient_id = ? AND remaining_qty > 0
+                """,
+                (as_of, as_of, outlet_id, ingredient_id),
+            ).fetchone()
+            usable_est = float(b_row[0])
+            expired_excl = float(b_row[1])
+
+        opening_usable = 0.0
+        opening_expired = 0.0
+        delivery_qty = 0.0
+        sales_dep_qty = 0.0
+        waste_qty = 0.0
+        pc_adj_qty = 0.0
+        sales_dates: list[dict[str, Any]] = []
+
+        for etype, edate, delta, exp, note, actor in ev_rows:
+            d = float(delta)
+            if etype == "opening_count":
+                if exp and str(exp) < as_of:
+                    opening_expired += d
+                else:
+                    opening_usable += d
+            elif etype == "delivery":
+                delivery_qty += d
+            elif etype == "sales_depletion":
+                sales_dep_qty += abs(d)
+                sales_dates.append({"date": str(edate), "qty": round(abs(d), 3), "note": str(note)})
+            elif etype == "waste":
+                waste_qty += abs(d)
+            elif etype == "physical_count_correction":
+                pc_adj_qty += d
+
+        computed_usable = round(opening_usable + delivery_qty - sales_dep_qty - waste_qty + pc_adj_qty, 4)
+        diff = round(computed_usable - usable_est, 4)
+        parts = [f"Opening {opening_usable:.2f} {unit}"]
+        if delivery_qty > 0:
+            parts.append(f"+ Deliveries {delivery_qty:.2f} {unit}")
+        parts.append(f"− Sales × recipe {sales_dep_qty:.2f} {unit}")
+        parts.append(f"− Waste {waste_qty:.2f} {unit}")
+        if abs(pc_adj_qty) > 1e-6:
+            sign = "+" if pc_adj_qty > 0 else "−"
+            parts.append(f"{sign} Count adj {abs(pc_adj_qty):.2f} {unit}")
+        formula_text = " ".join(parts) + f" = Current estimated stock {usable_est:.2f} {unit}"
+
+        return {
+            "outlet_id": outlet_id,
+            "ingredient_id": ingredient_id,
+            "ingredient_name": ing_name,
+            "unit": unit,
+            "as_of_date": as_of,
+            "opening_qty": round(opening_usable, 3),
+            "opening_expired_qty": round(opening_expired, 3),
+            "delivery_qty": round(delivery_qty, 3),
+            "sales_depletion_qty": round(sales_dep_qty, 3),
+            "sales_depletion_by_date": sales_dates,
+            "waste_qty": round(waste_qty, 3),
+            "physical_adjustment_qty": round(pc_adj_qty, 3),
+            "expired_qty_excluded": round(expired_excl, 3),
+            "estimated_stock_qty": round(usable_est, 3),
+            "identity_check_diff": diff,
+            "formula_text": formula_text,
+        }
+
     def get_events(self, outlet_id: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
         with sqlite3.connect(self.sqlite_path) as conn:
             conn.row_factory = sqlite3.Row

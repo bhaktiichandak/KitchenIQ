@@ -14,6 +14,8 @@ import {
   type CafeLiveResponse,
   type ExpiryOfferRow,
   type ExpiryOffersResponse,
+  type ShortageActionRow,
+  createEmailDraft,
   decideExpiryOffer,
   formatInr,
   formatNum,
@@ -38,6 +40,36 @@ export default function CafeHomePage() {
   const [offerReason, setOfferReason] = useState("");
   const [offerMsg, setOfferMsg] = useState<string | null>(null);
   const [offerErr, setOfferErr] = useState<string | null>(null);
+  const [actionMsg, setActionMsg] = useState<string | null>(null);
+  const [actionErr, setActionErr] = useState<string | null>(null);
+
+  async function handleDraftEmail(row: ShortageActionRow) {
+    setActionMsg(null);
+    setActionErr(null);
+    try {
+      const draft = await createEmailDraft({
+        outlet_id: outletId,
+        ingredient_id: row.ingredient_id,
+        ingredient_name: row.ingredient_name,
+        supplier_id: row.supplier_id,
+        supplier_name: row.supplier_name,
+        quantity: row.suggested_order_qty,
+        unit: row.unit,
+        unit_price: row.unit_price_inr,
+        expected_arrival_date: row.expected_arrival_date,
+        created_by: "cafe_home_action",
+        is_demo: true,
+        note: "Drafted from Cafe Home Today's Actions (dry-run preview until SMTP configured)",
+      });
+      setActionMsg(
+        `Drafted ${draft.draft_id} (${draft.quantity} ${draft.unit} ${draft.ingredient_name} → ${draft.supplier_name}). ` +
+        `On-order updated immediately; review, approve, or preview dry-run email in Stock Ledger. Supplier replies are not read automatically.`
+      );
+      setReloadTick((t) => t + 1);
+    } catch (ex) {
+      setActionErr(String(ex));
+    }
+  }
 
   async function handleOfferDecision(e: React.FormEvent) {
     e.preventDefault();
@@ -293,6 +325,8 @@ export default function CafeHomePage() {
             </span>
           )}
         </div>
+        {actionMsg && <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs">{actionMsg}</div>}
+        {actionErr && <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-red-800 text-xs">{actionErr}</div>}
         {!actions?.ledger_initialized ? (
           <div className="text-xs text-amber-900 bg-amber-50 border border-dashed border-amber-300 rounded-lg p-3">
             {actions?.message ?? "Load opening count in Stock Ledger to view today's shortage actions."}
@@ -314,6 +348,7 @@ export default function CafeHomePage() {
                   <th className="py-1.5 px-2 text-right">Cover</th>
                   <th className="py-1.5 px-2 text-right">Suggested PO</th>
                   <th className="py-1.5 pl-2">Supplier (ETA)</th>
+                  <th className="py-1.5 pl-2 text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -329,6 +364,14 @@ export default function CafeHomePage() {
                     <td className="py-1.5 px-2 text-right tabular-nums">{formatNum(a.days_of_cover, 1)}d</td>
                     <td className="py-1.5 px-2 text-right tabular-nums font-semibold">{formatNum(a.suggested_order_qty)} {a.unit} ({formatInr(a.estimated_po_cost_inr)})</td>
                     <td className="py-1.5 pl-2 text-slate-600">{a.supplier_name} ({a.expected_arrival_date})</td>
+                    <td className="py-1.5 pl-2 text-right">
+                      <button
+                        onClick={() => handleDraftEmail(a)}
+                        className="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-medium whitespace-nowrap cursor-pointer"
+                      >
+                        Draft Email
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
