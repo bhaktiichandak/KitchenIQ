@@ -1,0 +1,10 @@
+penalty_mult,policy,total_simulated_cost_inr,stockout_penalty_cost_inr
+0.5,do_nothing,3653095.17,3566036.55
+0.5,baseline_sS,5780598.22,946043.1
+0.5,proposed_heuristic,3760394.19,951477.28
+1.0,do_nothing,7219131.72,7132073.1
+1.0,baseline_sS,6726641.32,1892086.2
+1.0,proposed_heuristic,4711871.47,1902954.56
+2.0,do_nothing,14351204.82,14264146.2
+2.0,baseline_sS,8618727.52,3784172.4
+2.0,proposed_heuristic,6614826.03,3805909.12

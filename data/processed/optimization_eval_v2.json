@@ -1,0 +1,193 @@
+{
+  "variant": "warmup_v2",
+  "rec_counts": {
+    "purchase_order": 286,
+    "escalation": 74,
+    "promotion": 11,
+    "transfer": 7
+  },
+  "feasibility_counts": {
+    "resolved_by_po": 282,
+    "no_shortage": 258,
+    "not_preventable": 74,
+    "resolved_by_both": 4,
+    "resolved_by_transfer": 2
+  },
+  "unmitigated_vs_mitigated_mc_prob": {
+    "unmitigated_do_nothing": 0.5883,
+    "baseline_sS": 0.2317,
+    "mitigated_proposed_heuristic": 0.2261
+  },
+  "primary_realized_demand_eval": [
+    {
+      "policy": "do_nothing",
+      "stockout_freq_pct": 61.33,
+      "unmet_demand_qty": 10392.6,
+      "service_level_pct": 66.53,
+      "holding_cost_inr": 41210.08,
+      "procurement_cost_inr": 0.0,
+      "transfer_cost_inr": 0.0,
+      "expiry_waste_qty": 440.16,
+      "expiry_waste_cost_inr": 45848.54,
+      "stockout_penalty_cost_inr": 7132073.1,
+      "total_simulated_cost_inr": 7219131.72
+    },
+    {
+      "policy": "baseline_sS",
+      "stockout_freq_pct": 23.59,
+      "unmet_demand_qty": 2660.31,
+      "service_level_pct": 91.43,
+      "holding_cost_inr": 77084.39,
+      "procurement_cost_inr": 4711619.34,
+      "transfer_cost_inr": 0.0,
+      "expiry_waste_qty": 440.21,
+      "expiry_waste_cost_inr": 45851.39,
+      "stockout_penalty_cost_inr": 1892086.2,
+      "total_simulated_cost_inr": 6726641.32
+    },
+    {
+      "policy": "proposed_heuristic",
+      "stockout_freq_pct": 24.74,
+      "unmet_demand_qty": 2799.66,
+      "service_level_pct": 90.98,
+      "holding_cost_inr": 95944.89,
+      "procurement_cost_inr": 2644456.34,
+      "transfer_cost_inr": 1961.63,
+      "expiry_waste_qty": 774.12,
+      "expiry_waste_cost_inr": 66554.05,
+      "stockout_penalty_cost_inr": 1902954.56,
+      "total_simulated_cost_inr": 4711871.47
+    }
+  ],
+  "secondary_mc_demand_eval": [
+    {
+      "policy": "do_nothing",
+      "stockout_freq_pct": 58.83,
+      "unmet_demand_qty": 10053.0,
+      "service_level_pct": 66.96,
+      "holding_cost_inr": 42363.77,
+      "procurement_cost_inr": 0.0,
+      "transfer_cost_inr": 0.0,
+      "expiry_waste_qty": 474.34,
+      "expiry_waste_cost_inr": 52484.39,
+      "stockout_penalty_cost_inr": 6873699.79,
+      "total_simulated_cost_inr": 6968547.95
+    },
+    {
+      "policy": "baseline_sS",
+      "stockout_freq_pct": 23.17,
+      "unmet_demand_qty": 2623.62,
+      "service_level_pct": 91.38,
+      "holding_cost_inr": 77675.56,
+      "procurement_cost_inr": 4635980.0,
+      "transfer_cost_inr": 0.0,
+      "expiry_waste_qty": 474.5,
+      "expiry_waste_cost_inr": 52494.78,
+      "stockout_penalty_cost_inr": 1850693.89,
+      "total_simulated_cost_inr": 6616844.23
+    },
+    {
+      "policy": "proposed_heuristic",
+      "stockout_freq_pct": 22.61,
+      "unmet_demand_qty": 2720.86,
+      "service_level_pct": 91.06,
+      "holding_cost_inr": 97596.27,
+      "procurement_cost_inr": 2644456.34,
+      "transfer_cost_inr": 1961.63,
+      "expiry_waste_qty": 819.37,
+      "expiry_waste_cost_inr": 73876.53,
+      "stockout_penalty_cost_inr": 1841093.14,
+      "total_simulated_cost_inr": 4658983.91
+    }
+  ],
+  "sensitivity_penalty_multipliers": [
+    {
+      "penalty_mult": 0.5,
+      "policy": "do_nothing",
+      "total_simulated_cost_inr": 3653095.17,
+      "stockout_penalty_cost_inr": 3566036.55
+    },
+    {
+      "penalty_mult": 0.5,
+      "policy": "baseline_sS",
+      "total_simulated_cost_inr": 5780598.22,
+      "stockout_penalty_cost_inr": 946043.1
+    },
+    {
+      "penalty_mult": 0.5,
+      "policy": "proposed_heuristic",
+      "total_simulated_cost_inr": 3760394.19,
+      "stockout_penalty_cost_inr": 951477.28
+    },
+    {
+      "penalty_mult": 1.0,
+      "policy": "do_nothing",
+      "total_simulated_cost_inr": 7219131.72,
+      "stockout_penalty_cost_inr": 7132073.1
+    },
+    {
+      "penalty_mult": 1.0,
+      "policy": "baseline_sS",
+      "total_simulated_cost_inr": 6726641.32,
+      "stockout_penalty_cost_inr": 1892086.2
+    },
+    {
+      "penalty_mult": 1.0,
+      "policy": "proposed_heuristic",
+      "total_simulated_cost_inr": 4711871.47,
+      "stockout_penalty_cost_inr": 1902954.56
+    },
+    {
+      "penalty_mult": 2.0,
+      "policy": "do_nothing",
+      "total_simulated_cost_inr": 14351204.82,
+      "stockout_penalty_cost_inr": 14264146.2
+    },
+    {
+      "penalty_mult": 2.0,
+      "policy": "baseline_sS",
+      "total_simulated_cost_inr": 8618727.52,
+      "stockout_penalty_cost_inr": 3784172.4
+    },
+    {
+      "penalty_mult": 2.0,
+      "policy": "proposed_heuristic",
+      "total_simulated_cost_inr": 6614826.03,
+      "stockout_penalty_cost_inr": 3805909.12
+    }
+  ],
+  "sensitivity_rankings": {
+    "0.5x": [
+      "do_nothing",
+      "proposed_heuristic",
+      "baseline_sS"
+    ],
+    "1.0x": [
+      "proposed_heuristic",
+      "baseline_sS",
+      "do_nothing"
+    ],
+    "2.0x": [
+      "proposed_heuristic",
+      "baseline_sS",
+      "do_nothing"
+    ]
+  },
+  "ranking_changed_across_sensitivity": true,
+  "promotions_separate_section": {
+    "count": 11,
+    "total_waste_saved_qty_units": 19.96,
+    "total_marketing_cost_inr": 2750.0,
+    "total_simulated_net_benefit_inr": 13988.72,
+    "note": "SIMULATED +30% uplift assumption; EXCLUDED from headline baseline comparison."
+  },
+  "disclaimers": [
+    "Synthetic proof-of-concept data only; not validated production data or real-world savings.",
+    "Historical retrospective backtest covering 2025-12-01 to 2025-12-28 only (Dec 29-31 are not extrapolated); never treat as live inventory or live predictions.",
+    "uses realized weather, so results are optimistic",
+    "Recipes in recipes.csv are standardized assumptions, not learned from data. Validate with a domain expert before real use.",
+    "Stage 3 risk is unmitigated risk (no new orders, transfers, or promotions during horizon).",
+    "No recommendations were executed; all records have status='proposed'.",
+    "Promotions use SIMULATED +30% uplift and are kept OUT of headline policy comparison."
+  ]
+}

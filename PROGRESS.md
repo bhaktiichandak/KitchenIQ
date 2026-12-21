@@ -74,7 +74,27 @@
     - `stress_test_v1`: all `0.0252` vs det `0.0306` | easy (`519`, `83.7%`) `0.0055` vs `0.0058` | uncertain (`101`, `16.3%`) **`0.1269` vs `0.1584`**.
     - `warmup_v2`: all **`0.0454` vs `0.0613`** | easy (`442`, `71.3%`) `0.0087` vs `0.0090` | uncertain (`178`, `28.7%`) **`0.1366` vs `0.1910`**.
   - Realized replay caveat added to `reports/risk_assumptions.md`: reuses the simulator's own FEFO dynamics, so it measures demand-forecast and supplier uncertainty only and does NOT validate the simulator against reality.
-- Created `tests/test_warmup_v2.py` and executed new non-destructive notebooks `notebooks/07b_warmup_inventory_v2.ipynb` and `notebooks/08b_stockout_risk_v2.ipynb` from fresh kernels.
+- Created `tests/test_warmup_v2.py` and executed new non-destructive notebooks `notebooks/07b_warmup_inventory_v2.ipynb` and `notebooks/08b_stockout_risk_v2.ipynb` from fresh kernels (`20/20` tests passed, commits `c27e89d` & `218f5c7`).
+
+### Stage 4 — Optimization & Recommendations (`2026-12-21`)
+- **Frozen config committed BEFORE engine:** `src/optimization/opt_config.py` committed at **`3b9a1da`** (`2026-12-21 11:55:57 +0530`) — **0 parameters modified after seeing results**.
+- Installed lightweight `pydantic==2.14.4` for strict validated recommendation schemas.
+- Created `src/optimization/models.py`, `src/optimization/engine.py`, `src/optimization/evaluate.py`, `tests/test_optimization.py`, `reports/optimization_assumptions.md`, and executed `notebooks/09_inventory_optimization.ipynb` from a fresh kernel (`0` errors, `146,942` bytes).
+- **Primary variant (`warmup_v2` — CRN, *simulation on synthetic data; uses realized weather, so results are optimistic*):**
+  - Proposed recommendations (`378`, ALL `status='proposed'`, **0 executed**): `286` `purchase_order`, `74` `escalation` (`not_preventable_by_ordering`), `11` `promotion` *(separate)*, `7` `transfer`.
+  - Feasibility (`620` cases): `258` `no_shortage`, `282` `resolved_by_po`, `74` `not_preventable`, `4` `resolved_by_both`, `2` `resolved_by_transfer`.
+  - Unmitigated vs mitigated mean MC stock-out probability: `0.5883` (`do_nothing`) → `0.2317` (`baseline_sS`) → **`0.2261`** (`proposed_heuristic`).
+  - **Primary (realized demand, CRN supplier):**
+    - `do_nothing`: SO `61.33%`, unmet `10,392.60`, SL `66.53%`, total `INR 7,219,131.72`
+    - `baseline_sS`: SO **`23.59%`**, unmet **`2,660.31`**, SL **`91.43%`**, waste **`440.21`**, proc `INR 4,711,619.34`, total `INR 6,726,641.32`
+    - `proposed_heuristic`: SO `24.74%`, unmet `2,799.66`, SL `90.98%`, waste `774.12`, proc `INR 2,644,456.34`, transfer `INR 1,961.63`, total **`INR 4,711,871.47`**
+  - **Cost-accounting caveat (reported honestly):** `baseline_sS` slightly beats `proposed_heuristic` on operational service level (`91.43%` vs `90.98%`), unmet qty (`2,660` vs `2,800`), and expiry waste (`440` vs `774`). Lower total cost for `proposed_heuristic` is dominated by **`INR 2.07M` less cash procurement spend** because ending stock at day 7 receives **no salvage value credit**.
+  - **Sensitivity (`0.5x`/`1.0x`/`2.0x` penalty):** **Ranking changes at `0.5x`** (`do_nothing` #1 at `INR 3.65M` < `proposed_heuristic` `3.76M` < `baseline_sS` `5.78M`); `1.0x`/`2.0x` rank `proposed_heuristic` < `baseline_sS` < `do_nothing`.
+  - **Promotions (separate, EXCLUDED from headline):** `11` promos (`SIMULATED +30%` uplift, `15%` discount), `19.96` units targeted, setup cost `INR 2,750`, simulated net benefit `INR 13,988.72`.
+- **Secondary variant (`stress_test_v1`, reported separately):** `461` recs (`396` PO, `46` escalation, `11` transfer, `8` promo); realized SL: `do_nothing` `68.34%` / `baseline_sS` `95.35%` / `proposed_heuristic` `95.83%`; total cost: `6.67M` / `6.01M` / `4.15M` (same `0.5x` sensitivity flip).
+- **Full pytest suite:** **`26/26` passed in `15.31s`** (includes tight-capacity fixture, cold-chain block, expiry buffer, pack/MOQ, unpreventable escalation, hand-computed transfer/PO/promo, anti-leakage perturbation, and determinism).
+- **Note on scenario labels:** Do NOT describe scenario types as causal (e.g., `delayed_delivery` has lower mean risk than `normal` in the data). Describe `scenario_labels` solely as an internal consistency check.
+- **Note on Stage 3 risk terminology:** Always call Stage 3 risk **"unmitigated risk"** (no new orders, transfers, or promotions during horizon).
 
 ## Observed Metrics (Upstream Models — Unchanged, Read-Only)
 - **Validation 1-step (Oct–Nov 2025, `n=6,974` active):** coverage `80.01%`, mean width `22.35`, below `9.41%`, above `10.58%`, symmetric padding `0.22929`.
@@ -104,5 +124,5 @@
 - None.
 
 ## Remaining Tasks
-- Stage 4+: Recommendation engine (transfers, POs, promotions) using the Stage 3 transfer hook and `policy_parameters`, policy RAG aligned to `policy_parameters`, agent/tool layer with explicit human approval gates.
+- Stage 5+: Policy documents & grounded RAG layer aligned to `policy_parameters`, agent/tool layer with explicit human-in-the-loop approval gates (no consequential action runs without approval), and dashboard/UI.
 - Awaiting user instruction (`"continue"`).

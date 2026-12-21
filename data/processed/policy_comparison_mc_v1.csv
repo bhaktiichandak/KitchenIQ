@@ -1,0 +1,4 @@
+policy,stockout_freq_pct,unmet_demand_qty,service_level_pct,holding_cost_inr,procurement_cost_inr,transfer_cost_inr,expiry_waste_qty,expiry_waste_cost_inr,stockout_penalty_cost_inr,total_simulated_cost_inr
+do_nothing,73.18,9382.19,69.17,49371.04,0.0,0.0,1116.42,183414.02,6154653.12,6387438.19
+baseline_sS,19.47,1326.78,95.64,90805.77,4621186.63,0.0,1116.45,183415.83,889201.8,5784610.03
+proposed_heuristic,20.22,1233.92,95.95,110437.62,2832284.83,3112.84,1453.55,201918.87,932117.81,4079871.98
