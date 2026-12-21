@@ -25,6 +25,13 @@ from pydantic import BaseModel, Field
 from src import config
 from src.agent.assistant import KitchenIQAssistant, MockOfflineLLMClient
 from src.agent.tools import ApprovalConflictError, KitchenIQTools
+from src.forecasting.extend_2026 import EXTENDED_SYNTH_DIR
+from src.forecasting.live_engine import EXTENDED_UPLOADED_DIR, UPLOADED_STOCK_CSV
+from src.forecasting.uploads import (
+    validate_and_save_calendar_csv,
+    validate_and_save_sales_csv,
+    validate_and_save_stock_csv,
+)
 from src.io_utils import read_csv_safe
 
 DEFAULT_APPROVALS_DB: Path = config.SIMULATED_DATA_DIR / "approvals_v3.sqlite"
@@ -49,6 +56,11 @@ class ApprovalRequest(BaseModel):
 
 class AssistantQuestion(BaseModel):
     question: str = Field(..., min_length=1, max_length=1000)
+
+
+class CsvUploadRequest(BaseModel):
+    filename: str = Field(default="upload.csv", max_length=200)
+    csv_text: str = Field(..., min_length=1)
 
 
 def _clean_value(v: Any) -> Any:
@@ -362,6 +374,156 @@ def create_app(*, sqlite_path: Path | None = None) -> FastAPI:
             "count": len(rows),
             "rows": rows,
         }
+
+    @app.get("/api/cafe/live")
+    def cafe_live(
+        outlet_id: str = "OUT01",
+        mode: Literal["synthetic", "uploaded"] = "synthetic",
+    ) -> dict[str, Any]:
+        """Serve today + next 7 days live forecast for one cafe outlet (synthetic & uploaded strictly separate)."""
+        src_dir = EXTENDED_SYNTH_DIR if mode == "synthetic" else EXTENDED_UPLOADED_DIR
+        fc_path = src_dir / "live_forecast_today.csv"
+        meta_path = src_dir / "live_forecast_metadata.json"
+        if not fc_path.exists() or not meta_path.exists():
+            raise HTTPException(
+                status_code=404,
+                detail=f"No live forecast found for mode='{mode}'. Upload sales first or generate synthetic continuation.",
+            )
+        fc_df = read_csv_safe(fc_path)
+        meta = _read_json(meta_path)
+        uploaded_available = (EXTENDED_UPLOADED_DIR / "live_forecast_today.csv").exists()
+
+        outlets_df = fc_df[["outlet_id", "outlet_name"]].drop_duplicates().sort_values("outlet_id")
+        outlets = _df_to_records(outlets_df)
+        if outlet_id not in set(outlets_df["outlet_id"].astype(str)):
+            raise HTTPException(status_code=404, detail=f"Unknown outlet_id: {outlet_id}")
+
+        sub = fc_df.loc[fc_df["outlet_id"] == outlet_id].copy()
+        today_str = str(meta["today"])
+        today_df = sub.loc[sub["date"] == today_str].sort_values("p50", ascending=False)
+        today_dishes = _df_to_records(
+            today_df[
+                [
+                    "menu_item_id", "menu_item_name", "category", "regular_price",
+                    "p10", "p50", "p90", "revenue_p10_inr", "revenue_p50_inr", "revenue_p90_inr",
+                ]
+            ]
+        )
+        today_totals = {
+            "units_p10": round(float(today_df["p10"].astype(float).sum()), 1),
+            "units_p50": round(float(today_df["p50"].astype(float).sum()), 1),
+            "units_p90": round(float(today_df["p90"].astype(float).sum()), 1),
+            "revenue_p10_inr": round(float(today_df["revenue_p10_inr"].astype(float).sum()), 2),
+            "revenue_p50_inr": round(float(today_df["revenue_p50_inr"].astype(float).sum()), 2),
+            "revenue_p90_inr": round(float(today_df["revenue_p90_inr"].astype(float).sum()), 2),
+            "range_note": "Summed P10–P90 band across dishes (not a calibrated total-outlet interval).",
+        }
+
+        daily_grp = (
+            sub.groupby(["date", "horizon_from_today", "weather_condition", "temperature_c", "rainfall_mm"], as_index=False)
+            .agg(
+                units_p10=("p10", "sum"),
+                units_p50=("p50", "sum"),
+                units_p90=("p90", "sum"),
+                revenue_p10_inr=("revenue_p10_inr", "sum"),
+                revenue_p50_inr=("revenue_p50_inr", "sum"),
+                revenue_p90_inr=("revenue_p90_inr", "sum"),
+            )
+            .sort_values("date")
+        )
+        for col in ("units_p10", "units_p50", "units_p90", "revenue_p10_inr", "revenue_p50_inr", "revenue_p90_inr"):
+            daily_grp[col] = daily_grp[col].round(2)
+
+        # Recipe-derived ingredient prep list for today (standardized recipe assumptions!)
+        recipes = read_csv_safe(config.RECIPES_CSV)
+        prep_join = today_df[["menu_item_id", "p10", "p50", "p90"]].merge(
+            recipes[["menu_item_id", "ingredient_id", "ingredient_name", "qty_per_serving", "unit"]],
+            on="menu_item_id",
+            how="inner",
+        )
+        prep_join["need_p50"] = prep_join["p50"].astype(float) * prep_join["qty_per_serving"].astype(float)
+        prep_join["need_p90"] = prep_join["p90"].astype(float) * prep_join["qty_per_serving"].astype(float)
+        prep_ing = (
+            prep_join.groupby(["ingredient_id", "ingredient_name", "unit"], as_index=False)[["need_p50", "need_p90"]]
+            .sum()
+            .sort_values("need_p50", ascending=False)
+        )
+        prep_ing["need_p50"] = prep_ing["need_p50"].round(3)
+        prep_ing["need_p90"] = prep_ing["need_p90"].round(3)
+
+        # Ingredient shortage ONLY if current stock CSV has been uploaded!
+        if UPLOADED_STOCK_CSV.exists():
+            stock_df = read_csv_safe(UPLOADED_STOCK_CSV)
+            st_o = stock_df.loc[stock_df["outlet_id"] == outlet_id].copy()
+            st_o["available_qty"] = st_o["available_qty"].astype(float)
+            st_agg = (
+                st_o.groupby("ingredient_id", as_index=False)
+                .agg(stock_qty=("available_qty", "sum"), earliest_expiry=("expiry_date", "min"))
+            )
+            chk = prep_ing.merge(st_agg, on="ingredient_id", how="left")
+            chk["stock_qty"] = chk["stock_qty"].fillna(0.0).round(3)
+            chk["gap_qty"] = (chk["stock_qty"] - chk["need_p50"]).round(3)
+            chk["is_short"] = chk["gap_qty"] < 0.0
+            chk = chk.sort_values("gap_qty", ascending=True)
+            shortages_payload: dict[str, Any] = {
+                "stock_available": True,
+                "source_file": "uploaded_stock.csv",
+                "short_count": int(chk["is_short"].sum()),
+                "rows": _df_to_records(chk),
+            }
+        else:
+            shortages_payload = {
+                "stock_available": False,
+                "message": "No current stock uploaded — upload a current stock CSV to check ingredient shortages.",
+                "short_count": 0,
+                "rows": [],
+            }
+
+        bt_path = EXTENDED_SYNTH_DIR / "backtest_2026_metrics.json"
+        backtest_2026 = _read_json(bt_path) if bt_path.exists() else None
+
+        return {
+            "outlet_id": outlet_id,
+            "mode": mode,
+            "uploaded_forecast_available": uploaded_available,
+            "outlets": outlets,
+            "meta": meta,
+            "today_totals": today_totals,
+            "today_dishes": today_dishes,
+            "seven_day_series": _df_to_records(daily_grp),
+            "prep_list": {
+                "note": "Forecast-derived prep baseline using standardized recipes.csv assumptions (no kitchen yield or batch-size model).",
+                "top_dishes": today_dishes[:10],
+                "ingredients": _df_to_records(prep_ing),
+            },
+            "ingredient_shortages": shortages_payload,
+            "backtest_2026": backtest_2026,
+        }
+
+    @app.post("/api/cafe/upload-sales")
+    def upload_sales(body: CsvUploadRequest) -> dict[str, Any]:
+        try:
+            return validate_and_save_sales_csv(body.csv_text)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/cafe/upload-stock")
+    def upload_stock(body: CsvUploadRequest) -> dict[str, Any]:
+        try:
+            return validate_and_save_stock_csv(body.csv_text)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/cafe/upload-calendar")
+    def upload_calendar(body: CsvUploadRequest) -> dict[str, Any]:
+        try:
+            return validate_and_save_calendar_csv(body.csv_text)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/assistant/ask")
+    def _dummy_health_guard() -> None:  # pragma: no cover
+        raise HTTPException(status_code=405, detail="Use POST /api/assistant/ask")
 
     @app.post("/api/assistant/ask")
     def ask_assistant(body: AssistantQuestion) -> dict[str, Any]:

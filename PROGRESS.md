@@ -187,6 +187,19 @@
 - **Verification:** `pytest -q tests/` → **`55 passed, 2713 warnings in 25.11s`**; `npm.cmd run build` → **passed (`353ms`)**; live browser smoke test verified all 5 screens (`0` console errors, `0` failed HTTP requests across `42` requests), including `warmup_v3` ↔ `stress_v3` switch, `critical` filter (`340` rows), `URGENT (27)` / `DELAYED_PIPELINE (46)` / `OTHER (18)` tabs, simulated approval (`BASEV3_20251130_0001` → 1 audit row, buttons disabled), and Assistant `v3_warmup` citation + approval refusal.
 - **README.md updated** with Windows PowerShell Stage 6 run steps. Committed locally; **not pushed**.
 
+### Stage 7: Live Cafe Home (`today` + 7 Days), Synthetic 2026 Continuation & CSV Uploads — COMPLETE
+- **New synthetic continuation generator (`src/forecasting/extend_2026.py`):** Original `generate_dataset.py` is absent from the repo; built a clearly labelled new statistical continuation (`synthetic_continuation_v1`, seed `2068`) generating `44,250` rows (`2026-01-01`–`2026-12-20`) under `data/extended/synthetic/restaurant_sales_2026_synthetic.csv` (never modifying `data/raw/restaurant_sales.csv`).
+- **75-feature builder (`src/forecasting/features.py`):** Exact parity verified against `forecast_features.csv` on `2025-12-01 OUT01 M01`. Supports optional upcoming calendar/events/promos CSV (`data/extended/optional_calendar_events.csv`).
+- **No-key live weather (`src/forecasting/weather.py`):** Open-Meteo Nagpur (`21.1466, 79.0882`) returned **HTTP 200** (`weather_source=open_meteo_live`, `0` fallback days); labelled `historical_monthly_fallback` retained if blocked.
+- **Recursive live forecast (`src/forecasting/live_engine.py`):** Uses system date (`today=2026-12-21`, `yesterday=2026-12-20`, `stale=False`). Never silently fills gaps (`"data stale, upload sales till <yesterday>"` if stale). Saved `1,000` rows (`8` days × `5` outlets × `25` items) to `data/extended/synthetic/live_forecast_today.csv`.
+- **2026 rolling backtest vs `same_weekday_last_week` (`lag_7`, `50` weekly origins `2026-01-04`–`2026-12-13`):**
+  - LightGBM `p50`: `MAE=8.40`, `WAPE=23.68%`, `bias=-1.99`, `P10–P90 coverage=69.08%`.
+  - `same_weekday_last_week` (`lag_7`): `MAE=10.44`, `WAPE=29.43%`, `bias=-0.01`.
+  - Winner by WAPE: **`LightGBM`** (synthetic 2026 continuation backtest — not real-world accuracy).
+- **CSV uploads (`src/forecasting/uploads.py`, zero new pip deps via JSON `csv_text`):** `POST /api/cafe/upload-{sales,stock,calendar}` with strict validation (no future sales dates, no negatives, no duplicates, known IDs, `discount_pct <= 25%`). Uploaded sales are **added to `raw 2024–2025` history** and kept strictly separate in `data/extended/uploaded/` (gitignored).
+- **New default `CafeHomePage.tsx`:** Shows today's dishes & revenue with `P10–P90` range, 7-day Recharts chart, recipe-derived prep list, conditional ingredient shortages (prompts for stock CSV when absent), 3 upload buttons, and 2026 backtest vs `lag_7`. Existing 5 screens preserved under sidebar.
+- **Verification:** `pytest -q tests/` → **`62 passed, 2749 warnings in 52.60s`**; `npm.cmd run build` → **`✓ built in 537ms`**; live browser check verified `OUT01` (`₹1,82,720.85`, `943.4` plates) → `OUT02` (`₹2,34,876.17`, `1,102.7` plates), `0` console errors, `0` failed requests. Committed locally; **not pushed**.
+
 ## Blockers
 - `gh` CLI is NOT installed and `git remote -v` is empty; user previously asked to hold push until deciding on the 2 large CSV blobs (`48.88 MB`, `35.36 MB`).
 

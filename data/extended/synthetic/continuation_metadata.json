@@ -1,0 +1,17 @@
+{
+  "data_generator": "synthetic_continuation_v1",
+  "disclaimer": "NEW statistical continuation generator fitted from 2024-2025 raw CSV. Original generate_dataset.py is NOT present in this repository. ALL rows are synthetic — NOT real cafe sales.",
+  "start_date": "2026-01-01",
+  "end_date": "2026-12-20",
+  "n_days": 354,
+  "rows": 44250,
+  "outlets": 5,
+  "menu_items": 25,
+  "seed": 2068,
+  "mean_demand_active": 36.57,
+  "fixed_holidays_only": true,
+  "notes": [
+    "Does not simulate movable 2026 Indian lunar festivals, future promos, or local events unless supplied via optional_calendar_events.csv.",
+    "Original data/raw/restaurant_sales.csv was NOT modified."
+  ]
+}

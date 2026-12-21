@@ -1,0 +1,42 @@
+{
+  "mode": "synthetic",
+  "today": "2026-12-21",
+  "yesterday": "2026-12-20",
+  "max_sales_date": "2026-12-20",
+  "is_stale": false,
+  "stale_message": "",
+  "horizon_dates": [
+    "2026-12-21",
+    "2026-12-22",
+    "2026-12-23",
+    "2026-12-24",
+    "2026-12-25",
+    "2026-12-26",
+    "2026-12-27",
+    "2026-12-28"
+  ],
+  "rows": 1000,
+  "source": {
+    "mode": "synthetic",
+    "data_source": "raw_2024_2025 + synthetic_continuation_v1",
+    "is_synthetic": true,
+    "extra_rows": 44250
+  },
+  "weather": {
+    "weather_source": "open_meteo_live",
+    "is_live_weather": true,
+    "location": "Nagpur (21.1466, 79.0882)",
+    "api_provider": "Open-Meteo (no API key)",
+    "temperature_mapping": "daily temperature_2m_max (closest match to raw Nagpur daytime temperature_c)",
+    "fallback_days_count": 0
+  },
+  "optional_calendar_loaded": false,
+  "optional_calendar_dates_count": 0,
+  "calibration_padding_units": 0.22929098829648353,
+  "notes": [
+    "Forecast uses existing LightGBM models (models/optimized/lightgbm_*.pkl) recursively; no retraining.",
+    "Future promos/events default to None/0 unless provided via data/extended/optional_calendar_events.csv.",
+    "LightGBM splits flat beyond training time_index max (2025-09-30).",
+    "Total day/revenue low-high range is a summed band across dishes, not a calibrated outlet interval."
+  ]
+}

@@ -1,15 +1,17 @@
 import { useState } from "react";
 import type { DatasetName } from "./api";
+import CafeHomePage from "./pages/CafeHomePage";
 import OverviewPage from "./pages/OverviewPage";
 import RiskPage from "./pages/RiskPage";
 import EscalationsPage from "./pages/EscalationsPage";
 import RecommendationsPage from "./pages/RecommendationsPage";
 import AssistantPage from "./pages/AssistantPage";
 
-type Screen = "overview" | "risk" | "escalations" | "recommendations" | "assistant";
+type Screen = "home" | "overview" | "risk" | "escalations" | "recommendations" | "assistant";
 
 const NAV_ITEMS: { id: Screen; label: string; sub: string }[] = [
-  { id: "overview", label: "Overview", sub: "v3_fixed policies & risk" },
+  { id: "home", label: "Cafe Home (Today)", sub: "Today + 7 days forecast" },
+  { id: "overview", label: "Overview (Replay)", sub: "Dec 2025 v3_fixed policies" },
   { id: "risk", label: "Stock-Out Risk", sub: "Unmitigated 7-day MC" },
   { id: "escalations", label: "Escalations", sub: "warmup only • a/b/OTHER" },
   { id: "recommendations", label: "Recommendations", sub: "warmup only • approval" },
@@ -17,10 +19,11 @@ const NAV_ITEMS: { id: Screen; label: string; sub: string }[] = [
 ];
 
 export default function App() {
-  const [screen, setScreen] = useState<Screen>("overview");
+  const [screen, setScreen] = useState<Screen>("home");
   const [dataset, setDataset] = useState<DatasetName>("warmup");
 
   const showDatasetSwitch = screen === "overview" || screen === "risk";
+  const isWarmupOnly = screen === "escalations" || screen === "recommendations";
 
   return (
     <div className="min-h-screen flex bg-slate-50 text-slate-900">
@@ -77,14 +80,15 @@ export default function App() {
                 </button>
               ))}
             </div>
-          ) : (
+          ) : isWarmupOnly ? (
             <span className="px-2.5 py-1 rounded bg-slate-900 text-white font-medium text-[11px]">
               warmup only
             </span>
-          )}
+          ) : null}
         </div>
 
         <main className="flex-1 p-6 max-w-7xl w-full mx-auto">
+          {screen === "home" && <CafeHomePage />}
           {screen === "overview" && <OverviewPage dataset={dataset} />}
           {screen === "risk" && <RiskPage dataset={dataset} />}
           {screen === "escalations" && <EscalationsPage />}

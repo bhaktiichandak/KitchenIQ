@@ -284,6 +284,100 @@ export function getAuditLog(): Promise<{ auth_warning: string; count: number; ro
   return fetchJson("/api/audit-log");
 }
 
+export interface LiveDishRow {
+  menu_item_id: string;
+  menu_item_name: string;
+  category: string;
+  regular_price: number;
+  p10: number;
+  p50: number;
+  p90: number;
+  revenue_p10_inr: number;
+  revenue_p50_inr: number;
+  revenue_p90_inr: number;
+}
+
+export interface LiveDayPoint {
+  date: string;
+  horizon_from_today: number;
+  weather_condition: string;
+  temperature_c: number;
+  rainfall_mm: number;
+  units_p10: number;
+  units_p50: number;
+  units_p90: number;
+  revenue_p10_inr: number;
+  revenue_p50_inr: number;
+  revenue_p90_inr: number;
+}
+
+export interface CafeLiveResponse {
+  outlet_id: string;
+  mode: "synthetic" | "uploaded";
+  uploaded_forecast_available: boolean;
+  outlets: { outlet_id: string; outlet_name: string }[];
+  meta: {
+    today: string;
+    yesterday: string;
+    max_sales_date: string;
+    is_stale: boolean;
+    stale_message: string;
+    source: { mode: string; data_source: string; is_synthetic: boolean; extra_rows: number };
+    weather: { weather_source: string; is_live_weather: boolean; location: string; api_provider?: string; note?: string };
+    optional_calendar_loaded: boolean;
+    notes: string[];
+  };
+  today_totals: {
+    units_p10: number;
+    units_p50: number;
+    units_p90: number;
+    revenue_p10_inr: number;
+    revenue_p50_inr: number;
+    revenue_p90_inr: number;
+    range_note: string;
+  };
+  today_dishes: LiveDishRow[];
+  seven_day_series: LiveDayPoint[];
+  prep_list: {
+    note: string;
+    top_dishes: LiveDishRow[];
+    ingredients: { ingredient_id: string; ingredient_name: string; unit: string; need_p50: number; need_p90: number }[];
+  };
+  ingredient_shortages: {
+    stock_available: boolean;
+    message?: string;
+    source_file?: string;
+    short_count: number;
+    rows: { ingredient_id: string; ingredient_name: string; unit: string; need_p50: number; stock_qty: number; gap_qty: number; earliest_expiry: string | null; is_short: boolean }[];
+  };
+  backtest_2026: {
+    disclaimer: string;
+    n_origins: number;
+    first_origin: string;
+    last_origin: string;
+    mean_actual_units: number;
+    lightgbm_p50: { MAE: number; WAPE_pct: number; bias_pred_minus_act: number; p10_p90_coverage_pct: number };
+    same_weekday_last_week_lag7: { MAE: number; WAPE_pct: number; bias_pred_minus_act: number };
+    winner_by_wape: string;
+  } | null;
+}
+
+export function getCafeLive(outletId: string, mode: "synthetic" | "uploaded" = "synthetic"): Promise<CafeLiveResponse> {
+  return fetchJson(`/api/cafe/live?outlet_id=${encodeURIComponent(outletId)}&mode=${encodeURIComponent(mode)}`);
+}
+
+export function uploadCafeCsv(
+  kind: "sales" | "stock" | "calendar",
+  filename: string,
+  csvText: string
+): Promise<Record<string, unknown>> {
+  return fetchJson(`/api/cafe/upload-${kind}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ filename, csv_text: csvText }),
+  });
+}
+
 export function askAssistant(question: string): Promise<AssistantResponse> {
   return fetchJson("/api/assistant/ask", {
     method: "POST",

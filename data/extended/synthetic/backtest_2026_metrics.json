@@ -1,0 +1,80 @@
+{
+  "data_source": "raw_2024_2025 + synthetic_continuation_v1",
+  "is_synthetic_backtest": true,
+  "disclaimer": "Backtest runs on the NEW synthetic 2026 continuation (NOT real cafe sales and NOT the original generator). Uses realized synthetic weather inside 2026.",
+  "n_origins": 50,
+  "first_origin": "2026-01-04",
+  "last_origin": "2026-12-13",
+  "rows": 43750,
+  "mean_actual_units": 35.49,
+  "lightgbm_p50": {
+    "MAE": 8.4,
+    "WAPE_pct": 23.68,
+    "bias_pred_minus_act": -1.99,
+    "p10_p90_coverage_pct": 69.08
+  },
+  "same_weekday_last_week_lag7": {
+    "MAE": 10.44,
+    "WAPE_pct": 29.43,
+    "bias_pred_minus_act": -0.01
+  },
+  "winner_by_wape": "LightGBM",
+  "by_horizon": [
+    {
+      "horizon": 1,
+      "rows": 6250,
+      "lgbm_MAE": 7.56,
+      "lgbm_WAPE_pct": 22.78,
+      "lag7_MAE": 10.07,
+      "lag7_WAPE_pct": 30.32
+    },
+    {
+      "horizon": 2,
+      "rows": 6250,
+      "lgbm_MAE": 7.95,
+      "lgbm_WAPE_pct": 23.89,
+      "lag7_MAE": 10.02,
+      "lag7_WAPE_pct": 30.11
+    },
+    {
+      "horizon": 3,
+      "rows": 6250,
+      "lgbm_MAE": 7.84,
+      "lgbm_WAPE_pct": 23.41,
+      "lag7_MAE": 9.71,
+      "lag7_WAPE_pct": 28.98
+    },
+    {
+      "horizon": 4,
+      "rows": 6250,
+      "lgbm_MAE": 7.9,
+      "lgbm_WAPE_pct": 24.13,
+      "lag7_MAE": 9.98,
+      "lag7_WAPE_pct": 30.46
+    },
+    {
+      "horizon": 5,
+      "rows": 6250,
+      "lgbm_MAE": 8.43,
+      "lgbm_WAPE_pct": 23.36,
+      "lag7_MAE": 10.55,
+      "lag7_WAPE_pct": 29.23
+    },
+    {
+      "horizon": 6,
+      "rows": 6250,
+      "lgbm_MAE": 9.54,
+      "lgbm_WAPE_pct": 24.11,
+      "lag7_MAE": 11.52,
+      "lag7_WAPE_pct": 29.11
+    },
+    {
+      "horizon": 7,
+      "rows": 6250,
+      "lgbm_MAE": 9.59,
+      "lgbm_WAPE_pct": 23.94,
+      "lag7_MAE": 11.27,
+      "lag7_WAPE_pct": 28.13
+    }
+  ]
+}
