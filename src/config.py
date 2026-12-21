@@ -48,6 +48,16 @@ SIMULATED_SQLITE_PATH: Path = SIMULATED_DATA_DIR / "kitcheniq_simulation.sqlite"
 SIMULATED_METADATA_JSON: Path = SIMULATED_DATA_DIR / "simulation_metadata.json"
 DATABASE_SCHEMA_REPORT: Path = REPORTS_DIR / "database_schema.md"
 
+# Stage 3 probabilistic stock-out risk outputs (synthetic backtest replay)
+STOCKOUT_RISK_CSV: Path = PROCESSED_DATA_DIR / "stockout_risk_v1.csv"
+STOCKOUT_RISK_DAILY_CSV: Path = PROCESSED_DATA_DIR / "stockout_risk_daily_v1.csv"
+RESIDUAL_ANALYSIS_JSON: Path = PROCESSED_DATA_DIR / "residual_analysis_v1.json"
+STOCKOUT_RISK_METADATA_JSON: Path = PROCESSED_DATA_DIR / "stockout_risk_metadata_v1.json"
+RISK_EVALUATION_JSON: Path = PROCESSED_DATA_DIR / "risk_evaluation_v1.json"
+RISK_RELIABILITY_CSV: Path = PROCESSED_DATA_DIR / "risk_reliability_v1.csv"
+RISK_BY_SCENARIO_CSV: Path = PROCESSED_DATA_DIR / "risk_by_scenario_v1.csv"
+RISK_ASSUMPTIONS_REPORT: Path = REPORTS_DIR / "risk_assumptions.md"
+
 # Reproducibility and domain constants
 RANDOM_SEED: int = 42
 EXPECTED_OUTLET_COUNT: int = 5

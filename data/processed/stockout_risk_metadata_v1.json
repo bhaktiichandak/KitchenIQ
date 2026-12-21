@@ -1,0 +1,191 @@
+{
+  "stage": "Stage 3 — Probabilistic Stock-Out Risk Estimation",
+  "seed": 42,
+  "n_sims": 2000,
+  "use_horizon_scaling": true,
+  "horizon_dispersion_ratios": [
+    1.028,
+    1.138,
+    1.217,
+    1.197,
+    1.145,
+    1.283,
+    1.108
+  ],
+  "excess_cover_days": 5.0,
+  "stockout_tolerance": 1e-06,
+  "risk_class_thresholds": {
+    "critical": {
+      "prob_only": 0.5,
+      "prob_with_size": 0.25,
+      "size_ratio": 0.1
+    },
+    "high": {
+      "prob_only": 0.2,
+      "prob_with_size": 0.1,
+      "size_ratio": 0.05
+    },
+    "medium": {
+      "prob_only": 0.05,
+      "size_ratio_only": 0.02
+    }
+  },
+  "row_counts": {
+    "stockout_risk_v1": 620,
+    "stockout_risk_daily_v1": 4340
+  },
+  "risk_class_counts": {
+    "critical": 457,
+    "low": 114,
+    "medium": 27,
+    "high": 22
+  },
+  "simulation_diagnostics": {
+    "max_conservation_error": 8.526512829121202e-14,
+    "min_stock_seen": 0.0,
+    "min_shortage_seen": 0.0
+  },
+  "residual_analysis": {
+    "min_joint_vectors_threshold": 30,
+    "min_joint_vectors_found_per_horizon": 4,
+    "direct_multi_horizon_bootstrap_rejected": true,
+    "chosen_method": "7-day moving-block bootstrap of signed 1-step joint residual vectors (actual - p50) from the validation split (2025-10-01 to 2025-11-30, 61 dates -> 55 contiguous 7-day blocks across all 5 outlets x 25 items), scaled by horizon dispersion ratios measured against validation 1-step std.",
+    "one_step_stats": {
+      "validation": {
+        "rows": 6974,
+        "distinct_dates": 61,
+        "contiguous_7d_blocks": 55,
+        "resid_p50_mean_signed": 1.0649,
+        "resid_p50_std": 9.7055,
+        "resid_point_mean_signed": 0.2434
+      },
+      "test_diagnostic_only": {
+        "rows": 3413,
+        "distinct_dates": 31,
+        "resid_p50_mean_signed": 1.9197,
+        "resid_p50_std": 10.8329,
+        "resid_point_mean_signed": 1.3198
+      },
+      "val_plus_test_diagnostic": {
+        "rows": 10387,
+        "distinct_dates": 92,
+        "resid_p50_mean_signed": 1.3458,
+        "resid_p50_std": 10.0973,
+        "cross_item_corr_mean": 0.0391,
+        "cross_item_corr_p90": 0.22,
+        "cross_item_corr_max": 0.7816,
+        "daily_mean_resid_lag1_autocorr": 0.5125,
+        "daily_mean_resid_lag2_autocorr": 0.226,
+        "daily_mean_resid_lag7_autocorr": 0.049
+      }
+    },
+    "multi_horizon_backtest": [
+      {
+        "horizon": 1,
+        "rows": 453,
+        "distinct_joint_vectors_dates": 4,
+        "distinct_origins": 4,
+        "resid_p50_mean_signed": 2.1328,
+        "resid_p50_std": 9.9798,
+        "resid_p50_iqr": 11.0849,
+        "resid_point_mean_signed": 1.8937,
+        "resid_point_std": 9.8472,
+        "ratio_vs_val_1step_std": 1.0283,
+        "ratio_vs_valtest_1step_std": 0.9884,
+        "ratio_vs_h1_std": 1.0
+      },
+      {
+        "horizon": 2,
+        "rows": 454,
+        "distinct_joint_vectors_dates": 4,
+        "distinct_origins": 4,
+        "resid_p50_mean_signed": 1.5547,
+        "resid_p50_std": 11.0485,
+        "resid_p50_iqr": 11.1829,
+        "resid_point_mean_signed": 1.285,
+        "resid_point_std": 11.027,
+        "ratio_vs_val_1step_std": 1.1384,
+        "ratio_vs_valtest_1step_std": 1.0942,
+        "ratio_vs_h1_std": 1.1071
+      },
+      {
+        "horizon": 3,
+        "rows": 453,
+        "distinct_joint_vectors_dates": 4,
+        "distinct_origins": 4,
+        "resid_p50_mean_signed": 3.3997,
+        "resid_p50_std": 11.8095,
+        "resid_p50_iqr": 11.9894,
+        "resid_point_mean_signed": 2.8036,
+        "resid_point_std": 11.5501,
+        "ratio_vs_val_1step_std": 1.2168,
+        "ratio_vs_valtest_1step_std": 1.1696,
+        "ratio_vs_h1_std": 1.1833
+      },
+      {
+        "horizon": 4,
+        "rows": 454,
+        "distinct_joint_vectors_dates": 4,
+        "distinct_origins": 4,
+        "resid_p50_mean_signed": 3.6194,
+        "resid_p50_std": 11.6219,
+        "resid_p50_iqr": 12.8112,
+        "resid_point_mean_signed": 2.9964,
+        "resid_point_std": 11.6277,
+        "ratio_vs_val_1step_std": 1.1975,
+        "ratio_vs_valtest_1step_std": 1.151,
+        "ratio_vs_h1_std": 1.1645
+      },
+      {
+        "horizon": 5,
+        "rows": 405,
+        "distinct_joint_vectors_dates": 4,
+        "distinct_origins": 4,
+        "resid_p50_mean_signed": 1.3868,
+        "resid_p50_std": 11.111,
+        "resid_p50_iqr": 11.3066,
+        "resid_point_mean_signed": 0.9834,
+        "resid_point_std": 11.2738,
+        "ratio_vs_val_1step_std": 1.1448,
+        "ratio_vs_valtest_1step_std": 1.1004,
+        "ratio_vs_h1_std": 1.1133
+      },
+      {
+        "horizon": 6,
+        "rows": 428,
+        "distinct_joint_vectors_dates": 4,
+        "distinct_origins": 4,
+        "resid_p50_mean_signed": 2.7152,
+        "resid_p50_std": 12.4476,
+        "resid_p50_iqr": 12.7283,
+        "resid_point_mean_signed": 1.8884,
+        "resid_point_std": 12.4082,
+        "ratio_vs_val_1step_std": 1.2825,
+        "ratio_vs_valtest_1step_std": 1.2328,
+        "ratio_vs_h1_std": 1.2473
+      },
+      {
+        "horizon": 7,
+        "rows": 430,
+        "distinct_joint_vectors_dates": 4,
+        "distinct_origins": 4,
+        "resid_p50_mean_signed": 2.8394,
+        "resid_p50_std": 10.7531,
+        "resid_p50_iqr": 11.3317,
+        "resid_point_mean_signed": 2.0483,
+        "resid_point_std": 10.8929,
+        "ratio_vs_val_1step_std": 1.1079,
+        "ratio_vs_valtest_1step_std": 1.065,
+        "ratio_vs_h1_std": 1.0775
+      }
+    ],
+    "weather_note": "uses realized weather, so results are optimistic"
+  },
+  "disclaimers": [
+    "Synthetic proof-of-concept data only; not validated production data or real-world savings.",
+    "Historical retrospective backtest covering 2025-12-01 to 2025-12-28 only (Dec 29-31 are not extrapolated); never treat as live inventory or live predictions.",
+    "uses realized weather, so results are optimistic",
+    "Recipes in recipes.csv are standardized assumptions, not learned from data. Validate with a domain expert before real use.",
+    "Stock-out probabilities are simulations on synthetic data, NOT validated real-world probabilities (0 historical stock-outs exist in raw data)."
+  ]
+}

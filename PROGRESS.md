@@ -43,6 +43,22 @@
 - Created `tests/test_simulation.py` — full suite **`pytest -v tests/`: `10/10` passed in `2.89s`** (same-seed hash identity, different-seed divergence, validation & SQLite FKs, anti-leakage perturbation).
 - Created and executed `notebooks/07_inventory_and_supplier_simulation.ipynb` from a fresh kernel (`exec=1..6`, `0` errors, `163,378` bytes).
 
+### Stage 3 — Probabilistic Stock-Out Risk Estimation (`2026-12-21`)
+- Measured distinct joint residual vectors per horizon in the 4-origin backtest: **only `4` per horizon (`h=1..7`)** — well below `30`, so direct multi-horizon bootstrapping was rejected.
+- Created `src/inventory/risk_config.py`, `src/inventory/risk.py`, and `src/inventory/risk_eval.py`:
+  - **Chosen method:** 7-day moving-block bootstrap of signed 1-step joint residual vectors (`actual - p50`) from the **validation split only** (`2025-10-01`–`2025-11-30`, `61` dates → `55` contiguous 7-day blocks across all 5 outlets × 25 items), scaled per horizon by measured ratios `(1.028, 1.138, 1.217, 1.197, 1.145, 1.283, 1.108)`. Preserves cross-item/cross-outlet correlation (`P90=+0.220`), lag-1 autocorrelation (`+0.513`), heteroscedasticity, and signed under-prediction bias.
+  - Simulates menu-item demand (`n_sims=2000`, `seed=42`, single `numpy.random.default_rng`), clips at zero, converts through `recipes.csv` (standardized assumptions, not learned from data), models supplier delivery lead-time jitter/reliability/partial fills, and projects daily **FEFO** inventory (deliveries/transfers → expiry → FEFO serve from usable stock).
+  - Never reads `scenario_labels` or planning-week realized demand inside `risk.py` (only `risk_eval.py` reads `scenario_labels` for internal consistency checks).
+- Saved outputs: `data/processed/stockout_risk_v1.csv` (`620` rows), `stockout_risk_daily_v1.csv` (`4,340` rows), `residual_analysis_v1.json`, `stockout_risk_metadata_v1.json`, `risk_evaluation_v1.json`, `risk_reliability_v1.csv`, `risk_by_scenario_v1.csv`, plus tables `stockout_risk_v1` and `stockout_risk_daily_v1` inside `data/simulated/kitcheniq_simulation.sqlite`.
+- Conservation check: `max_conservation_error = 8.53e-14`, `min_stock_seen = 0.0`, `min_shortage_seen = 0.0`.
+- Risk classes (`n=620`, synthetic replay, no new replenishment POs yet): `critical=457`, `low=114`, `medium=27`, `high=22`. *(High critical count occurs because Stage 2 `normal` cover `3.5–6.0` gross / `~3.2–5.5` usable days < `7`-day horizon with only `22%` open POs.)*
+- **Measured realized replay evaluation (`simulation on synthetic data`; *uses realized weather, so results are optimistic*):**
+  - Brier score: **MC `0.0252`** vs Deterministic `p50` baseline **`0.0306`**.
+  - Classification: MC @ `0.50` (`acc=0.9645, prec=0.9780, rec=0.9737, F1=0.9759, FN=12`); MC @ `0.20` (`rec=0.9891, FN=5`); Det `p50` (`acc=0.9694, prec=0.9888, rec=0.9694, F1=0.9790, FN=14`).
+  - Simulated item P10–P90 vs actual Dec: coverage **`80.31%`** (`below=7.93%`, `above=11.76%`), `median - actual` bias **`-2.0635`**.
+  - **Is risk underestimated?** **YES (slightly):** observed rate **`0.7371`** vs MC mean predicted **`0.7327`** (bias **`-0.0044`**); observed shortage `15.5919` vs MC expected `15.1557` (`-2.8%`). Mid-prob bins `[0.3, 0.9)` show positive `obs - pred` gaps (`+0.037` to `+0.140`).
+- Created `reports/risk_assumptions.md`, `tests/test_risk.py` (**`16/16` total pytest tests passed**), and executed `notebooks/08_stockout_risk_estimation.ipynb` from a fresh kernel.
+
 ## Observed Metrics (Upstream Models — Unchanged, Read-Only)
 - **Validation 1-step (Oct–Nov 2025, `n=6,974` active):** coverage `80.01%`, mean width `22.35`, below `9.41%`, above `10.58%`, symmetric padding `0.22929`.
 - **Retrospective Test 1-step (Dec 2025, `n=3,413` active):** `point` WAPE `17.70%` (MAE `7.69`, Bias `-1.56`), `p50` WAPE `17.77%` (MAE `7.72`, Bias `-2.14`); calibrated coverage `78.32%`, below `8.26%`, above `13.42%`. *(uses realized weather, so results are optimistic)*
@@ -71,6 +87,5 @@
 - None.
 
 ## Remaining Tasks
-- Stage 3: Stochastic stock-out risk estimation resampling multi-horizon recursive residuals (synthetic opening stock + FEFO consumption + scheduled deliveries).
-- Stage 4+: Recommendation engine (transfers, POs, promotions), policy RAG aligned to `policy_parameters`, agent/tool layer with explicit human approval gates.
+- Stage 4+: Recommendation engine (transfers, POs, promotions) using the Stage 3 transfer hook and `policy_parameters`, policy RAG aligned to `policy_parameters`, agent/tool layer with explicit human approval gates.
 - Awaiting user instruction (`"continue"`).
