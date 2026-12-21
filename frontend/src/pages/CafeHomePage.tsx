@@ -9,16 +9,49 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { type CafeLiveResponse, formatInr, formatNum, getCafeLive, uploadCafeCsv } from "../api";
+import {
+  type CafeLiveResponse,
+  type ExpiryOfferRow,
+  type ExpiryOffersResponse,
+  decideExpiryOffer,
+  formatInr,
+  formatNum,
+  getCafeLive,
+  getExpiryOffers,
+  uploadCafeCsv,
+} from "../api";
 
 export default function CafeHomePage() {
   const [outletId, setOutletId] = useState("OUT01");
   const [mode, setMode] = useState<"synthetic" | "uploaded">("synthetic");
   const [data, setData] = useState<CafeLiveResponse | null>(null);
+  const [expiry, setExpiry] = useState<ExpiryOffersResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [uploadMsg, setUploadMsg] = useState<string | null>(null);
   const [uploadErr, setUploadErr] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
+  const [activeOffer, setActiveOffer] = useState<{ row: ExpiryOfferRow; action: "approve" | "reject" } | null>(null);
+  const [offerActor, setOfferActor] = useState("");
+  const [offerReason, setOfferReason] = useState("");
+  const [offerMsg, setOfferMsg] = useState<string | null>(null);
+  const [offerErr, setOfferErr] = useState<string | null>(null);
+
+  async function handleOfferDecision(e: React.FormEvent) {
+    e.preventDefault();
+    if (!activeOffer) return;
+    setOfferMsg(null);
+    setOfferErr(null);
+    try {
+      await decideExpiryOffer(activeOffer.row.offer_id, activeOffer.action, offerActor.trim(), offerReason.trim());
+      setOfferMsg(`Recorded simulated ${activeOffer.action} for ${activeOffer.row.ingredient_name} (nothing published automatically).`);
+      setActiveOffer(null);
+      setOfferActor("");
+      setOfferReason("");
+      setReloadTick((t) => t + 1);
+    } catch (err) {
+      setOfferErr(String(err));
+    }
+  }
 
   async function handleFileUpload(kind: "sales" | "stock" | "calendar", file: File | null) {
     if (!file) return;
@@ -38,9 +71,12 @@ export default function CafeHomePage() {
   useEffect(() => {
     let cancelled = false;
     setError(null);
-    getCafeLive(outletId, mode)
-      .then((res) => {
-        if (!cancelled) setData(res);
+    Promise.all([getCafeLive(outletId, mode), getExpiryOffers(outletId, mode)])
+      .then(([res, expRes]) => {
+        if (!cancelled) {
+          setData(res);
+          setExpiry(expRes);
+        }
       })
       .catch((err) => {
         if (!cancelled) setError(String(err));
@@ -228,6 +264,104 @@ export default function CafeHomePage() {
           )}
         </section>
       </div>
+
+      <section className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold">Expiry Offers (within 3 days • fixed 15% policy discount)</h2>
+            <p className="text-[11px] text-slate-500">
+              FEFO batch allocation • Assumed +{expiry?.uplift_assumption_pct ?? 30}% sales uplift (synthetic assumption) • Net benefit excludes sunk expiring ingredient cost • Nothing is published automatically.
+            </p>
+          </div>
+          {expiry && expiry.expired_excluded_count > 0 && (
+            <span className="text-[11px] px-2.5 py-1 rounded-full bg-red-100 text-red-800 font-medium border border-red-200">
+              {expiry.expired_excluded_count} expired batch(es) excluded — never use
+            </span>
+          )}
+        </div>
+
+        {expiry?.auth_warning && (
+          <div className="rounded-md bg-amber-50 border border-amber-200 px-3 py-1.5 text-[11px] text-amber-900">
+            {expiry.auth_warning}
+          </div>
+        )}
+        {offerMsg && <div className="rounded-md bg-emerald-50 border border-emerald-200 px-3 py-1.5 text-xs text-emerald-800">{offerMsg}</div>}
+        {offerErr && <div className="rounded-md bg-red-50 border border-red-200 px-3 py-1.5 text-xs text-red-800">{offerErr}</div>}
+
+        {activeOffer && (
+          <form onSubmit={handleOfferDecision} className="rounded-lg border-2 border-indigo-500 bg-indigo-50/40 p-3 space-y-2 text-xs">
+            <div className="font-semibold">
+              {activeOffer.action === "approve" ? "Approve" : "Reject"} {activeOffer.row.ingredient_name} ({activeOffer.row.action_type})
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+              <input required value={offerActor} onChange={(e) => setOfferActor(e.target.value)} placeholder="Manager name (NOT authenticated)" className="border border-slate-300 bg-white rounded px-2.5 py-1.5" />
+              <input required value={offerReason} onChange={(e) => setOfferReason(e.target.value)} placeholder="Reason (required)" className="border border-slate-300 bg-white rounded px-2.5 py-1.5" />
+            </div>
+            <div className="flex gap-2">
+              <button type="submit" className={`px-3 py-1 rounded text-white font-medium cursor-pointer ${activeOffer.action === "approve" ? "bg-emerald-600" : "bg-red-600"}`}>
+                Confirm {activeOffer.action}
+              </button>
+              <button type="button" onClick={() => setActiveOffer(null)} className="px-3 py-1 rounded border border-slate-300 bg-white cursor-pointer">Cancel</button>
+            </div>
+          </form>
+        )}
+
+        {!expiry?.stock_available ? (
+          <div className="text-xs text-amber-900 bg-amber-50 border border-dashed border-amber-300 rounded-lg p-3">
+            {expiry?.message ?? "Upload a current stock CSV to see Expiry Offers."} (Demo file available at <code className="font-mono text-[11px]">data/examples/sample_current_stock_demo.csv</code>.)
+          </div>
+        ) : expiry.offers.length === 0 ? (
+          <div className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg p-3">
+            No near-expiry leftover stock within 3 days after FEFO forecast demand allocation.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+            {expiry.offers.map((o) => {
+              const badgeCls =
+                o.action_type === "offer"
+                  ? "bg-emerald-100 text-emerald-800"
+                  : o.action_type === "use_first"
+                  ? "bg-orange-100 text-orange-800"
+                  : "bg-slate-100 text-slate-700";
+              return (
+                <div key={o.offer_id} className="rounded-lg border border-slate-200 p-3 text-xs space-y-2 flex flex-col justify-between bg-slate-50/50">
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-900">{o.ingredient_name} ({o.ingredient_id})</span>
+                      <span className={`px-2 py-0.5 rounded-full font-medium text-[10px] uppercase ${badgeCls}`}>{o.action_type}</span>
+                    </div>
+                    <div className="text-slate-600">
+                      Days left: <span className="font-semibold">{o.days_left}d</span> ({o.expiry_date}) • Leftover: <span className="font-semibold">{formatNum(o.leftover_qty)} {o.unit}</span>
+                    </div>
+                    <div className="text-slate-700">
+                      Dish: <span className="font-medium">{o.dish_name}</span> • Discount: <span className="font-semibold">{o.action_type === "offer" ? `${o.discount_pct}%` : "None"}</span>
+                    </div>
+                    <div className="text-slate-600">
+                      Extra plates (cap +30%): <span className="font-semibold">{formatNum(o.extra_plates_needed, 1)}</span> • Still left: <span className="font-semibold">{formatNum(o.remaining_leftover_qty)} {o.unit}</span>
+                    </div>
+                    <div className={`font-semibold ${o.estimated_rupees_saved_inr > 0 ? "text-emerald-700" : "text-slate-700"}`}>
+                      Est. net benefit: {formatInr(o.estimated_rupees_saved_inr)}
+                    </div>
+                    <div className="text-[11px] text-slate-500">{o.reason}</div>
+                    <div className="text-[10px] text-amber-800">{o.uplift_assumption_note}</div>
+                  </div>
+                  <div className="pt-2 border-t border-slate-200 flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium text-slate-600">Status: {o.status}</span>
+                    {o.status === "proposed" ? (
+                      <div className="flex gap-1.5">
+                        <button onClick={() => setActiveOffer({ row: o, action: "approve" })} className="px-2 py-1 rounded bg-emerald-600 text-white cursor-pointer">Approve</button>
+                        <button onClick={() => setActiveOffer({ row: o, action: "reject" })} className="px-2 py-1 rounded bg-red-600 text-white cursor-pointer">Reject</button>
+                      </div>
+                    ) : (
+                      <span className="text-[10px] text-slate-500">by {o.decided_by}</span>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <section className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm overflow-x-auto">

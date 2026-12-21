@@ -25,6 +25,11 @@ from pydantic import BaseModel, Field
 from src import config
 from src.agent.assistant import KitchenIQAssistant, MockOfflineLLMClient
 from src.agent.tools import ApprovalConflictError, KitchenIQTools
+from src.forecasting.expiry_offers import (
+    OfferDecisionConflictError,
+    compute_expiry_offers,
+    record_offer_decision,
+)
 from src.forecasting.extend_2026 import EXTENDED_SYNTH_DIR
 from src.forecasting.live_engine import EXTENDED_UPLOADED_DIR, UPLOADED_STOCK_CSV
 from src.forecasting.uploads import (
@@ -518,6 +523,56 @@ def create_app(*, sqlite_path: Path | None = None) -> FastAPI:
     def upload_calendar(body: CsvUploadRequest) -> dict[str, Any]:
         try:
             return validate_and_save_calendar_csv(body.csv_text)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/cafe/expiry-offers")
+    def get_expiry_offers(
+        outlet_id: str = "OUT01",
+        mode: Literal["synthetic", "uploaded"] = "synthetic",
+    ) -> dict[str, Any]:
+        try:
+            return compute_expiry_offers(outlet_id=outlet_id, mode=mode, sqlite_path=db_path)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/cafe/expiry-offers/{offer_id}/approve")
+    def approve_expiry_offer(offer_id: str, body: ApprovalRequest) -> dict[str, Any]:
+        parts = offer_id.split("_")
+        oid = parts[2] if len(parts) >= 4 else "UNKNOWN"
+        iid = parts[3] if len(parts) >= 4 else "UNKNOWN"
+        try:
+            return record_offer_decision(
+                offer_id=offer_id,
+                outlet_id=oid,
+                ingredient_id=iid,
+                decision="approved",
+                actor=body.actor,
+                reason=body.reason,
+                sqlite_path=db_path,
+            )
+        except OfferDecisionConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/cafe/expiry-offers/{offer_id}/reject")
+    def reject_expiry_offer(offer_id: str, body: ApprovalRequest) -> dict[str, Any]:
+        parts = offer_id.split("_")
+        oid = parts[2] if len(parts) >= 4 else "UNKNOWN"
+        iid = parts[3] if len(parts) >= 4 else "UNKNOWN"
+        try:
+            return record_offer_decision(
+                offer_id=offer_id,
+                outlet_id=oid,
+                ingredient_id=iid,
+                decision="rejected",
+                actor=body.actor,
+                reason=body.reason,
+                sqlite_path=db_path,
+            )
+        except OfferDecisionConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 

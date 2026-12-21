@@ -200,6 +200,13 @@
 - **New default `CafeHomePage.tsx`:** Shows today's dishes & revenue with `P10–P90` range, 7-day Recharts chart, recipe-derived prep list, conditional ingredient shortages (prompts for stock CSV when absent), 3 upload buttons, and 2026 backtest vs `lag_7`. Existing 5 screens preserved under sidebar.
 - **Verification:** `pytest -q tests/` → **`62 passed, 2749 warnings in 52.60s`**; `npm.cmd run build` → **`✓ built in 537ms`**; live browser check verified `OUT01` (`₹1,82,720.85`, `943.4` plates) → `OUT02` (`₹2,34,876.17`, `1,102.7` plates), `0` console errors, `0` failed requests. Committed locally; **not pushed**.
 
+### Stage 7b: Expiry Offers on Cafe Home — COMPLETE
+- **Module (`src/forecasting/expiry_offers.py`):** Near-expiry window `0..3` days (`days_left < 0` expired strictly excluded from offers and partner stock). Demand allocated **FEFO** across unexpired batches (no double-counting).
+- **Exact economics:** Fixed **`15.0%`** discount (matching `+30%` assumed uplift, `<= 25%` policy cap), `extra_plates = min(leftover_qty / qty_per_serving, 0.30 * normal_plates_before_expiry)`, remaining leftover displayed, partner ingredients must cover **normal forecast demand + extra plates**. `net_benefit_inr = extra_plates * (discounted_price - other_ing_cost) - normal_plates * discount_amt - 250.0` (does NOT double-count sunk expiring ingredient cost). Shows `offer` only when `net_benefit_inr > 0`; else `use_first` or `review`.
+- **Governance:** Manager `approve`/`reject` stored in `expiry_offer_decisions` inside gitignored `approvals_v3.sqlite` (`409` on double decision; unauthenticated simulated approval; nothing published automatically).
+- **Demo CSV (`src/forecasting/make_demo_stock.py` → `data/examples/sample_current_stock_demo.csv`):** Dates generated dynamically from `date.today()` (`2026-12-21`, un-tuned). Output: `expired_excluded = 1` (`ING012 Milk, 6.0 L, 2026-12-20`), `offer_count = 0`, `total_cards = 0` (near-expiry Paneer/Chicken/Cream fully consumed by `OUT01` forecast before expiry).
+- **Verification:** `pytest -q tests/` → **`66 passed, 2749 warnings in 49.81s`** (includes `tests/test_expiry_offers.py`: expired exclusion, FEFO no double-counting, hand-verified net benefit formula, partner-shortage block, demo date anchoring, `409` double decision); `npm.cmd run build` → **`✓ built in 593ms`**. Committed locally; **not pushed**.
+
 ## Blockers
 - `gh` CLI is NOT installed and `git remote -v` is empty; user previously asked to hold push until deciding on the 2 large CSV blobs (`48.88 MB`, `35.36 MB`).
 

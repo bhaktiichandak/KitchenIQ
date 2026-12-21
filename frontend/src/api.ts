@@ -366,6 +366,64 @@ export function getCafeLive(outletId: string, mode: "synthetic" | "uploaded" = "
   return fetchJson(`/api/cafe/live?outlet_id=${encodeURIComponent(outletId)}&mode=${encodeURIComponent(mode)}`);
 }
 
+export interface ExpiryOfferRow {
+  offer_id: string;
+  outlet_id: string;
+  ingredient_id: string;
+  ingredient_name: string;
+  unit: string;
+  expiry_date: string;
+  days_left: number;
+  leftover_qty: number;
+  action_type: "offer" | "use_first" | "review";
+  dish_id: string;
+  dish_name: string;
+  discount_pct: number;
+  normal_plates_before_expiry: number;
+  extra_plates_needed: number;
+  remaining_leftover_qty: number;
+  estimated_rupees_saved_inr: number;
+  other_ing_cost_per_plate_inr: number;
+  discounted_price_inr: number;
+  uplift_assumption_note: string;
+  reason: string;
+  status: "proposed" | "approved" | "rejected";
+  decided_by: string | null;
+  decided_reason: string | null;
+  decided_at_utc: string | null;
+}
+
+export interface ExpiryOffersResponse {
+  stock_available: boolean;
+  message?: string;
+  today?: string;
+  discount_policy_pct: number;
+  uplift_assumption_pct: number;
+  setup_cost_inr: number;
+  expired_excluded_count: number;
+  expired_excluded: { ingredient_id: string; ingredient_name: string; available_qty: number; unit: string; expiry_date: string; days_overdue: number }[];
+  offer_count?: number;
+  offers: ExpiryOfferRow[];
+  auth_warning?: string;
+}
+
+export function getExpiryOffers(outletId: string, mode: "synthetic" | "uploaded" = "synthetic"): Promise<ExpiryOffersResponse> {
+  return fetchJson(`/api/cafe/expiry-offers?outlet_id=${encodeURIComponent(outletId)}&mode=${encodeURIComponent(mode)}`);
+}
+
+export function decideExpiryOffer(
+  offerId: string,
+  action: "approve" | "reject",
+  actor: string,
+  reason: string
+): Promise<Record<string, unknown>> {
+  return fetchJson(`/api/cafe/expiry-offers/${encodeURIComponent(offerId)}/${action}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ actor, reason }),
+  });
+}
+
 export function uploadCafeCsv(
   kind: "sales" | "stock" | "calendar",
   filename: string,
