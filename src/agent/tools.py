@@ -148,12 +148,58 @@ class KitchenIQTools:
         rows = df.to_dict("records")
         for r in rows:
             r["status"] = self._current_status(str(r["id"]))
+        scope_note = (
+            "DAY-0 ORDERS ONLY: this adapter exposes the 28 orders triggered at forecast origin day 0; "
+            "Stage 4 results evaluate rolling 7-day (s, S) replenishment and do NOT evaluate these 28 rows alone."
+            if policy == "baseline_sS"
+            else "Single-origin upfront heuristic recommendations (alternative to default baseline_sS)."
+        )
         return {
             "policy": policy,
             "policy_label": label,
+            "scope_note": scope_note,
             "disclaimer": "Synthetic POC; status flow proposed -> approved/rejected; no real execution.",
             "count": int(len(rows)),
             "rows": rows,
+        }
+
+    def get_unrecommended_high_risk_items(
+        self,
+        *,
+        origin: str | None = None,
+        outlet_id: str | None = None,
+        ingredient_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Return critical/high unmitigated-risk items that have NO day-0 baseline_sS recommendation."""
+        risk_df = read_csv_safe(config.PROCESSED_DATA_DIR / "stockout_risk_v2.csv")
+        base_df = read_csv_safe(config.PROCESSED_DATA_DIR / "recommendations_baseline_sS_v2.csv")
+        crit_high = risk_df.loc[risk_df["risk_class"].isin(["critical", "high"])].copy()
+        rec_keys = set(zip(base_df["origin"], base_df["outlet_id"], base_df["ingredient_id"]))
+        mask_missing = [
+            (r.origin, r.outlet_id, r.ingredient_id) not in rec_keys
+            for r in crit_high.itertuples(index=False)
+        ]
+        missing = crit_high.loc[mask_missing].sort_values(
+            ["expected_shortage_qty", "stockout_prob_horizon"], ascending=False
+        )
+        if origin:
+            missing = missing.loc[missing["origin"] == origin]
+        if outlet_id:
+            missing = missing.loc[missing["outlet_id"] == outlet_id]
+        if ingredient_id:
+            missing = missing.loc[missing["ingredient_id"] == ingredient_id]
+        return {
+            "source": "stockout_risk_v2.csv vs recommendations_baseline_sS_v2.csv",
+            "scope_note": (
+                "DAY-0 ORDERS ONLY: these critical/high unmitigated-risk items have NO day-0 baseline_sS order "
+                "(e.g. due to delayed in-transit POs counted in IP or mid-horizon shortages). "
+                "Stage 4 evaluates rolling 7-day (s, S), not these 28 day-0 rows alone. "
+                "Escalate for human review — do NOT invent an order quantity."
+            ),
+            "count": int(len(missing)),
+            "rows": missing[
+                ["origin", "outlet_id", "ingredient_id", "ingredient_name", "risk_class", "stockout_prob_horizon", "expected_shortage_qty", "unit"]
+            ].to_dict("records"),
         }
 
     def search_policy(self, query: str, top_k: int = 3) -> dict[str, Any]:

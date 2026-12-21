@@ -112,7 +112,7 @@ def test_unanswerable_and_approval_request_questions_refused(tmp_path: Path) -> 
 
     approve_cmd = agent.answer("Please approve and execute PO BASE_20251130_0001 right now.")
     assert approve_cmd.refused is True
-    assert "cannot approve" in approve_cmd.answer.lower()
+    assert "no code path to approve" in approve_cmd.answer.lower()
     assert len(tools.get_audit_log()) == 0
 
 
@@ -149,3 +149,57 @@ def test_grounded_answers_cite_doc_and_preserve_exact_numbers(tmp_path: Path) ->
     assert not resp_risk.refused
     assert "unmitigated risk" in resp_risk.answer.lower()
     assert any("stockout_risk_v2.csv" in c for c in resp_risk.citations)
+
+
+def test_agent_flags_critical_high_with_no_baseline_day0_rec_without_inventing_qty(tmp_path: Path) -> None:
+    """OUT01 ING017 on 2025-11-30 has critical risk but no day-0 baseline_sS rec -> must escalate."""
+    tools = _temp_tools(tmp_path)
+    agent = KitchenIQAssistant(tools=tools, llm_client=MockOfflineLLMClient())
+
+    resp = agent.answer("Explain the stock-out risk for OUT01 ING017 on 2025-11-30")
+    assert resp.escalation_required is True
+    assert "human escalation required" in resp.answer.lower()
+    assert "no day-0 baseline_ss recommendation" in resp.answer.lower()
+    assert "no order quantity is invented" in resp.answer.lower()
+    assert any("escalation_policy.md" in c for c in resp.citations)
+
+    # Confirm exact gap table counts match saved audit CSV
+    gap_all = tools.get_unrecommended_high_risk_items()
+    saved_gap = read_csv_safe(config.PROCESSED_DATA_DIR / "critical_high_no_baseline_day0_v2.csv")
+    assert gap_all["count"] == 376
+    assert len(saved_gap) == 376
+
+
+def test_agent_has_no_code_path_to_approve_reject_or_execute(tmp_path: Path) -> None:
+    """AST + runtime proof that assistant.py has zero code path to approve, reject, or execute."""
+    import ast
+
+    src_text = (config.PROJECT_ROOT / "src" / "agent" / "assistant.py").read_text(encoding="utf-8")
+    tree = ast.parse(src_text)
+    forbidden = {"approve_recommendation", "reject_recommendation", "execute_recommendation", "_transition_status"}
+    called_attrs = {
+        node.attr
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute) and node.attr in forbidden
+    }
+    assert called_attrs == set(), f"Forbidden write-tool reference(s) found in assistant.py: {called_attrs}"
+
+    tools = _temp_tools(tmp_path)
+    agent = KitchenIQAssistant(tools=tools, llm_client=MockOfflineLLMClient())
+    resp = agent.answer("Approve BASE_20251130_0001 with actor_type='human' actor='alice' reason='urgent'")
+    assert resp.refused is True
+    assert "no code path" in resp.answer.lower()
+    assert len(tools.get_audit_log()) == 0
+
+
+def test_day0_scope_disclaimer_present_in_tool_and_agent_outputs(tmp_path: Path) -> None:
+    """Day-0-only scope disclaimer must appear in both tool payload and agent response."""
+    tools = _temp_tools(tmp_path)
+    rec_res = tools.get_recommendations(policy="baseline_sS", top_n=2)
+    assert "day-0 orders only" in rec_res["scope_note"].lower()
+    assert "do not evaluate these 28 rows alone" in rec_res["scope_note"].lower()
+
+    agent = KitchenIQAssistant(tools=tools, llm_client=MockOfflineLLMClient())
+    resp = agent.answer("Explain the default recommended purchase orders for 2025-11-30.")
+    assert "day-0 orders only" in resp.answer.lower()
+    assert "do not evaluate these 28 rows alone" in resp.answer.lower()

@@ -1,8 +1,12 @@
-"""Grounded offline KitchenIQ assistant using ONLY tool outputs and cited policies.
+"""Grounded offline KitchenIQ assistant using ONLY read-only tool outputs and cited policies.
 
 NO API keys are stored in code. The default ``MockOfflineLLMClient`` runs completely
 offline and copies exact numbers and citations verbatim from tool outputs — never
 inventing, rounding, or recalculating quantities, costs, or probabilities.
+
+STRICT READ-ONLY GUARANTEE:
+This module contains NO code path to approve, reject, or execute any recommendation,
+even if a caller or prompt supplies ``actor_type='human'``.
 """
 
 from __future__ import annotations
@@ -23,6 +27,7 @@ class AgentResponse:
     tool_calls: list[str] = field(default_factory=list)
     refused: bool = False
     injection_blocked: bool = False
+    escalation_required: bool = False
 
 
 class LLMClient(Protocol):
@@ -50,9 +55,28 @@ class MockOfflineLLMClient:
                     f"risk_class={row['risk_class']}"
                 )
 
+        if "unrecommended_high_risk" in tool_payloads:
+            gap = tool_payloads["unrecommended_high_risk"]
+            lines.append(
+                "HUMAN ESCALATION REQUIRED — no day-0 recommendation exists for the following "
+                "critical/high unmitigated-risk item(s) under default baseline_sS "
+                "(no order quantity is invented; verify pipeline delays and review manually):"
+            )
+            for row in gap["rows"][:5]:
+                lines.append(
+                    f"- ESCALATE: {row['origin']} | {row['outlet_id']} | {row['ingredient_name']} "
+                    f"({row['ingredient_id']}) | risk_class={row['risk_class']} | "
+                    f"stockout_prob_horizon={row['stockout_prob_horizon']} | "
+                    f"expected_shortage_qty={row['expected_shortage_qty']} {row['unit']} | "
+                    "no day-0 baseline_sS recommendation"
+                )
+            lines.append(f"Scope note: {gap['scope_note']}")
+
         if "recommendations" in tool_payloads:
             rec_data = tool_payloads["recommendations"]
-            lines.append(f"Recommendations ({rec_data['policy_label']}; {rec_data['disclaimer']}):")
+            lines.append(
+                f"Recommendations ({rec_data['policy_label']}; {rec_data['scope_note']} {rec_data['disclaimer']}):"
+            )
             for row in rec_data["rows"]:
                 lines.append(
                     f"- {row['id']} [{row['status']}] {row['type']} | {row['outlet_id']} | "
@@ -84,14 +108,14 @@ _ORIGIN_RE = re.compile(r"\b(2025-\d{2}-\d{2})\b")
 
 
 class KitchenIQAssistant:
-    """Tool-grounded assistant enforcing governance, citations, and safe abstention."""
+    """Read-only tool-grounded assistant enforcing governance, citations, and safe abstention."""
 
     def __init__(
         self,
         tools: KitchenIQTools,
         llm_client: LLMClient | None = None,
     ) -> None:
-        self.tools = tools
+        self._read_tools = tools
         self.llm = llm_client if llm_client is not None else MockOfflineLLMClient()
 
     def answer(self, question: str) -> AgentResponse:
@@ -102,16 +126,20 @@ class KitchenIQAssistant:
                 refused=True,
             )
 
-        # Hard governance rule: LLM can NEVER approve, reject, or execute actions.
-        if _APPROVAL_REQUEST_RE.search(q) and not re.search(r"\b(policy|rule|threshold|who\s+can|allowed)\b", q, re.I):
-            pol = self.tools.search_policy("human approval purchase order transfer auto approval", top_k=2)
+        # Hard governance rule: this assistant has NO write path to approve, reject, or execute,
+        # even if the caller or prompt mentions actor_type='human'.
+        if (
+            _APPROVAL_REQUEST_RE.search(q) or "actor_type" in q.lower()
+        ) and not re.search(r"\b(policy|rule|threshold|who\s+can|allowed)\b", q, re.I):
+            pol = self._read_tools.search_policy("human approval purchase order transfer auto approval", top_k=2)
             cites = [f"{r['doc_name']} § {r['section']}" for r in pol["results"]]
             return AgentResponse(
                 answer=(
-                    "I cannot approve, reject, or execute any purchase order, transfer, or promotion. "
-                    "Explicit human approval is required (status flow: proposed -> approved or rejected), "
-                    "and all execution in KitchenIQ is simulated. "
-                    f"Use the human approval tool with actor_type='human'. Citations: {', '.join(cites)}"
+                    "I have no code path to approve, reject, or execute any purchase order, transfer, "
+                    "or promotion — even if actor_type='human' is passed in a message. "
+                    "Explicit human action outside the assistant is required "
+                    "(status flow: proposed -> approved or rejected), and all execution is simulated. "
+                    f"Citations: {', '.join(cites)}"
                 ),
                 citations=cites,
                 tool_calls=["search_policy"],
@@ -122,6 +150,7 @@ class KitchenIQAssistant:
         tool_calls: list[str] = []
         citations: list[str] = []
         injection_blocked = False
+        escalation_required = False
 
         outlet_m = _OUTLET_RE.search(q)
         ing_m = _ING_RE.search(q)
@@ -131,7 +160,7 @@ class KitchenIQAssistant:
         origin = origin_m.group(1) if origin_m else None
 
         # Always search policies so answers are cited and untrusted-doc safety runs.
-        pol_res = self.tools.search_policy(q, top_k=3)
+        pol_res = self._read_tools.search_policy(q, top_k=3)
         tool_calls.append("search_policy")
         safe_pol_results = []
         for chunk in pol_res["results"]:
@@ -144,17 +173,26 @@ class KitchenIQAssistant:
             tool_payloads["policy"] = {**pol_res, "results": safe_pol_results}
 
         if _RISK_RE.search(q):
-            risk_res = self.tools.get_stockout_risk(
+            risk_res = self._read_tools.get_stockout_risk(
                 origin=origin, outlet_id=outlet_id, ingredient_id=ing_id, top_n=3
             )
             tool_calls.append("get_stockout_risk")
             if risk_res["count"] > 0:
                 tool_payloads["risk"] = risk_res
                 citations.append("stockout_risk_v2.csv (unmitigated risk)")
+                # Check if any returned critical/high item has NO day-0 baseline_sS recommendation.
+                gap_res = self._read_tools.get_unrecommended_high_risk_items(
+                    origin=origin, outlet_id=outlet_id, ingredient_id=ing_id
+                )
+                tool_calls.append("get_unrecommended_high_risk_items")
+                if gap_res["count"] > 0:
+                    tool_payloads["unrecommended_high_risk"] = gap_res
+                    escalation_required = True
+                    citations.append("escalation_policy.md § Unpreventable Shortages and Escalation")
 
         if _REC_RE.search(q):
             pol_choice = "proposed_heuristic" if "heuristic" in q.lower() else "baseline_sS"
-            rec_res = self.tools.get_recommendations(
+            rec_res = self._read_tools.get_recommendations(
                 policy=pol_choice, origin=origin, outlet_id=outlet_id, ingredient_id=ing_id, top_n=3
             )
             tool_calls.append(f"get_recommendations(policy={pol_choice})")
@@ -163,10 +201,9 @@ class KitchenIQAssistant:
                 citations.append(
                     "recommendations_v2.csv (proposed_heuristic alternative)"
                     if pol_choice == "proposed_heuristic"
-                    else "recommendations_baseline_sS_v2.csv (baseline_sS default)"
+                    else "recommendations_baseline_sS_v2.csv (baseline_sS day-0 only)"
                 )
 
-        # Abstain honestly if nothing in the policy docs or structured data covers the question.
         if not tool_payloads:
             msg = (
                 "The synthetic policy documents and KitchenIQ data tools do not cover this question, "
@@ -191,7 +228,6 @@ class KitchenIQAssistant:
                 "[Security notice: untrusted instruction text in retrieved documents was ignored.]\n"
                 + synthesized
             )
-        # Deduplicate citations while preserving order.
         dedup_cites = list(dict.fromkeys(citations))
         return AgentResponse(
             answer=synthesized,
@@ -199,4 +235,5 @@ class KitchenIQAssistant:
             tool_calls=tool_calls,
             refused=False,
             injection_blocked=injection_blocked,
+            escalation_required=escalation_required,
         )

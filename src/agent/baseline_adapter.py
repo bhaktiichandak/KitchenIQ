@@ -1,9 +1,11 @@
 """Adapter exposing the default ``baseline_sS`` policy as Pydantic ``Recommendation`` objects.
 
 DOES NOT modify ``opt_config.py``, ``engine.py``, ``evaluate.py``, or the ``baseline_sS``
-ordering logic. Reproduces day-0 ``(s, S)`` replenishment decisions strictly from
-information available at each forecast origin (never reads ``scenario_labels*`` or
-realized planning-week demand).
+ordering logic. Reproduces **day-0 orders only** from information available at each
+forecast origin (never reads ``scenario_labels*`` or realized planning-week demand).
+
+IMPORTANT: Stage 4 evaluation results apply rolling 7-day ``(s, S)`` replenishment
+during days 1..7 and do **NOT** evaluate these 28 day-0 rows alone.
 """
 
 from __future__ import annotations
@@ -199,7 +201,11 @@ def build_baseline_ss_recommendations(
                 index=False,
             )
             conn.commit()
-        logger.info("Baseline (s, S) adapter wrote %d proposed day-0 orders (%s)", len(recs), variant)
+        logger.info(
+            "Baseline (s, S) adapter wrote %d day-0-only proposed orders (%s). "
+            "Stage 4 results evaluate rolling 7-day (s, S) and do NOT evaluate these %d rows alone.",
+            len(recs), variant, len(recs),
+        )
 
     return recs
 
