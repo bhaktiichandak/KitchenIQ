@@ -20,6 +20,7 @@ from src import config
 from src.io_utils import read_csv_safe
 
 DEMO_STOCK_CSV: Path = config.PROJECT_ROOT / "data" / "examples" / "sample_current_stock_demo.csv"
+SURPLUS_DEMO_STOCK_CSV: Path = config.PROJECT_ROOT / "data" / "examples" / "sample_surplus_stock_demo.csv"
 
 
 def generate_demo_stock_csv(*, today: date | None = None, out_path: Path = DEMO_STOCK_CSV) -> pd.DataFrame:
@@ -56,6 +57,51 @@ def generate_demo_stock_csv(*, today: date | None = None, out_path: Path = DEMO_
     return df
 
 
+def generate_surplus_demo_stock_csv(
+    *,
+    today: date | None = None,
+    out_path: Path = SURPLUS_DEMO_STOCK_CSV,
+) -> pd.DataFrame:
+    """Surplus demo scenario: ample near-expiry stock + healthy partner stock to create leftover.
+
+    Clearly labelled synthetic DEMO data (dates generated from ``date.today()``).
+    Does NOT alter the offer formula or thresholds; shows whatever result (offer/use_first/review) comes.
+    """
+    today_d = today if today is not None else date.today()
+    ing = read_csv_safe(config.SIMULATED_DATA_DIR / "ingredients.csv")
+
+    rows = []
+    # Healthy partner stock for all 31 ingredients at OUT01 (expiring today + 10d)
+    for r in ing.itertuples(index=False):
+        rows.append({
+            "outlet_id": "OUT01",
+            "ingredient_id": str(r.ingredient_id),
+            "available_qty": 250.0,
+            "expiry_date": (today_d + timedelta(days=10)).isoformat(),
+        })
+
+    # 1 clearly EXPIRED batch (today - 1d) to verify strict exclusion
+    rows.append({
+        "outlet_id": "OUT01",
+        "ingredient_id": "ING012",
+        "available_qty": 4.0,
+        "expiry_date": (today_d - timedelta(days=1)).isoformat(),
+    })
+    # Surplus demo scenario: near-expiry batches intentionally exceeding 1-3d demand
+    rows.extend([
+        {"outlet_id": "OUT01", "ingredient_id": "ING017", "available_qty": 120.0, "expiry_date": (today_d + timedelta(days=1)).isoformat()},  # Paneer +1d
+        {"outlet_id": "OUT01", "ingredient_id": "ING006", "available_qty": 180.0, "expiry_date": (today_d + timedelta(days=2)).isoformat()},  # Chicken +2d
+        {"outlet_id": "OUT01", "ingredient_id": "ING009", "available_qty": 95.0, "expiry_date": (today_d + timedelta(days=3)).isoformat()},   # Cream +3d
+    ])
+
+    df = pd.DataFrame(rows)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    df.to_csv(out_path, index=False)
+    return df
+
+
 if __name__ == "__main__":
-    df = generate_demo_stock_csv()
-    print(f"Generated DEMO stock CSV ({len(df)} rows, anchored to {date.today().isoformat()}) -> {DEMO_STOCK_CSV}")
+    df1 = generate_demo_stock_csv()
+    df2 = generate_surplus_demo_stock_csv()
+    print(f"Generated DEMO stock CSV ({len(df1)} rows, anchored to {date.today().isoformat()}) -> {DEMO_STOCK_CSV}")
+    print(f"Generated SURPLUS DEMO stock CSV ({len(df2)} rows, anchored to {date.today().isoformat()}) -> {SURPLUS_DEMO_STOCK_CSV}")

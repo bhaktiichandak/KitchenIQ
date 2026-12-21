@@ -385,6 +385,7 @@ export interface ExpiryOfferRow {
   estimated_rupees_saved_inr: number;
   other_ing_cost_per_plate_inr: number;
   discounted_price_inr: number;
+  arithmetic_breakdown: string;
   uplift_assumption_note: string;
   reason: string;
   status: "proposed" | "approved" | "rejected";

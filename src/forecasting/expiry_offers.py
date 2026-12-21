@@ -387,6 +387,15 @@ def compute_expiry_offers(
                         f"(<= 0 after discounting {best_eval['normal_plates']:.1f} normal plates & ₹{SETUP_COST_INR:.0f} setup)."
                     )
 
+            if best_eval is not None:
+                arith = (
+                    f"{best_eval['extra_plates_needed']:.2f} × (₹{best_eval['discounted_price_inr']:.2f} − ₹{best_eval['other_ing_cost_per_plate_inr']:.2f}) "
+                    f"− {best_eval['normal_plates']:.2f} × ₹{best_eval['discount_amt_per_plate_inr']:.2f} − ₹{SETUP_COST_INR:.0f} "
+                    f"= ₹{best_eval['estimated_rupees_saved_inr']:.2f}"
+                )
+            else:
+                arith = "No eligible recipe dish found for this ingredient."
+
             offers.append({
                 "offer_id": offer_id,
                 "outlet_id": outlet_id,
@@ -406,6 +415,7 @@ def compute_expiry_offers(
                 "estimated_rupees_saved_inr": best_eval["estimated_rupees_saved_inr"] if best_eval else 0.0,
                 "other_ing_cost_per_plate_inr": best_eval["other_ing_cost_per_plate_inr"] if best_eval else 0.0,
                 "discounted_price_inr": best_eval["discounted_price_inr"] if best_eval else 0.0,
+                "arithmetic_breakdown": arith,
                 "uplift_assumption_note": f"Assumed +{int(ASSUMED_UPLIFT_FRACTION*100)}% sales uplift at {int(FIXED_OFFER_DISCOUNT_PCT)}% discount (synthetic assumption, not validated elasticity).",
                 "reason": reason,
                 "status": dec["status"] if dec else "proposed",

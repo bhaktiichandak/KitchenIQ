@@ -311,8 +311,8 @@ export default function CafeHomePage() {
             {expiry?.message ?? "Upload a current stock CSV to see Expiry Offers."} (Demo file available at <code className="font-mono text-[11px]">data/examples/sample_current_stock_demo.csv</code>.)
           </div>
         ) : expiry.offers.length === 0 ? (
-          <div className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg p-3">
-            No near-expiry leftover stock within 3 days after FEFO forecast demand allocation.
+          <div className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg p-3 font-medium">
+            No offer needed: near-expiry stock should be used by forecast demand
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -341,6 +341,9 @@ export default function CafeHomePage() {
                     </div>
                     <div className={`font-semibold ${o.estimated_rupees_saved_inr > 0 ? "text-emerald-700" : "text-slate-700"}`}>
                       Est. net benefit: {formatInr(o.estimated_rupees_saved_inr)}
+                    </div>
+                    <div className="text-[10px] font-mono bg-white border border-slate-200 rounded px-2 py-1 text-slate-700">
+                      {o.arithmetic_breakdown}
                     </div>
                     <div className="text-[11px] text-slate-500">{o.reason}</div>
                     <div className="text-[10px] text-amber-800">{o.uplift_assumption_note}</div>
