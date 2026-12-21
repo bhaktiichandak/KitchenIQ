@@ -14,11 +14,31 @@ from __future__ import annotations
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from src import config
 from src.agent.rag import PolicyRetriever
 from src.io_utils import read_csv_safe
+
+
+class ApprovalConflictError(ValueError):
+    """Raised when a recommendation cannot be approved due to status or cross-policy conflict."""
+
+
+DATASET_VERSION_FILES: dict[str, dict[str, str]] = {
+    "v3_warmup": {
+        "risk": "stockout_risk_v3_warmup.csv",
+        "baseline_recs": "recommendations_baseline_sS_v3_warmup.csv",
+        "heuristic_recs": "recommendations_v3_warmup.csv",
+        "label": "warmup_v3 (leakage-free)",
+    },
+    "v2": {
+        "risk": "stockout_risk_v2.csv",
+        "baseline_recs": "recommendations_baseline_sS_v2.csv",
+        "heuristic_recs": "recommendations_v2.csv",
+        "label": "warmup_v2 (SUPERSEDED legacy)",
+    },
+}
 
 APPROVAL_DDL: tuple[str, ...] = (
     """
@@ -56,7 +76,18 @@ class KitchenIQTools:
         *,
         sqlite_path: Path = config.SIMULATED_SQLITE_PATH,
         retriever: PolicyRetriever | None = None,
+        dataset_version: Literal["v3_warmup", "v2"] = "v3_warmup",
     ) -> None:
+        if dataset_version not in DATASET_VERSION_FILES:
+            raise ValueError(
+                f"Unsupported dataset_version '{dataset_version}'. Expected one of {sorted(DATASET_VERSION_FILES)}."
+            )
+        self.dataset_version = dataset_version
+        files = DATASET_VERSION_FILES[dataset_version]
+        self.risk_filename = files["risk"]
+        self.baseline_recs_filename = files["baseline_recs"]
+        self.heuristic_recs_filename = files["heuristic_recs"]
+        self.dataset_label = files["label"]
         self.sqlite_path = Path(sqlite_path)
         self.retriever = retriever if retriever is not None else PolicyRetriever()
         self._init_audit_tables()
@@ -69,10 +100,10 @@ class KitchenIQTools:
 
     def _load_recs_df(self, policy: str = "baseline_sS") -> tuple[str, Any]:
         if policy == "baseline_sS":
-            csv_path = config.PROCESSED_DATA_DIR / "recommendations_baseline_sS_v2.csv"
+            csv_path = config.PROCESSED_DATA_DIR / self.baseline_recs_filename
             label = "baseline_sS (default policy)"
         elif policy == "proposed_heuristic":
-            csv_path = config.PROCESSED_DATA_DIR / "recommendations_v2.csv"
+            csv_path = config.PROCESSED_DATA_DIR / self.heuristic_recs_filename
             label = "proposed_heuristic (labelled alternative; under full on-hand+in-transit accounting baseline_sS ranks higher)"
         else:
             raise ValueError(f"Unknown policy '{policy}'. Use 'baseline_sS' or 'proposed_heuristic'.")
@@ -103,10 +134,10 @@ class KitchenIQTools:
         outlet_id: str | None = None,
         ingredient_id: str | None = None,
         risk_class: str | None = None,
-        top_n: int = 5,
+        top_n: int | None = 5,
     ) -> dict[str, Any]:
-        """Query Stage 3b unmitigated stock-out risk (warmup_v2 synthetic replay)."""
-        df = read_csv_safe(config.PROCESSED_DATA_DIR / "stockout_risk_v2.csv")
+        """Query unmitigated stock-out risk (defaults to leakage-free ``v3_warmup``)."""
+        df = read_csv_safe(config.PROCESSED_DATA_DIR / self.risk_filename)
         if origin:
             df = df.loc[df["origin"] == origin]
         if outlet_id:
@@ -115,9 +146,11 @@ class KitchenIQTools:
             df = df.loc[df["ingredient_id"] == ingredient_id]
         if risk_class:
             df = df.loc[df["risk_class"] == risk_class]
-        df = df.sort_values(["expected_shortage_qty", "stockout_prob_horizon"], ascending=False).head(top_n)
+        df = df.sort_values(["expected_shortage_qty", "stockout_prob_horizon"], ascending=False)
+        if top_n is not None:
+            df = df.head(top_n)
         return {
-            "source": "stockout_risk_v2.csv (warmup_v2)",
+            "source": f"{self.risk_filename} ({self.dataset_label})",
             "risk_type": "unmitigated risk (no new orders, transfers, or promotions during horizon)",
             "disclaimer": f"Simulation on synthetic data; {config.REALIZED_WEATHER_NOTE}.",
             "count": int(len(df)),
@@ -132,10 +165,11 @@ class KitchenIQTools:
         outlet_id: str | None = None,
         ingredient_id: str | None = None,
         rec_type: str | None = None,
-        top_n: int = 5,
+        top_n: int | None = 5,
     ) -> dict[str, Any]:
-        """Query proposed recommendations (defaults to ``baseline_sS``)."""
+        """Query proposed recommendations (defaults to ``baseline_sS`` on ``v3_warmup``)."""
         label, df = self._load_recs_df(policy)
+        total_baseline_rows = int(len(df)) if policy == "baseline_sS" else 0
         if origin:
             df = df.loc[df["origin"] == origin]
         if outlet_id:
@@ -144,19 +178,22 @@ class KitchenIQTools:
             df = df.loc[df["ingredient_id"] == ingredient_id]
         if rec_type:
             df = df.loc[df["type"] == rec_type]
-        df = df.head(top_n).copy()
+        if top_n is not None:
+            df = df.head(top_n)
+        df = df.copy()
         rows = df.to_dict("records")
         for r in rows:
             r["status"] = self._current_status(str(r["id"]))
         scope_note = (
-            "DAY-0 ORDERS ONLY: this adapter exposes the 28 orders triggered at forecast origin day 0; "
-            "Stage 4 results evaluate rolling 7-day (s, S) replenishment and do NOT evaluate these 28 rows alone."
+            f"DAY-0 ORDERS ONLY (warmup only): this adapter exposes the {total_baseline_rows} orders triggered at forecast origin day 0; "
+            f"Stage 4 results evaluate rolling 7-day (s, S) replenishment and do NOT evaluate these {total_baseline_rows} rows alone."
             if policy == "baseline_sS"
-            else "Single-origin upfront heuristic recommendations (alternative to default baseline_sS)."
+            else "Single-origin upfront heuristic recommendations (warmup only; labelled alternative to default baseline_sS)."
         )
         return {
             "policy": policy,
             "policy_label": label,
+            "dataset_version": self.dataset_version,
             "scope_note": scope_note,
             "disclaimer": "Synthetic POC; status flow proposed -> approved/rejected; no real execution.",
             "count": int(len(rows)),
@@ -171,8 +208,8 @@ class KitchenIQTools:
         ingredient_id: str | None = None,
     ) -> dict[str, Any]:
         """Return critical/high unmitigated-risk items that have NO day-0 baseline_sS recommendation."""
-        risk_df = read_csv_safe(config.PROCESSED_DATA_DIR / "stockout_risk_v2.csv")
-        base_df = read_csv_safe(config.PROCESSED_DATA_DIR / "recommendations_baseline_sS_v2.csv")
+        risk_df = read_csv_safe(config.PROCESSED_DATA_DIR / self.risk_filename)
+        base_df = read_csv_safe(config.PROCESSED_DATA_DIR / self.baseline_recs_filename)
         crit_high = risk_df.loc[risk_df["risk_class"].isin(["critical", "high"])].copy()
         rec_keys = set(zip(base_df["origin"], base_df["outlet_id"], base_df["ingredient_id"]))
         mask_missing = [
@@ -189,11 +226,11 @@ class KitchenIQTools:
         if ingredient_id:
             missing = missing.loc[missing["ingredient_id"] == ingredient_id]
         return {
-            "source": "stockout_risk_v2.csv vs recommendations_baseline_sS_v2.csv",
+            "source": f"{self.risk_filename} vs {self.baseline_recs_filename}",
             "scope_note": (
-                "DAY-0 ORDERS ONLY: these critical/high unmitigated-risk items have NO day-0 baseline_sS order "
-                "(e.g. due to delayed in-transit POs counted in IP or mid-horizon shortages). "
-                "Stage 4 evaluates rolling 7-day (s, S), not these 28 day-0 rows alone. "
+                f"DAY-0 ORDERS ONLY (warmup only): these critical/high unmitigated-risk items have NO day-0 baseline_sS order "
+                f"(e.g. due to delayed in-transit POs counted in IP or mid-horizon shortages). "
+                f"Stage 4 evaluates rolling 7-day (s, S), not these {len(base_df)} day-0 rows alone. "
                 "Escalate for human review — do NOT invent an order quantity."
             ),
             "count": int(len(missing)),
@@ -245,10 +282,35 @@ class KitchenIQTools:
         policy_source, rec = self._resolve_rec(rec_id)
         prev_status = self._current_status(rec_id)
         if prev_status != "proposed":
-            raise ValueError(
+            raise ApprovalConflictError(
                 f"Invalid status transition for {rec_id}: current status is '{prev_status}', "
                 "only 'proposed' recommendations can be approved or rejected."
             )
+
+        # Prevent approving duplicate purchase orders across baseline_sS and proposed_heuristic
+        # for the same (outlet_id, ingredient_id, origin).
+        if action == "approve" and str(rec.get("type")) == "purchase_order":
+            target_key = (str(rec["outlet_id"]), str(rec["ingredient_id"]), str(rec["origin"]))
+            with sqlite3.connect(self.sqlite_path) as conn:
+                approved_rows = conn.execute(
+                    "SELECT rec_id, policy_source FROM approval_status_state WHERE status = 'approved'"
+                ).fetchall()
+            for other_id, other_pol in approved_rows:
+                if str(other_id) == rec_id:
+                    continue
+                try:
+                    _, other_rec = self._resolve_rec(str(other_id))
+                except KeyError:
+                    continue
+                if str(other_rec.get("type")) != "purchase_order":
+                    continue
+                other_key = (str(other_rec["outlet_id"]), str(other_rec["ingredient_id"]), str(other_rec["origin"]))
+                if other_key == target_key:
+                    raise ApprovalConflictError(
+                        f"Conflicting purchase order already approved: {other_id} ({other_pol}) "
+                        f"covers the same outlet/ingredient/origin {target_key}. "
+                        f"Cannot also approve {rec_id} ({policy_source})."
+                    )
 
         ts_utc = datetime.now(timezone.utc).isoformat()
         with sqlite3.connect(self.sqlite_path) as conn:

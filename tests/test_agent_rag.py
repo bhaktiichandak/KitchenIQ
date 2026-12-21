@@ -15,10 +15,14 @@ from src.io_utils import read_csv_safe
 
 
 def _temp_tools(tmp_path: Path) -> KitchenIQTools:
-    """Use an isolated copy of SQLite DB so tests never mutate real audit history."""
+    """Use an isolated copy of SQLite DB so tests never mutate real audit history.
+
+    Explicitly passes dataset_version='v2' because Stage 5 tests assert legacy v2 fixtures;
+    KitchenIQTools now defaults to leakage-free 'v3_warmup'.
+    """
     db_copy = tmp_path / "test_kitcheniq.sqlite"
     shutil.copy2(config.SIMULATED_SQLITE_PATH, db_copy)
-    return KitchenIQTools(sqlite_path=db_copy)
+    return KitchenIQTools(sqlite_path=db_copy, dataset_version="v2")
 
 
 def test_policy_documents_match_all_policy_parameters() -> None:

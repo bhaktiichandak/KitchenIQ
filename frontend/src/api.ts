@@ -1,0 +1,303 @@
+export type DatasetName = "warmup" | "stress";
+
+export interface PolicyMetrics {
+  policy: string;
+  stockout_freq_pct: number;
+  unmet_demand_qty: number;
+  service_level_pct: number;
+  holding_cost_inr: number;
+  procurement_cost_inr: number;
+  transfer_cost_inr: number;
+  expiry_waste_qty: number;
+  expiry_waste_cost_inr: number;
+  ending_unexpired_qty: number;
+  salvage_credit_inr: number;
+  in_transit_qty: number;
+  in_transit_credit_inr: number;
+  stockout_penalty_cost_inr: number;
+  total_cost_no_salvage_inr: number;
+  total_cost_with_salvage_inr: number;
+  total_cost_with_salvage_and_intransit_inr: number;
+}
+
+export interface SensitivityRow {
+  penalty_mult: number;
+  policy: string;
+  total_cost_no_salvage_inr: number;
+  salvage_credit_inr: number;
+  total_cost_with_salvage_inr: number;
+  in_transit_credit_inr: number;
+  total_cost_with_salvage_and_intransit_inr: number;
+}
+
+export interface OverdueSensitivityEntry {
+  range_days: [number, number];
+  mean_stockout_prob: number;
+  mean_expected_shortage: number;
+  risk_class_counts: Record<string, number>;
+}
+
+export interface LimitationItem {
+  title: string;
+  detail: string;
+}
+
+export interface OverviewResponse {
+  dataset: DatasetName;
+  dataset_label: string;
+  default_policy: string;
+  banner: {
+    is_synthetic: boolean;
+    is_historical_backtest: boolean;
+    backtest_window: string;
+    realized_weather_note: string;
+    recipe_note: string;
+    execution_note: string;
+  };
+  optimization: {
+    dataset: string;
+    fix_note: string;
+    primary_realized: PolicyMetrics[];
+    secondary_mc: PolicyMetrics[];
+    sensitivity: SensitivityRow[];
+    rankings_with_salvage_and_intransit: Record<string, string[]>;
+    ranking_changed_with_both: boolean;
+  };
+  unmitigated_risk: {
+    meta: {
+      stage: string;
+      n_sims: number;
+      seed: number;
+      risk_class_counts: Record<string, number>;
+      mean_stockout_prob: number;
+      mean_expected_shortage: number;
+    };
+    eval: {
+      observed_stockout_rate: number;
+      mean_mc_predicted_prob: number;
+      bias_pred_minus_obs: number;
+      brier_all: number;
+      easy_count: number;
+      brier_easy: number | null;
+      uncertain_count: number;
+      brier_uncertain: number | null;
+    };
+    overdue_sensitivity: Record<string, OverdueSensitivityEntry>;
+  };
+  triage_warmup_summary: TriageSummary;
+  limitations: LimitationItem[];
+}
+
+export interface RiskRow {
+  origin: string;
+  outlet_id: string;
+  ingredient_id: string;
+  ingredient_name: string;
+  unit: string;
+  opening_usable_qty: number;
+  expected_7d_demand: number;
+  stockout_prob_horizon: number;
+  earliest_likely_stockout_date: string | null;
+  expected_shortage_qty: number;
+  shortage_p90_qty: number;
+  expected_expiry_wastage: number;
+  expected_days_of_cover: number;
+  risk_class: string;
+}
+
+export interface RiskResponse {
+  dataset: DatasetName;
+  source_file: string;
+  risk_type: string;
+  total: number;
+  limit: number;
+  offset: number;
+  class_counts_all: Record<string, number>;
+  overdue_sensitivity: Record<string, OverdueSensitivityEntry>;
+  facets: { origins: string[]; outlets: string[]; risk_classes: string[] };
+  rows: RiskRow[];
+}
+
+export interface TriageSummary {
+  dataset: string;
+  total_critical_high_items: number;
+  covered_by_baseline_day0: number;
+  unrecommended_critical_high: number;
+  totals: Record<string, number>;
+  by_origin: Record<string, Record<string, number>>;
+  raw_flag_overlaps: Record<string, number>;
+}
+
+export interface EscalationRow {
+  origin: string;
+  outlet_id: string;
+  ingredient_id: string;
+  ingredient_name: string;
+  unit: string;
+  risk_class: string;
+  stockout_prob_horizon: number;
+  expected_shortage_qty: number;
+  expected_shortage_before_arrival: number;
+  earliest_likely_stockout_date: string | null;
+  min_supplier_lead_days: number;
+  overdue_po_count: number;
+  later_order_triggered: number;
+  later_order_trigger_date: string | null;
+  later_order_arrival_date: string | null;
+  triage_category: string;
+  escalate: number;
+  escalation_rank: number | null;
+  review_reason: string;
+  human_review_required: number;
+  recommended_qty_invented: string;
+}
+
+export interface EscalationsResponse {
+  dataset_scope: string;
+  note: string;
+  summary: TriageSummary;
+  facets: { origins: string[]; outlets: string[] };
+  category: string;
+  total: number;
+  rows: EscalationRow[];
+}
+
+export interface RecommendationRow {
+  id: string;
+  origin: string;
+  variant: string;
+  type: string;
+  outlet_id: string;
+  ingredient_id: string;
+  ingredient_name: string;
+  quantity: number;
+  unit: string;
+  counterparty_id: string;
+  arrival_date: string | null;
+  cost_inr: number;
+  expected_benefit_inr: number;
+  expected_stockout_prob_before: number;
+  expected_stockout_prob_after: number;
+  constraints_applied: string;
+  numeric_justification: string;
+  status: string;
+  conflict_approved_by: string | null;
+}
+
+export interface RecommendationsResponse {
+  dataset_scope: string;
+  policy: string;
+  policy_label: string;
+  dataset_version: string;
+  scope_note: string;
+  auth_warning: string;
+  disclaimer: string;
+  status_counts_all: Record<string, number>;
+  facets: { origins: string[]; outlets: string[]; types: string[]; statuses: string[] };
+  total: number;
+  limit: number;
+  offset: number;
+  rows: RecommendationRow[];
+}
+
+export interface AuditEntry {
+  audit_id: number;
+  rec_id: string;
+  policy_source: string;
+  action: string;
+  actor: string;
+  actor_type: string;
+  timestamp_utc: string;
+  previous_status: string;
+  new_status: string;
+  reason: string;
+}
+
+export interface AssistantResponse {
+  answer: string;
+  citations: string[];
+  tool_calls: string[];
+  refused: boolean;
+  injection_blocked: boolean;
+  escalation_required: boolean;
+  mode: string;
+  dataset_version: string;
+}
+
+async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, init);
+  if (!res.ok) {
+    let detail = `HTTP ${res.status}`;
+    try {
+      const errBody = await res.json();
+      if (errBody?.detail) detail = String(errBody.detail);
+    } catch {
+      // keep status text
+    }
+    throw new Error(detail);
+  }
+  return (await res.json()) as T;
+}
+
+export function getOverview(dataset: DatasetName): Promise<OverviewResponse> {
+  return fetchJson(`/api/overview?dataset=${encodeURIComponent(dataset)}`);
+}
+
+export function getRisk(params: Record<string, string | number>): Promise<RiskResponse> {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== "" && v !== undefined && v !== null) qs.set(k, String(v));
+  }
+  return fetchJson(`/api/risk?${qs.toString()}`);
+}
+
+export function getEscalations(params: Record<string, string>): Promise<EscalationsResponse> {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== "") qs.set(k, v);
+  }
+  return fetchJson(`/api/escalations?${qs.toString()}`);
+}
+
+export function getRecommendations(params: Record<string, string | number>): Promise<RecommendationsResponse> {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== "" && v !== undefined && v !== null) qs.set(k, String(v));
+  }
+  return fetchJson(`/api/recommendations?${qs.toString()}`);
+}
+
+export function submitDecision(
+  recId: string,
+  action: "approve" | "reject",
+  actor: string,
+  reason: string
+): Promise<AuditEntry> {
+  return fetchJson(`/api/recommendations/${encodeURIComponent(recId)}/${action}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ actor, reason }),
+  });
+}
+
+export function getAuditLog(): Promise<{ auth_warning: string; count: number; rows: AuditEntry[] }> {
+  return fetchJson("/api/audit-log");
+}
+
+export function askAssistant(question: string): Promise<AssistantResponse> {
+  return fetchJson("/api/assistant/ask", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ question }),
+  });
+}
+
+export function formatInr(val: number | null | undefined): string {
+  if (val === null || val === undefined) return "—";
+  return `₹${val.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+export function formatNum(val: number | null | undefined, digits = 2): string {
+  if (val === null || val === undefined) return "—";
+  return val.toLocaleString("en-IN", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}

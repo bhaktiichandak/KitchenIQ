@@ -179,7 +179,7 @@ class KitchenIQAssistant:
             tool_calls.append("get_stockout_risk")
             if risk_res["count"] > 0:
                 tool_payloads["risk"] = risk_res
-                citations.append("stockout_risk_v2.csv (unmitigated risk)")
+                citations.append(f"{self._read_tools.risk_filename} (unmitigated risk)")
                 # Check if any returned critical/high item has NO day-0 baseline_sS recommendation.
                 gap_res = self._read_tools.get_unrecommended_high_risk_items(
                     origin=origin, outlet_id=outlet_id, ingredient_id=ing_id
@@ -199,9 +199,9 @@ class KitchenIQAssistant:
             if rec_res["count"] > 0:
                 tool_payloads["recommendations"] = rec_res
                 citations.append(
-                    "recommendations_v2.csv (proposed_heuristic alternative)"
+                    f"{self._read_tools.heuristic_recs_filename} (proposed_heuristic alternative)"
                     if pol_choice == "proposed_heuristic"
-                    else "recommendations_baseline_sS_v2.csv (baseline_sS day-0 only)"
+                    else f"{self._read_tools.baseline_recs_filename} (baseline_sS day-0 only)"
                 )
 
         if not tool_payloads:

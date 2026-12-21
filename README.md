@@ -79,6 +79,39 @@ git diff -- src/optimization/opt_config.py src/optimization/engine.py src/optimi
 .\venv\Scripts\python.exe -m src.agent.triage_v3
 ```
 
+### Stage 6: FastAPI Backend + React Dashboard (Localhost Only)
+
+Open **two** Windows PowerShell terminals at the project root (`c:\Users\bchandak\.gemini\antigravity\scratch\KitchenIQ`). No admin rights or global installs are required.
+
+**Terminal 1 — FastAPI backend (`http://127.0.0.1:8000`):**
+```powershell
+# First time only (pinned dependencies in requirements-stage6.txt):
+.\venv\Scripts\python.exe -m pip install -r requirements-stage6.txt
+
+# Start backend bound strictly to localhost:
+.\venv\Scripts\python.exe -m uvicorn src.api.main:app --host 127.0.0.1 --port 8000
+```
+
+**Terminal 2 — React + Vite dashboard (`http://127.0.0.1:5173`):**
+```powershell
+# Prepend portable Node to this session's PATH (no global install):
+$env:PATH = "C:\Users\bchandak\node\node-v26.15.1-win-x64;$env:PATH"
+Set-Location frontend
+
+# First time only (installs exact pinned versions from package-lock.json):
+npm.cmd ci
+
+# Production build check (TypeScript + Vite):
+npm.cmd run build
+
+# Start Vite dev server (proxies /api -> http://127.0.0.1:8000):
+npm.cmd run dev
+```
+
+- Open `http://127.0.0.1:5173` in a browser.
+- **Note:** Interactive approvals are stored in `data/simulated/approvals_v3.sqlite` (gitignored). Typed reviewer names are **not** authenticated, all approvals are **simulated**, and no real orders are placed.
+- **Screens:** `Overview` (`warmup_v3` / `stress_v3` switch), `Stock-Out Risk` (`warmup_v3` / `stress_v3` switch), `Escalations` (`warmup only`), `Recommendations` (`warmup only`, `baseline_sS` default vs `proposed_heuristic` alternative, cross-policy conflict protection returns `409`), and `Assistant` (read-only, offline rule-based, no LLM).
+
 ---
 
 ## 4. Final `v3_fixed` Results (Measured Only)

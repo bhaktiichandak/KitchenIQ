@@ -178,9 +178,18 @@
 - **Full pytest:** `41 passed, 2713 warnings in 39.37s` (includes date+quantity perturbation test, single-delay-draw test, eval-only assertion, triage isolation, and AST check).
 - **Audit report:** `reports/v3_leakage_audit.md`.
 
+### Stage 6: React Dashboard + FastAPI Backend (`v3` / `v3_fixed` Only) — COMPLETE
+- **Non-breaking `v3_warmup` default:** `src/agent/tools.py` and `src/agent/assistant.py` now default to `dataset_version='v3_warmup'` (never silently serving superseded `v2`). `tests/test_agent_rag.py` explicitly passes `dataset_version='v2'` with zero weakened assertions.
+- **Cross-policy conflict guard:** `KitchenIQTools._transition_status` raises `ApprovalConflictError` (`HTTP 409`) if approving both a `baseline_sS` and a `proposed_heuristic` `purchase_order` for the same `(outlet_id, ingredient_id, origin)`, in addition to blocking double approval/rejection (`HTTP 409`).
+- **FastAPI backend (`src/api/main.py`, `127.0.0.1:8000`):** wraps `v3` / `v3_fixed` JSON/CSV outputs and `KitchenIQTools`/`KitchenIQAssistant` with zero edits to policy, risk, evaluation code, or saved results. Dedicated `data/simulated/approvals_v3.sqlite` is gitignored; tests use `tmp_path` SQLite DB. AST test confirms `src/api/**` never reads eval-only arrivals, `scenario_labels`, or superseded `v2` files.
+- **React + Vite + TypeScript + Tailwind v4 + Recharts (`frontend/`, `127.0.0.1:5173`):** 5 screens (`Overview`, `Stock-Out Risk`, `Escalations [warmup only]`, `Recommendations [warmup only]`, `Assistant [read-only, no LLM]`), zero hardcoded/recalculated numbers, persistent synthetic/historical/realized-weather banner, dataset switch hidden on `warmup only` screens, prominent unauthenticated simulated-approval warning.
+- **Pinned dependencies:** `requirements-stage6.txt` (`fastapi==0.168.3`, `uvicorn==0.58.0`, `httpx==0.29.0`, etc.) and `frontend/package.json` (`--save-exact`) + `frontend/package-lock.json` committed. Built using portable Node `C:\Users\bchandak\node\node-v26.15.1-win-x64` (`npm.cmd`); zero global installs.
+- **Verification:** `pytest -q tests/` → **`55 passed, 2713 warnings in 25.11s`**; `npm.cmd run build` → **passed (`353ms`)**; live browser smoke test verified all 5 screens (`0` console errors, `0` failed HTTP requests across `42` requests), including `warmup_v3` ↔ `stress_v3` switch, `critical` filter (`340` rows), `URGENT (27)` / `DELAYED_PIPELINE (46)` / `OTHER (18)` tabs, simulated approval (`BASEV3_20251130_0001` → 1 audit row, buttons disabled), and Assistant `v3_warmup` citation + approval refusal.
+- **README.md updated** with Windows PowerShell Stage 6 run steps. Committed locally; **not pushed**.
+
 ## Blockers
-- `gh` CLI is NOT installed and `git remote -v` is empty, so I cannot automatically create a GitHub repository under `https://github.com/bhaktiichandak`. Need user to create an empty repo (or install/auth `gh`) and provide the remote URL.
+- `gh` CLI is NOT installed and `git remote -v` is empty; user previously asked to hold push until deciding on the 2 large CSV blobs (`48.88 MB`, `35.36 MB`).
 
 ## Remaining Tasks
-- Push repository to GitHub once user supplies the repo URL (never committing `.env` or secrets).
-- Optional Stage 6: Read-only dashboard/UI (showing `baseline_sS` default, unmitigated risk, human approval buttons, audit log, and explicit synthetic/historical/realized-weather banners) or optional live env-var LLM provider integration.
+- Optional: push to GitHub once user decides how to handle large CSV blobs (`48.88 MB`, `35.36 MB`).
+- Optional: live env-var LLM provider plug-in (keeping strict read-only tool contract).
