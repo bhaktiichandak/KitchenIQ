@@ -7,7 +7,7 @@
 ## 1. Environment, Project Tree, Notebooks, Saved Models, and Processed Files
 
 ### Git / Version Control
-- **No `.git` repository** is initialized in the project root (`c:\Users\bchandak\.gemini\antigravity\scratch\KitchenIQ`). File integrity for Stage 0 is verified via SHA-256 hashes (Section 8).
+- **No `.git` repository** is initialized in the project root (`<project-root>`). File integrity for Stage 0 is verified via SHA-256 hashes (Section 8).
 
 ### Virtual Environment & Python Version
 - **Venv path:** `venv\` (only virtual environment in project)

@@ -38,6 +38,7 @@ LIMITATIONS: list[dict[str, str]] = [
     {"title": "Offline rule-based assistant", "detail": "No live LLM API is called; Q&A uses deterministic tool routing and keyword retrieval over 6 synthetic policy markdown files."},
     {"title": "Day-0 baseline adapter scope", "detail": "Recommendations screen shows day-0 baseline_sS orders only (28 rows); Stage 4 evaluates rolling 7-day (s, S) replenishment."},
     {"title": "Simulated unauthenticated approval", "detail": "Approve/reject writes to a local SQLite audit log only. The typed name is NOT authenticated and no real order is placed."},
+    {"title": "Duplicate guard covers purchase orders only", "detail": "Cross-policy conflict blocking (HTTP 409) prevents approving both a baseline_sS and proposed_heuristic purchase order for the same (outlet_id, ingredient_id, origin); transfers, promotions, and escalations are not cross-policy guarded."},
 ]
 
 
