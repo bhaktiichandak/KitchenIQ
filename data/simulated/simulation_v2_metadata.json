@@ -1,0 +1,247 @@
+{
+  "stage": "Stage 3b — Warm-Up Policy-Driven Inventory Simulation (v2)",
+  "seed": 42,
+  "origins": [
+    "2025-11-30",
+    "2025-12-07",
+    "2025-12-14",
+    "2025-12-21"
+  ],
+  "warmup_days": 28,
+  "pre_warmup_lookback_days": 28,
+  "frozen_policy_config": {
+    "target_cycle_days_by_perish": {
+      "high": 2.5,
+      "medium": 4.0,
+      "low": 7.0
+    },
+    "max_cycle_shelf_life_frac": 0.5,
+    "shortage_demand_shock_days": 4,
+    "shortage_demand_shock_mult": 1.65,
+    "delayed_po_extra_days_range": [
+      2,
+      4
+    ],
+    "excess_overorder_days_range": [
+      3.5,
+      5.5
+    ],
+    "near_expiry_days_left_range": [
+      1,
+      2
+    ]
+  },
+  "row_counts": {
+    "inventory_batches_v2": 852,
+    "pending_purchase_orders_v2": 249,
+    "scheduled_deliveries_v2": 249,
+    "scenario_labels_v2": 620,
+    "warmup_conservation_v2": 620
+  },
+  "max_warmup_conservation_error": 5.258016244624741e-13,
+  "validation_summary": {
+    "all_passed": true,
+    "total_rules": 28,
+    "failed_rules": 0,
+    "total_violations": 0,
+    "checks": [
+      {
+        "rule": "batches_non_negative_qty",
+        "violations": 0,
+        "passed": true,
+        "detail": ""
+      },
+      {
+        "rule": "batches_available_to_use_identity",
+        "violations": 0,
+        "passed": true,
+        "detail": ""
+      },
+      {
+        "rule": "batches_reserved_le_available",
+        "violations": 0,
+        "passed": true,
+        "detail": ""
+      },
+      {
+        "rule": "batches_expiry_after_procurement",
+        "violations": 0,
+        "passed": true,
+        "detail": ""
+      },
+      {
+        "rule": "pk_ingredients",
+        "violations": 0,
+        "passed": true,
+        "detail": ""
+      },
+      {
+        "rule": "pk_outlets",
+        "violations": 0,
+        "passed": true,
+        "detail": ""
+      },
+      {
+        "rule": "pk_inventory_batches",
+        "violations": 0,
+        "passed": true,
+        "detail": ""
+      },
+      {
+        "rule": "pk_supplier_items",
+        "violations": 0,
+        "passed": true,
+        "detail": ""
+      },
+      {
+        "rule": "pk_pending_pos",
+        "violations": 0,
+        "passed": true,
+        "detail": ""
+      },
+      {
+        "rule": "pk_scheduled_deliveries",
+        "violations": 0,
+        "passed": true,
+        "detail": ""
+      },
+      {
+        "rule": "pk_transfer_costs",
+        "violations": 0,
+        "passed": true,
+        "detail": ""
+      },
+      {
+        "rule": "pk_policy_parameters",
+        "violations": 0,
+        "passed": true,
+        "detail": ""
+      },
+      {
+        "rule": "pk_scenario_labels",
+        "violations": 0,
+        "passed": true,
+        "detail": ""
+      },
+      {
+        "rule": "every_outlet_ingredient_has_supplier",
+        "violations": 0,
+        "passed": true,
+        "detail": "155/155 covered"
+      },
+      {
+        "rule": "supplier_diversity_multi_and_single",
+        "violations": 0,
+        "passed": true,
+        "detail": "multi_source=26, single_source=5"
+      },
+      {
+        "rule": "po_non_negative_qty",
+        "violations": 0,
+        "passed": true,
+        "detail": ""
+      },
+      {
+        "rule": "po_remaining_identity",
+        "violations": 0,
+        "passed": true,
+        "detail": ""
+      },
+      {
+        "rule": "po_ordered_ge_moq",
+        "violations": 0,
+        "passed": true,
+        "detail": ""
+      },
+      {
+        "rule": "po_ordered_pack_multiple",
+        "violations": 0,
+        "passed": true,
+        "detail": ""
+      },
+      {
+        "rule": "po_partial_delivery_bounds",
+        "violations": 0,
+        "passed": true,
+        "detail": "partial_pos=7"
+      },
+      {
+        "rule": "po_status_mix_present",
+        "violations": 0,
+        "passed": true,
+        "detail": "{'delayed': 140, 'on_time': 102, 'partially_delivered': 7}"
+      },
+      {
+        "rule": "deliveries_valid_po_fk",
+        "violations": 0,
+        "passed": true,
+        "detail": ""
+      },
+      {
+        "rule": "deliveries_positive_qty",
+        "violations": 0,
+        "passed": true,
+        "detail": ""
+      },
+      {
+        "rule": "storage_category_capacity",
+        "violations": 0,
+        "passed": true,
+        "detail": "max_utilization=0.282"
+      },
+      {
+        "rule": "transfer_pairs_complete",
+        "violations": 0,
+        "passed": true,
+        "detail": "expected=20, actual=20"
+      },
+      {
+        "rule": "transfer_no_self_loops",
+        "violations": 0,
+        "passed": true,
+        "detail": ""
+      },
+      {
+        "rule": "scenario_mix_within_tolerance",
+        "violations": 0,
+        "passed": true,
+        "detail": "normal=0.665(target=0.64), shortage_prone=0.081(target=0.10), excess=0.103(target=0.10), near_expiry=0.074(target=0.08), delayed_delivery=0.077(target=0.08)"
+      },
+      {
+        "rule": "supplier_reliability_bounds",
+        "violations": 0,
+        "passed": true,
+        "detail": ""
+      }
+    ],
+    "scenario_counts_overall": {
+      "normal": 412,
+      "excess": 64,
+      "shortage_prone": 50,
+      "delayed_delivery": 48,
+      "near_expiry": 46
+    },
+    "scenario_shares_overall": {
+      "normal": 0.6645,
+      "excess": 0.1032,
+      "shortage_prone": 0.0806,
+      "delayed_delivery": 0.0774,
+      "near_expiry": 0.0742
+    },
+    "max_capacity_utilization": 0.2818299225847398
+  },
+  "table_sha256": {
+    "inventory_batches_v2": "eaa18ca9d204e090fa8e190f9668b9c07bb8306f296c81d217cbc0a4671d080d",
+    "pending_purchase_orders_v2": "8347b31ea31455149d8b958cd9fbcea2117fd70cdf99d4af90a20c1e0c5a7d5b",
+    "scheduled_deliveries_v2": "68194199ed43baba95b8bda62604d78eaaa8714d9d044a27e3dd838763076e2a",
+    "scenario_labels_v2": "7bd51331eb84468d1513952322ae355e50a87e04c8cd0859c40e351cc8f5b13f",
+    "warmup_conservation_v2": "b3e706e76b120067f99abfe03f4e62b0ba514e57623693eef8fad80506544b25"
+  },
+  "disclaimers": [
+    "Synthetic proof-of-concept data only; not validated production data or real-world savings.",
+    "Historical retrospective backtest covering 2025-12-01 to 2025-12-28 only (Dec 29-31 are not extrapolated); never treat as live inventory or live predictions.",
+    "Recipes in recipes.csv are standardized assumptions, not learned from data. Validate with a domain expert before real use.",
+    "v1 tables are preserved untouched as stress_test_v1.",
+    "scenario_labels_v2 is strictly for testing and evaluation; no model, optimizer, or agent may read it."
+  ]
+}

@@ -1,10 +1,12 @@
-# KitchenIQ Stage 3 — Stock-Out Risk Assumptions & Measured Evaluation
+# KitchenIQ Stage 3 & 3b — Stock-Out Risk Assumptions & Measured Evaluation
 
 > **Disclaimers:**
 > - **Simulation on synthetic data:** All probabilities, shortages, expiry wastage, and risk classes are **simulations on synthetic data**, NOT validated real-world stock-out probabilities (`data/raw/restaurant_sales.csv` has `0` historical stock-outs).
+> - **Evaluation scope caveat:** The **"realized replay" evaluation reuses the simulator's own FEFO dynamics**, so it measures **demand-forecast and supplier uncertainty only** and **does NOT validate the simulator against reality**.
 > - **Historical backtest replay:** All snapshots cover the 4 retrospective origins (`2025-11-30`, `2025-12-07`, `2025-12-14`, `2025-12-21`) and target dates `2025-12-01`–`2025-12-28` only. Dec 29–31 are excluded.
 > - **Forecast caveat:** Upstream menu-item forecasts **use realized weather, so results are optimistic**.
 > - **Recipes assumption:** **Recipes in `recipes.csv` are standardized assumptions, not learned from data.**
+> - **Variant naming:** Stage 2 initial stock tables & Stage 3 risk outputs are preserved untouched as **`stress_test_v1`**. Stage 3b warm-up policy-driven tables & risk outputs are **`warmup_v2`**.
 
 ---
 
@@ -117,3 +119,43 @@ Before selecting a residual resampling strategy, we measured distinct joint resi
 | `normal` | 407 | `0.788` | `0.801` | `15.43` | `16.29` |
 | `delayed_delivery` | 42 | `0.741` | `0.714` | `11.83` | `10.70` |
 | `excess` | 66 | `0.087` | `0.091` | `3.47` | `3.78` |
+
+---
+
+## 4. Stage 3b Side-by-Side: `stress_test_v1` vs `warmup_v2`
+
+Stage 3b (`src/inventory/warmup.py`, frozen config `src/inventory/warmup_config.py` committed at `c27e89d` before execution) derives opening stock and in-transit POs from a **28-day pre-origin `(s, S)` warm-up simulation**, applying causal perturbations for each scenario type. The exact same Stage 3 risk method, residual pool, `n_sims=2000`, and `seed=42` were run on both variants.
+
+### Risk Class & Probability Distribution Comparison
+| Metric | `stress_test_v1` | `warmup_v2` |
+|---|---:|---:|
+| `critical` | `457` (`73.7%`) | **`360` (`58.1%`)** |
+| `high` | `22` (`3.5%`) | **`44` (`7.1%`)** |
+| `medium` | `27` (`4.4%`) | **`68` (`11.0%`)** |
+| `low` | `114` (`18.4%`) | **`148` (`23.9%`)** |
+| `p25` / `p50` / `p75` of `stockout_prob` | `0.340` / `1.000` / `1.000` | `0.058` / `0.861` / `1.000` |
+| Observed stock-out rate | `0.7371` | `0.6016` |
+| Mean MC predicted prob | `0.7327` | `0.5890` |
+| Bias (`pred - obs`) | `-0.0044` | **`-0.0127`** (underestimated) |
+| Brier Score (all) — MC vs Det `p50` | `0.0252` vs `0.0306` | **`0.0454` vs `0.0613`** |
+
+### Easy vs Uncertain Brier Score (`risk_easy_vs_uncertain_v2.csv`)
+| Variant | Subset | Count (%) | Obs Rate | Mean Pred | Brier MC | Brier Det `p50` |
+|---|---|---:|---:|---:|---:|---:|
+| `stress_test_v1` | all | 620 (`100.0%`) | `0.7371` | `0.7327` | `0.0252` | `0.0306` |
+| `stress_test_v1` | easy (`<0.05` or `>0.95`) | 519 (`83.7%`) | `0.7861` | `0.7815` | `0.0055` | `0.0058` |
+| `stress_test_v1` | uncertain (`[0.05, 0.95]`) | 101 (`16.3%`) | `0.4851` | `0.4822` | `0.1269` | `0.1584` |
+| `warmup_v2` | all | 620 (`100.0%`) | `0.6016` | `0.5890` | `0.0454` | `0.0613` |
+| `warmup_v2` | easy (`<0.05` or `>0.95`) | 442 (`71.3%`) | `0.6697` | `0.6656` | `0.0087` | `0.0090` |
+| `warmup_v2` | uncertain (`[0.05, 0.95]`) | 178 (`28.7%`) | `0.4326` | `0.3987` | **`0.1366`** | **`0.1910`** |
+
+### Mean Stock-Out Probability by Scenario Type (`risk_v1_vs_v2_scenario_cmp.csv` — *Internal Consistency ONLY*)
+| Scenario Type | `n_v1` | Pred `v1` | Obs `v1` | `n_v2` | Pred `v2` | Obs `v2` |
+|---|---:|---:|---:|---:|---:|---:|
+| `near_expiry` | 46 | `0.955` | `0.957` | 46 | `0.676` | `0.717` |
+| `shortage_prone` | 59 | `0.892` | `0.864` | 50 | `0.902` | `0.920` |
+| `normal` | 407 | `0.788` | `0.801` | 412 | `0.595` | `0.612` |
+| `delayed_delivery` | 42 | `0.741` | `0.714` | 48 | `0.465` | `0.417` |
+| `excess` | 66 | `0.087` | `0.091` | 64 | `0.337` | `0.344` |
+
+*(Note: In `warmup_v2`, `excess` rises to `0.337` because an accidental over-order of `+3.5–5.5` days on short-cycle perishables still faces a 7-day horizon with no new POs ordered during days 1–7. Parameters were NOT tuned after inspecting results.)*

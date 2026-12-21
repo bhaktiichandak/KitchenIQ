@@ -1,0 +1,29 @@
+{
+  "stage": "Stage 3b — Probabilistic Stock-Out Risk Estimation on Warm-Up v2",
+  "seed": 42,
+  "n_sims": 2000,
+  "use_horizon_scaling": true,
+  "row_counts": {
+    "stockout_risk_v2": 620,
+    "stockout_risk_daily_v2": 4340
+  },
+  "risk_class_counts": {
+    "critical": 360,
+    "low": 148,
+    "medium": 68,
+    "high": 44
+  },
+  "simulation_diagnostics": {
+    "max_conservation_error": 7.105427357601002e-14,
+    "min_stock_seen": 0.0,
+    "min_shortage_seen": 0.0
+  },
+  "residual_method": "7-day moving-block bootstrap of signed 1-step joint residual vectors (actual - p50) from the validation split (2025-10-01 to 2025-11-30, 61 dates -> 55 contiguous 7-day blocks across all 5 outlets x 25 items), scaled by horizon dispersion ratios measured against validation 1-step std.",
+  "disclaimers": [
+    "Synthetic proof-of-concept data only; not validated production data or real-world savings.",
+    "Historical retrospective backtest covering 2025-12-01 to 2025-12-28 only (Dec 29-31 are not extrapolated); never treat as live inventory or live predictions.",
+    "uses realized weather, so results are optimistic",
+    "Recipes in recipes.csv are standardized assumptions, not learned from data. Validate with a domain expert before real use.",
+    "v1 tables preserved untouched as stress_test_v1."
+  ]
+}

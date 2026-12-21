@@ -1,0 +1,159 @@
+{
+  "stage": "Stage 3b — Evaluation & stress_test_v1 vs warmup_v2 Comparison",
+  "stress_test_v1": {
+    "variant": "stress_test_v1",
+    "n_cases": 620,
+    "risk_class_counts": {
+      "critical": 457,
+      "low": 114,
+      "medium": 27,
+      "high": 22
+    },
+    "prob_quantiles": {
+      "p00": 0.0,
+      "p10": 0.0,
+      "p25": 0.3397,
+      "p50": 1.0,
+      "p75": 1.0,
+      "p90": 1.0,
+      "p100": 1.0
+    },
+    "observed_stockout_rate": 0.7371,
+    "mean_mc_predicted_prob": 0.7327,
+    "mean_prob_bias_pred_minus_obs": -0.0044,
+    "risk_underestimated": true,
+    "brier_score_mc": 0.0252,
+    "brier_score_det_p50": 0.0306,
+    "mc_at_0_5_threshold": {
+      "tp": 445,
+      "fp": 10,
+      "fn": 12,
+      "tn": 153,
+      "accuracy": 0.9645,
+      "precision": 0.978,
+      "recall": 0.9737,
+      "f1": 0.9759
+    },
+    "det_p50_baseline": {
+      "tp": 443,
+      "fp": 5,
+      "fn": 14,
+      "tn": 158,
+      "accuracy": 0.9694,
+      "precision": 0.9888,
+      "recall": 0.9694,
+      "f1": 0.979
+    },
+    "easy_vs_uncertain": [
+      {
+        "subset": "all",
+        "count": 620,
+        "share_pct": 100.0,
+        "observed_stockout_rate": 0.7371,
+        "mean_mc_pred_prob": 0.7327,
+        "brier_mc": 0.0252,
+        "brier_det_p50": 0.0306
+      },
+      {
+        "subset": "easy (<0.05 or >0.95)",
+        "count": 519,
+        "share_pct": 83.71,
+        "observed_stockout_rate": 0.7861,
+        "mean_mc_pred_prob": 0.7815,
+        "brier_mc": 0.0055,
+        "brier_det_p50": 0.0058
+      },
+      {
+        "subset": "uncertain ([0.05, 0.95])",
+        "count": 101,
+        "share_pct": 16.29,
+        "observed_stockout_rate": 0.4851,
+        "mean_mc_pred_prob": 0.4822,
+        "brier_mc": 0.1269,
+        "brier_det_p50": 0.1584
+      }
+    ]
+  },
+  "warmup_v2": {
+    "variant": "warmup_v2",
+    "n_cases": 620,
+    "risk_class_counts": {
+      "critical": 360,
+      "low": 148,
+      "medium": 68,
+      "high": 44
+    },
+    "prob_quantiles": {
+      "p00": 0.0,
+      "p10": 0.0,
+      "p25": 0.0578,
+      "p50": 0.8605,
+      "p75": 1.0,
+      "p90": 1.0,
+      "p100": 1.0
+    },
+    "observed_stockout_rate": 0.6016,
+    "mean_mc_predicted_prob": 0.589,
+    "mean_prob_bias_pred_minus_obs": -0.0127,
+    "risk_underestimated": true,
+    "brier_score_mc": 0.0454,
+    "brier_score_det_p50": 0.0613,
+    "mc_at_0_5_threshold": {
+      "tp": 345,
+      "fp": 12,
+      "fn": 28,
+      "tn": 235,
+      "accuracy": 0.9355,
+      "precision": 0.9664,
+      "recall": 0.9249,
+      "f1": 0.9452
+    },
+    "det_p50_baseline": {
+      "tp": 342,
+      "fp": 7,
+      "fn": 31,
+      "tn": 240,
+      "accuracy": 0.9387,
+      "precision": 0.9799,
+      "recall": 0.9169,
+      "f1": 0.9474
+    },
+    "easy_vs_uncertain": [
+      {
+        "subset": "all",
+        "count": 620,
+        "share_pct": 100.0,
+        "observed_stockout_rate": 0.6016,
+        "mean_mc_pred_prob": 0.589,
+        "brier_mc": 0.0454,
+        "brier_det_p50": 0.0613
+      },
+      {
+        "subset": "easy (<0.05 or >0.95)",
+        "count": 442,
+        "share_pct": 71.29,
+        "observed_stockout_rate": 0.6697,
+        "mean_mc_pred_prob": 0.6656,
+        "brier_mc": 0.0087,
+        "brier_det_p50": 0.009
+      },
+      {
+        "subset": "uncertain ([0.05, 0.95])",
+        "count": 178,
+        "share_pct": 28.71,
+        "observed_stockout_rate": 0.4326,
+        "mean_mc_pred_prob": 0.3987,
+        "brier_mc": 0.1366,
+        "brier_det_p50": 0.191
+      }
+    ]
+  },
+  "disclaimers": [
+    "Synthetic proof-of-concept data only; not validated production data or real-world savings.",
+    "Historical retrospective backtest covering 2025-12-01 to 2025-12-28 only (Dec 29-31 are not extrapolated); never treat as live inventory or live predictions.",
+    "uses realized weather, so results are optimistic",
+    "Recipes in recipes.csv are standardized assumptions, not learned from data. Validate with a domain expert before real use.",
+    "Realized replay reuses the simulator's own FEFO dynamics, so it measures demand-forecast and supplier uncertainty only and does NOT validate the simulator against reality.",
+    "scenario_labels_v2 is read ONLY here for internal consistency sanity check."
+  ]
+}

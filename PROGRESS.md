@@ -58,6 +58,23 @@
   - Simulated item P10–P90 vs actual Dec: coverage **`80.31%`** (`below=7.93%`, `above=11.76%`), `median - actual` bias **`-2.0635`**.
   - **Is risk underestimated?** **YES (slightly):** observed rate **`0.7371`** vs MC mean predicted **`0.7327`** (bias **`-0.0044`**); observed shortage `15.5919` vs MC expected `15.1557` (`-2.8%`). Mid-prob bins `[0.3, 0.9)` show positive `obs - pred` gaps (`+0.037` to `+0.140`).
 - Created `reports/risk_assumptions.md`, `tests/test_risk.py` (**`16/16` total pytest tests passed**), and executed `notebooks/08_stockout_risk_estimation.ipynb` from a fresh kernel.
+- **Renamed in documentation as `stress_test_v1`** (all v1 tables, CSVs, and notebooks preserved untouched).
+
+### Stage 3b — Realistic Initial Stock via Warm-Up Simulation (`warmup_v2`, `2026-12-21`)
+- **Frozen policy config committed BEFORE execution:** `src/inventory/warmup_config.py` committed at **`c27e89d`** (`2026-12-21 11:47:55 +0530`) — **0 parameters changed after seeing results**.
+- Created `src/inventory/warmup.py` (28-day pre-origin continuous-review `(s, S)` warm-up with pre-warm-up initialization `(origin-56d, origin-28d]`, FEFO, expiry, supplier lead times/reliability/partial fills, and causal perturbations for `shortage_prone`, `delayed_delivery`, `excess`, `near_expiry`).
+- Generated `_v2` tables in `data/simulated/` and `kitcheniq_simulation.sqlite` (`inventory_batches_v2`: `852` batches, `pending_purchase_orders_v2`: `249` POs [`140` delayed, `102` on_time, `7` partially_delivered], `scheduled_deliveries_v2`: `249`, `scenario_labels_v2`: `620`, `warmup_conservation_v2`: `620`).
+- **Validation:** **`28/28` rules passed, `0` violations**, `max_warmup_conservation_error = 5.26e-13`, `max_storage_utilization = 0.282`.
+- Re-ran unchanged Stage 3 risk engine (`src/inventory/risk_v2.py`, `src/inventory/risk_eval_v2.py`; `max_conservation_error = 7.11e-14`, `n_sims=2000`, `seed=42`).
+- **Side-by-side `stress_test_v1` vs `warmup_v2` (synthetic replay; *uses realized weather, so results are optimistic*):**
+  - Risk classes: `v1` `critical=457, high=22, medium=27, low=114` → `v2` **`critical=360, high=44, medium=68, low=148`**.
+  - Observed stock-out rate: `v1 = 0.7371` → `v2 = 0.6016` (mean MC pred `0.5890`, bias **`-0.0127`** underestimated).
+  - Prob quantiles `p25/p50/p75`: `v1 = 0.340/1.000/1.000` → `v2 = 0.058/0.861/1.000`.
+  - **Easy vs uncertain Brier score (`easy` = `<0.05` or `>0.95`; `uncertain` = `[0.05, 0.95]`):**
+    - `stress_test_v1`: all `0.0252` vs det `0.0306` | easy (`519`, `83.7%`) `0.0055` vs `0.0058` | uncertain (`101`, `16.3%`) **`0.1269` vs `0.1584`**.
+    - `warmup_v2`: all **`0.0454` vs `0.0613`** | easy (`442`, `71.3%`) `0.0087` vs `0.0090` | uncertain (`178`, `28.7%`) **`0.1366` vs `0.1910`**.
+  - Realized replay caveat added to `reports/risk_assumptions.md`: reuses the simulator's own FEFO dynamics, so it measures demand-forecast and supplier uncertainty only and does NOT validate the simulator against reality.
+- Created `tests/test_warmup_v2.py` and executed new non-destructive notebooks `notebooks/07b_warmup_inventory_v2.ipynb` and `notebooks/08b_stockout_risk_v2.ipynb` from fresh kernels.
 
 ## Observed Metrics (Upstream Models — Unchanged, Read-Only)
 - **Validation 1-step (Oct–Nov 2025, `n=6,974` active):** coverage `80.01%`, mean width `22.35`, below `9.41%`, above `10.58%`, symmetric padding `0.22929`.
