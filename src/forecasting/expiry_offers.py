@@ -340,8 +340,15 @@ def compute_expiry_offers(
                     discount_amt = reg_price * disc_frac
                     discounted_price = reg_price - discount_amt
                     # Exact formula: extra_plates * (discounted_price - other_ing_cost) - normal_plates * discount_amt - setup_cost
-                    net_benefit = extra_plates * (discounted_price - other_ing_cost) - normal_plates * discount_amt - SETUP_COST_INR
-                    feasible = (len(partner_short) == 0) and (extra_plates > 0.0) and ((discounted_price - other_ing_cost) > 0.0)
+                    unit_margin_after_disc = discounted_price - other_ing_cost
+                    net_benefit = extra_plates * unit_margin_after_disc - normal_plates * discount_amt - SETUP_COST_INR
+                    if unit_margin_after_disc > 0.0 and normal_plates > 0.0:
+                        be_extra = (normal_plates * discount_amt + SETUP_COST_INR) / unit_margin_after_disc
+                        be_uplift_pct: float | None = round(100.0 * be_extra / normal_plates, 1)
+                    else:
+                        be_uplift_pct = None
+                    cleared_pct = round(100.0 * cleared_qty / leftover_qty, 1) if leftover_qty > 0.0 else 0.0
+                    feasible = (len(partner_short) == 0) and (extra_plates > 0.0) and (unit_margin_after_disc > 0.0)
                     ev = {
                         "menu_item_id": mid,
                         "menu_item_name": m_name,
@@ -351,6 +358,9 @@ def compute_expiry_offers(
                         "uplift_cap_plates": round(uplift_cap, 2),
                         "cleared_qty": round(cleared_qty, 3),
                         "remaining_leftover_qty": round(rem_leftover, 3),
+                        "leftover_cleared_pct": cleared_pct,
+                        "breakeven_uplift_pct": be_uplift_pct,
+                        "low_clearance_warning": cleared_pct < 50.0,
                         "regular_price_inr": round(reg_price, 2),
                         "discounted_price_inr": round(discounted_price, 2),
                         "discount_amt_per_plate_inr": round(discount_amt, 2),
@@ -412,6 +422,9 @@ def compute_expiry_offers(
                 "normal_plates_before_expiry": best_eval["normal_plates"] if best_eval else 0.0,
                 "extra_plates_needed": best_eval["extra_plates_needed"] if best_eval else 0.0,
                 "remaining_leftover_qty": best_eval["remaining_leftover_qty"] if best_eval else round(leftover_qty, 3),
+                "leftover_cleared_pct": best_eval["leftover_cleared_pct"] if best_eval else 0.0,
+                "breakeven_uplift_pct": best_eval["breakeven_uplift_pct"] if best_eval else None,
+                "low_clearance_warning": bool(best_eval["low_clearance_warning"]) if best_eval else True,
                 "estimated_rupees_saved_inr": best_eval["estimated_rupees_saved_inr"] if best_eval else 0.0,
                 "other_ing_cost_per_plate_inr": best_eval["other_ing_cost_per_plate_inr"] if best_eval else 0.0,
                 "discounted_price_inr": best_eval["discounted_price_inr"] if best_eval else 0.0,

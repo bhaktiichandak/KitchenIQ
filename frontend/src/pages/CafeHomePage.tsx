@@ -337,8 +337,16 @@ export default function CafeHomePage() {
                       Dish: <span className="font-medium">{o.dish_name}</span> • Discount: <span className="font-semibold">{o.action_type === "offer" ? `${o.discount_pct}%` : "None"}</span>
                     </div>
                     <div className="text-slate-600">
-                      Extra plates (cap +30%): <span className="font-semibold">{formatNum(o.extra_plates_needed, 1)}</span> • Still left: <span className="font-semibold">{formatNum(o.remaining_leftover_qty)} {o.unit}</span>
+                      Extra plates (cap +30%): <span className="font-semibold">{Math.round(o.extra_plates_needed)}</span> • Still left: <span className="font-semibold">{formatNum(o.remaining_leftover_qty)} {o.unit}</span>
                     </div>
+                    <div className="text-slate-700">
+                      Break-even uplift: <span className="font-semibold">{o.breakeven_uplift_pct !== null ? `${formatNum(o.breakeven_uplift_pct, 1)}%` : "N/A"}</span> • Offer clears only <span className="font-semibold">{formatNum(o.leftover_cleared_pct, 1)}%</span> of leftover
+                    </div>
+                    {o.low_clearance_warning && (
+                      <div className="text-[11px] font-medium text-amber-900 bg-amber-50 border border-amber-200 rounded px-2 py-1">
+                        Reduce next order or check transfer
+                      </div>
+                    )}
                     <div className={`font-semibold ${o.estimated_rupees_saved_inr > 0 ? "text-emerald-700" : "text-slate-700"}`}>
                       Est. net benefit: {formatInr(o.estimated_rupees_saved_inr)}
                     </div>

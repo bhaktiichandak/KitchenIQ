@@ -382,6 +382,9 @@ export interface ExpiryOfferRow {
   normal_plates_before_expiry: number;
   extra_plates_needed: number;
   remaining_leftover_qty: number;
+  leftover_cleared_pct: number;
+  breakeven_uplift_pct: number | null;
+  low_clearance_warning: boolean;
   estimated_rupees_saved_inr: number;
   other_ing_cost_per_plate_inr: number;
   discounted_price_inr: number;

@@ -142,3 +142,44 @@ def test_offer_decision_conflict_blocked_and_api_works(tmp_path: Path) -> None:
     assert r_get.json()["discount_policy_pct"] == 15.0
     r_dup = client.post("/api/cafe/expiry-offers/EXPOFF_1_OUT01_ING017_20261222/reject", json={"actor": "Mgr", "reason": "dup"})
     assert r_dup.status_code == 409
+
+
+def test_breakeven_uplift_and_low_clearance_warning(tmp_path: Path) -> None:
+    """Break-even uplift sets net benefit = 0; <50% leftover cleared triggers warning."""
+    from src import config
+    from src.io_utils import read_csv_safe
+
+    today_d = date(2026, 12, 21)
+    rec = read_csv_safe(config.RECIPES_CSV)
+    ing = read_csv_safe(config.SIMULATED_DATA_DIR / "ingredients.csv").set_index("ingredient_id")["default_unit_cost"].astype(float).to_dict()
+    m01_rec = rec.loc[rec["menu_item_id"] == "M01"]
+    q_pan = float(m01_rec.loc[m01_rec["ingredient_id"] == "ING017", "qty_per_serving"].iloc[0])
+    other_cost = sum(float(r.qty_per_serving) * ing[str(r.ingredient_id)] for r in m01_rec.itertuples(index=False) if str(r.ingredient_id) != "ING017")
+
+    # Large surplus: 100*q_pan expiring tomorrow vs 40 normal plates -> leftover = 60*q_pan, extra capped at 12 (20% cleared < 50%!)
+    stock_rows = [{"outlet_id": "OUT01", "ingredient_id": "ING017", "available_qty": round(100.0 * q_pan, 4), "expiry_date": (today_d + timedelta(days=1)).isoformat()}]
+    for jid in m01_rec["ingredient_id"].unique():
+        if jid != "ING017":
+            stock_rows.append({"outlet_id": "OUT01", "ingredient_id": jid, "available_qty": 500.0, "expiry_date": (today_d + timedelta(days=10)).isoformat()})
+    sp = tmp_path / "st_be.csv"
+    pd.DataFrame(stock_rows).to_csv(sp, index=False)
+
+    res = compute_expiry_offers(
+        outlet_id="OUT01",
+        today=today_d,
+        stock_path=sp,
+        forecast_df=_synthetic_fc(today_d, p50_m01=20.0, price_m01=280.0),
+        sqlite_path=tmp_path / "db_be.sqlite",
+    )
+    off = res["offers"][0]
+    disc_amt = 280.0 * 0.15
+    disc_price = 280.0 - disc_amt
+    unit_margin = disc_price - other_cost
+    expected_be_extra = (40.0 * disc_amt + SETUP_COST_INR) / unit_margin
+    expected_be_pct = 100.0 * expected_be_extra / 40.0
+
+    # Verify plug-in net benefit at break-even uplift equals 0
+    assert (expected_be_extra * unit_margin - 40.0 * disc_amt - SETUP_COST_INR) == pytest.approx(0.0, abs=1e-6)
+    assert off["breakeven_uplift_pct"] == pytest.approx(expected_be_pct, abs=0.1)
+    assert off["leftover_cleared_pct"] == pytest.approx(20.0, abs=0.1)
+    assert off["low_clearance_warning"] is True
