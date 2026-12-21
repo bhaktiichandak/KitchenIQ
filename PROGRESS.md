@@ -162,7 +162,18 @@
 - **Optimization & evaluation (`run_v3.py`, realized demand `1.0x`, `on-hand + in-transit`):** `baseline_sS` remains #1 across `0.5x/1.0x/2.0x` on both datasets (`ranking_changed_with_both=False`).
   - `warmup_v3`: `baseline_sS` **INR 2,578,434.34** (SL `92.62%`, waste `443.01`, in-transit `1,522,155.40`) < `proposed_heuristic` INR 3,196,131.63 (SL `89.48%`, waste `758.01`, in-transit `118,552.12`) < `do_nothing` INR 6,421,982.62. (vs `warmup_v2`: `2,804,025.26` < `2,933,838.09` < `6,639,281.21`).
   - `stress_v3`: `baseline_sS` **INR 2,140,496.15** (SL `95.84%`, waste `1,034.49`) < `proposed_heuristic` INR 2,435,674.37 (SL `95.27%`, waste `1,331.97`) < `do_nothing` INR 6,295,495.88.
-  - Residual caveat documented in `reports/v3_leakage_audit.md`: frozen `evaluate.py:204` seeds `baseline_sS`'s rolling `in_transit_po_arr` from `base_scheduled_arrivals[:, :h_days]` (eval-only timing inside `h < 7` during realized replay only; MC replay is strictly decision-time).
+  - Residual caveat documented in `reports/v3_leakage_audit.md`: frozen `evaluate.py:204` seeds `baseline_sS`'s rolling `in_transit_po_arr` from `base_scheduled_arrivals[:, :h_days]` (eval-only timing inside `h < 7` during realized replay only; MC replay is strictly decision-time). → **FIXED in `src/optimization/evaluate_v3.py` below!**
+- **Causal `baseline_sS` replay fix (`evaluate_v3.py`, code commit `c0e79d4` at `2026-12-21 12:54:48 +0530` before rerun):**
+  - Zero edits to frozen `evaluate.py`, `engine.py`, `opt_config.py`, `warmup_config.py`; zero tuning or policy-rule changes.
+  - On day `h`, POs hit physical stock only when `arr_off == h`; `on_order_now` includes only POs with `arr_off > h` (including `arr_off >= 7`, post-day-7 pre-origin POs) using decision-time `remaining_qty`; all 3 policies credit post-day-7 pre-origin POs identically in `in_transit_credit_inr`.
+  - **Old `v3` vs Fixed `v3` (`on-hand + in-transit`, realized demand):**
+    - `warmup` (`5` pre-origin POs arrive past day 7; `do_nothing` `6,421,982.62` & `proposed_heuristic` `3,196,131.63` unchanged at `1.0x`):
+      - `baseline_sS` `0.5x`: `1,771,590.30` → **`1,814,264.36`** (+42,674.06)
+      - `baseline_sS` `1.0x`: `2,578,434.34` → **`2,724,724.05`** (+146,289.71; SL `92.62%`→`92.01%`, SO freq `22.00%`→`22.39%`, in-transit `1,522,155.40`→`1,474,921.76`)
+      - `baseline_sS` `2.0x`: `4,192,122.41` → **`4,545,643.41`** (+353,521.00)
+      - Ranking unchanged (`baseline_sS` < `proposed_heuristic` < `do_nothing`).
+    - `stress` (`0` pre-origin POs arrive past day 7): **exact 0.00 diff** across all policies and multipliers (`0.5x` `1,697,127.24`, `1.0x` `2,140,496.15`, `2.0x` `3,027,233.98` for `baseline_sS`).
+  - **18 `OTHER` triage items (`data/processed/triage_other_review_v3_warmup.csv`, all flagged `human_review_required=1`):** `17` trigger a `baseline_sS` order that arrives `1–6` days *after* `earliest_likely_stockout_date` (with `0` overdue POs and stockout `>= origin + min_lt`); `1` (`2025-11-30 OUT03 ING011`, high, prob `0.3155`, short `0.43`) had no `p50` trigger in horizon (MC upside risk).
 - **Stage 5 triage (`triage_v3.py`, `warmup_v3`):** `387` critical/high items (`28` covered by day-0 `baseline_sS` adapter — day-0 only, not full rolling eval; `359` unrecommended). Mutually exclusive counts (`a, b, c, OTHER`): **`URGENT=27`**, **`DELAYED_PIPELINE=46`** (`is_overdue == 1` only), **`LATER_ORDER_EXPECTED=268`**, **`OTHER=18`**. Escalated (`a + b`): **`73`** rows ranked by `expected_shortage_before_arrival`, zero invented quantities.
 - **Full pytest:** `41 passed, 2713 warnings in 39.37s` (includes date+quantity perturbation test, single-delay-draw test, eval-only assertion, triage isolation, and AST check).
 - **Audit report:** `reports/v3_leakage_audit.md`.

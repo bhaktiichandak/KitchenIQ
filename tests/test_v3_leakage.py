@@ -175,6 +175,7 @@ def test_only_eval_and_snapshot_reference_eval_only_arrivals() -> None:
         SRC_ROOT / "inventory" / "snapshot_v3.py",
         SRC_ROOT / "inventory" / "risk_v3.py",       # strictly inside evaluate_risk_v3_against_eval_only
         SRC_ROOT / "optimization" / "run_v3.py",     # strictly inside evaluate_v3_policies
+        SRC_ROOT / "optimization" / "evaluate_v3.py",  # strictly inside evaluate_v3_fixed (eval-only realized replay)
     }
     for py_file in SRC_ROOT.rglob("*.py"):
         if py_file in allowed_files:
@@ -182,13 +183,15 @@ def test_only_eval_and_snapshot_reference_eval_only_arrivals() -> None:
         text = py_file.read_text(encoding="utf-8")
         assert "po_actual_arrivals_eval" not in text, f"Forbidden eval-only ref in {py_file}"
 
-    # Verify inside risk_v3.py and run_v3.py it ONLY appears inside the eval functions
-    for p, fn_name in [
-        (SRC_ROOT / "inventory" / "risk_v3.py", "evaluate_risk_v3_against_eval_only"),
-        (SRC_ROOT / "optimization" / "run_v3.py", "evaluate_v3_policies"),
+    # Verify inside risk_v3.py, run_v3.py, and evaluate_v3.py it ONLY appears inside eval functions
+    for p, allowed_fns in [
+        (SRC_ROOT / "inventory" / "risk_v3.py", {"evaluate_risk_v3_against_eval_only"}),
+        (SRC_ROOT / "optimization" / "run_v3.py", {"evaluate_v3_policies"}),
+        (SRC_ROOT / "optimization" / "evaluate_v3.py", {"evaluate_v3_fixed", "_eval_arrivals_to_po_records"}),
     ]:
-        tree = ast.parse(p.read_text(encoding="utf-8"))
+        full_src = p.read_text(encoding="utf-8")
+        tree = ast.parse(full_src)
         for node in tree.body:
-            if isinstance(node, ast.FunctionDef) and node.name != fn_name:
-                src_seg = ast.get_source_segment(p.read_text(encoding="utf-8"), node) or ""
+            if isinstance(node, ast.FunctionDef) and node.name not in allowed_fns:
+                src_seg = ast.get_source_segment(full_src, node) or ""
                 assert "po_actual_arrivals_eval" not in src_seg, f"Eval-only table leaked into {p.name}:{node.name}"

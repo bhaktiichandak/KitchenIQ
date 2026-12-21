@@ -1,0 +1,229 @@
+{
+  "dataset": "warmup",
+  "fix_note": "Causal baseline_sS replay (evaluate_v3.py): on day h, POs hit stock only when arr_off == h; on_order_now includes only POs with arr_off > h (incl. > day 7) using decision-time remaining_qty; pre-origin POs arriving after day 7 are credited in in_transit_credit_inr identically across all 3 policies.",
+  "primary_realized": [
+    {
+      "policy": "do_nothing",
+      "stockout_freq_pct": 60.16,
+      "unmet_demand_qty": 10009.35,
+      "service_level_pct": 67.76,
+      "holding_cost_inr": 42687.03,
+      "procurement_cost_inr": 0.0,
+      "transfer_cost_inr": 0.0,
+      "expiry_waste_qty": 443.01,
+      "expiry_waste_cost_inr": 46025.59,
+      "ending_unexpired_qty": 3427.2,
+      "salvage_credit_inr": 461414.78,
+      "in_transit_qty": 218.0,
+      "in_transit_credit_inr": 76500.0,
+      "stockout_penalty_cost_inr": 6871184.78,
+      "total_cost_no_salvage_inr": 6959897.4,
+      "total_cost_with_salvage_inr": 6498482.62,
+      "total_cost_with_salvage_and_intransit_inr": 6421982.62,
+      "total_simulated_cost_inr": 6959897.4
+    },
+    {
+      "policy": "baseline_sS",
+      "stockout_freq_pct": 22.39,
+      "unmet_demand_qty": 2481.78,
+      "service_level_pct": 92.01,
+      "holding_cost_inr": 77328.63,
+      "procurement_cost_inr": 4555759.36,
+      "transfer_cost_inr": 0.0,
+      "expiry_waste_qty": 443.01,
+      "expiry_waste_cost_inr": 46025.59,
+      "ending_unexpired_qty": 16104.21,
+      "salvage_credit_inr": 2300387.14,
+      "in_transit_qty": 8722.75,
+      "in_transit_credit_inr": 1474921.76,
+      "stockout_penalty_cost_inr": 1820919.36,
+      "total_cost_no_salvage_inr": 6500032.95,
+      "total_cost_with_salvage_inr": 4199645.81,
+      "total_cost_with_salvage_and_intransit_inr": 2724724.05,
+      "total_simulated_cost_inr": 6500032.95
+    },
+    {
+      "policy": "proposed_heuristic",
+      "stockout_freq_pct": 25.82,
+      "unmet_demand_qty": 3266.91,
+      "service_level_pct": 89.48,
+      "holding_cost_inr": 90828.91,
+      "procurement_cost_inr": 2294690.79,
+      "transfer_cost_inr": 1690.75,
+      "expiry_waste_qty": 758.01,
+      "expiry_waste_cost_inr": 65555.07,
+      "ending_unexpired_qty": 10486.11,
+      "salvage_credit_inr": 1493562.63,
+      "in_transit_qty": 504.66,
+      "in_transit_credit_inr": 118552.12,
+      "stockout_penalty_cost_inr": 2355480.85,
+      "total_cost_no_salvage_inr": 4808246.38,
+      "total_cost_with_salvage_inr": 3314683.75,
+      "total_cost_with_salvage_and_intransit_inr": 3196131.63,
+      "total_simulated_cost_inr": 4808246.38
+    }
+  ],
+  "secondary_mc": [
+    {
+      "policy": "do_nothing",
+      "stockout_freq_pct": 55.74,
+      "unmet_demand_qty": 9463.76,
+      "service_level_pct": 68.9,
+      "holding_cost_inr": 47140.03,
+      "procurement_cost_inr": 0.0,
+      "transfer_cost_inr": 0.0,
+      "expiry_waste_qty": 473.42,
+      "expiry_waste_cost_inr": 52427.49,
+      "ending_unexpired_qty": 3557.04,
+      "salvage_credit_inr": 484694.11,
+      "in_transit_qty": 5.42,
+      "in_transit_credit_inr": 3255.93,
+      "stockout_penalty_cost_inr": 6409707.02,
+      "total_cost_no_salvage_inr": 6509274.55,
+      "total_cost_with_salvage_inr": 6024580.43,
+      "total_cost_with_salvage_and_intransit_inr": 6021324.5,
+      "total_simulated_cost_inr": 6509274.55
+    },
+    {
+      "policy": "baseline_sS",
+      "stockout_freq_pct": 18.14,
+      "unmet_demand_qty": 1945.15,
+      "service_level_pct": 93.61,
+      "holding_cost_inr": 81941.27,
+      "procurement_cost_inr": 4657191.25,
+      "transfer_cost_inr": 0.0,
+      "expiry_waste_qty": 473.59,
+      "expiry_waste_cost_inr": 52438.3,
+      "ending_unexpired_qty": 16218.78,
+      "salvage_credit_inr": 2358437.85,
+      "in_transit_qty": 8947.1,
+      "in_transit_credit_inr": 1473141.76,
+      "stockout_penalty_cost_inr": 1394512.8,
+      "total_cost_no_salvage_inr": 6186083.62,
+      "total_cost_with_salvage_inr": 3827645.78,
+      "total_cost_with_salvage_and_intransit_inr": 2354504.01,
+      "total_simulated_cost_inr": 6186083.62
+    },
+    {
+      "policy": "proposed_heuristic",
+      "stockout_freq_pct": 21.13,
+      "unmet_demand_qty": 3013.58,
+      "service_level_pct": 90.1,
+      "holding_cost_inr": 96416.78,
+      "procurement_cost_inr": 2294690.79,
+      "transfer_cost_inr": 1690.75,
+      "expiry_waste_qty": 838.03,
+      "expiry_waste_cost_inr": 75033.41,
+      "ending_unexpired_qty": 10858.59,
+      "salvage_credit_inr": 1562975.91,
+      "in_transit_qty": 292.09,
+      "in_transit_credit_inr": 45308.05,
+      "stockout_penalty_cost_inr": 2081450.58,
+      "total_cost_no_salvage_inr": 4549282.3,
+      "total_cost_with_salvage_inr": 2986306.39,
+      "total_cost_with_salvage_and_intransit_inr": 2940998.34,
+      "total_simulated_cost_inr": 4549282.3
+    }
+  ],
+  "sensitivity": [
+    {
+      "penalty_mult": 0.5,
+      "policy": "do_nothing",
+      "total_cost_no_salvage_inr": 3524305.01,
+      "salvage_credit_inr": 461414.78,
+      "total_cost_with_salvage_inr": 3062890.23,
+      "in_transit_credit_inr": 76500.0,
+      "total_cost_with_salvage_and_intransit_inr": 2986390.23
+    },
+    {
+      "penalty_mult": 0.5,
+      "policy": "baseline_sS",
+      "total_cost_no_salvage_inr": 5589573.27,
+      "salvage_credit_inr": 2300387.14,
+      "total_cost_with_salvage_inr": 3289186.12,
+      "in_transit_credit_inr": 1474921.76,
+      "total_cost_with_salvage_and_intransit_inr": 1814264.36
+    },
+    {
+      "penalty_mult": 0.5,
+      "policy": "proposed_heuristic",
+      "total_cost_no_salvage_inr": 3630505.95,
+      "salvage_credit_inr": 1493562.63,
+      "total_cost_with_salvage_inr": 2136943.32,
+      "in_transit_credit_inr": 118552.12,
+      "total_cost_with_salvage_and_intransit_inr": 2018391.2
+    },
+    {
+      "penalty_mult": 1.0,
+      "policy": "do_nothing",
+      "total_cost_no_salvage_inr": 6959897.4,
+      "salvage_credit_inr": 461414.78,
+      "total_cost_with_salvage_inr": 6498482.62,
+      "in_transit_credit_inr": 76500.0,
+      "total_cost_with_salvage_and_intransit_inr": 6421982.62
+    },
+    {
+      "penalty_mult": 1.0,
+      "policy": "baseline_sS",
+      "total_cost_no_salvage_inr": 6500032.95,
+      "salvage_credit_inr": 2300387.14,
+      "total_cost_with_salvage_inr": 4199645.81,
+      "in_transit_credit_inr": 1474921.76,
+      "total_cost_with_salvage_and_intransit_inr": 2724724.05
+    },
+    {
+      "penalty_mult": 1.0,
+      "policy": "proposed_heuristic",
+      "total_cost_no_salvage_inr": 4808246.38,
+      "salvage_credit_inr": 1493562.63,
+      "total_cost_with_salvage_inr": 3314683.75,
+      "in_transit_credit_inr": 118552.12,
+      "total_cost_with_salvage_and_intransit_inr": 3196131.63
+    },
+    {
+      "penalty_mult": 2.0,
+      "policy": "do_nothing",
+      "total_cost_no_salvage_inr": 13831082.18,
+      "salvage_credit_inr": 461414.78,
+      "total_cost_with_salvage_inr": 13369667.4,
+      "in_transit_credit_inr": 76500.0,
+      "total_cost_with_salvage_and_intransit_inr": 13293167.4
+    },
+    {
+      "penalty_mult": 2.0,
+      "policy": "baseline_sS",
+      "total_cost_no_salvage_inr": 8320952.31,
+      "salvage_credit_inr": 2300387.14,
+      "total_cost_with_salvage_inr": 6020565.17,
+      "in_transit_credit_inr": 1474921.76,
+      "total_cost_with_salvage_and_intransit_inr": 4545643.41
+    },
+    {
+      "penalty_mult": 2.0,
+      "policy": "proposed_heuristic",
+      "total_cost_no_salvage_inr": 7163727.23,
+      "salvage_credit_inr": 1493562.63,
+      "total_cost_with_salvage_inr": 5670164.6,
+      "in_transit_credit_inr": 118552.12,
+      "total_cost_with_salvage_and_intransit_inr": 5551612.48
+    }
+  ],
+  "rankings_with_salvage_and_intransit": {
+    "0.5x": [
+      "baseline_sS",
+      "proposed_heuristic",
+      "do_nothing"
+    ],
+    "1.0x": [
+      "baseline_sS",
+      "proposed_heuristic",
+      "do_nothing"
+    ],
+    "2.0x": [
+      "baseline_sS",
+      "proposed_heuristic",
+      "do_nothing"
+    ]
+  },
+  "ranking_changed_with_both": false
+}
