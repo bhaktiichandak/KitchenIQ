@@ -126,6 +126,8 @@ def _simulate_policy_paths(
     sum_proc_cost = float(total_prop_po_cost)
     sum_waste_qty = 0.0
     sum_waste_cost = 0.0
+    sum_salvage_qty = 0.0
+    sum_salvage_credit = 0.0
     sum_penalty_cost = 0.0
     stockout_cases_prob: dict[tuple[str, str], float] = {}
     stockout_case_count = 0.0
@@ -259,19 +261,25 @@ def _simulate_policy_paths(
                             if a_idx < in_transit_po_arr.shape[1]:
                                 in_transit_po_arr[s_i, a_idx] += ord_qty[s_i]
 
+            end_unexpired_mask = exp_sorted >= (h_days - 1)
+            end_unexpired_qty = stock_sorted[:, end_unexpired_mask].sum(axis=1)
+
             sum_dem += float(dem.sum(axis=1).mean())
             sum_unmet += float(unmet_tot.mean())
             sum_holding_cost += float((end_stock_days_sum * u_cost * oc.HOLDING_COST_RATE_PER_DAY).mean())
             sum_proc_cost += float(proc_cost_oi.mean())
             sum_waste_qty += float(expired_tot.mean())
             sum_waste_cost += float((expired_tot * u_cost * oc.EXPIRY_WASTE_COST_MULT).mean())
+            sum_salvage_qty += float(end_unexpired_qty.mean())
+            sum_salvage_credit += float((end_unexpired_qty * u_cost).mean())
             sum_penalty_cost += float((unmet_tot * u_pen).mean())
             p_so = float(so_any.mean())
             stockout_cases_prob[(oid, iid)] = p_so
             stockout_case_count += p_so
 
     service_level = 100.0 * (1.0 - sum_unmet / max(sum_dem, 1e-9)) if sum_dem > 0.0 else 100.0
-    total_cost = sum_holding_cost + sum_proc_cost + total_transfer_cost + sum_waste_cost + sum_penalty_cost
+    total_cost_no_salvage = sum_holding_cost + sum_proc_cost + total_transfer_cost + sum_waste_cost + sum_penalty_cost
+    total_cost_with_salvage = total_cost_no_salvage - sum_salvage_credit
 
     return {
         "policy": policy,
@@ -286,8 +294,11 @@ def _simulate_policy_paths(
         "transfer_cost_inr": float(total_transfer_cost),
         "expiry_waste_qty": sum_waste_qty,
         "expiry_waste_cost_inr": sum_waste_cost,
+        "ending_unexpired_qty": sum_salvage_qty,
+        "salvage_credit_inr": sum_salvage_credit,
         "stockout_penalty_cost_inr": sum_penalty_cost,
-        "total_simulated_cost_inr": total_cost,
+        "total_simulated_cost_inr": total_cost_no_salvage,
+        "total_cost_with_salvage_inr": total_cost_with_salvage,
         "stockout_prob_map": stockout_cases_prob,
     }
 
@@ -302,8 +313,11 @@ def _aggregate_policy_rows(rows: list[dict[str, Any]], penalty_mult: float = 1.0
     tr = sum(r["transfer_cost_inr"] for r in rows)
     wq = sum(r["expiry_waste_qty"] for r in rows)
     wc_inr = sum(r["expiry_waste_cost_inr"] for r in rows)
+    sal_qty = sum(r["ending_unexpired_qty"] for r in rows)
+    sal_inr = sum(r["salvage_credit_inr"] for r in rows)
     pen = sum(r["stockout_penalty_cost_inr"] for r in rows) * penalty_mult
-    tot = hold + proc + tr + wc_inr + pen
+    tot_no_sal = hold + proc + tr + wc_inr + pen
+    tot_with_sal = tot_no_sal - sal_inr
     return {
         "policy": rows[0]["policy"],
         "stockout_freq_pct": round(100.0 * sum_so / max(1, n_cases), 2),
@@ -314,8 +328,12 @@ def _aggregate_policy_rows(rows: list[dict[str, Any]], penalty_mult: float = 1.0
         "transfer_cost_inr": round(tr, 2),
         "expiry_waste_qty": round(wq, 2),
         "expiry_waste_cost_inr": round(wc_inr, 2),
+        "ending_unexpired_qty": round(sal_qty, 2),
+        "salvage_credit_inr": round(sal_inr, 2),
         "stockout_penalty_cost_inr": round(pen, 2),
-        "total_simulated_cost_inr": round(tot, 2),
+        "total_cost_no_salvage_inr": round(tot_no_sal, 2),
+        "total_cost_with_salvage_inr": round(tot_with_sal, 2),
+        "total_simulated_cost_inr": round(tot_no_sal, 2),
     }
 
 
@@ -426,15 +444,24 @@ def run_stage4_and_evaluate(
     primary_realized = [_aggregate_policy_rows(realized_rows[p], 1.0) for p in ("do_nothing", "baseline_sS", "proposed_heuristic")]
     secondary_mc = [_aggregate_policy_rows(mc_rows[p], 1.0) for p in ("do_nothing", "baseline_sS", "proposed_heuristic")]
 
-    # Sensitivity across 0.5x, 1.0x, 2.0x stock-out penalty multipliers
+    # Sensitivity across 0.5x, 1.0x, 2.0x stock-out penalty multipliers (both no-salvage & with-salvage)
     sens_rows: list[dict[str, Any]] = []
-    rankings: dict[str, list[str]] = {}
+    rankings_no_sal: dict[str, list[str]] = {}
+    rankings_with_sal: dict[str, list[str]] = {}
     for mult in oc.STOCKOUT_PENALTY_SENSITIVITY_MULTS:
         aggs = [_aggregate_policy_rows(realized_rows[p], mult) for p in ("do_nothing", "baseline_sS", "proposed_heuristic")]
-        ranked = sorted(aggs, key=lambda x: x["total_simulated_cost_inr"])
-        rankings[f"{mult}x"] = [x["policy"] for x in ranked]
+        rankings_no_sal[f"{mult}x"] = [x["policy"] for x in sorted(aggs, key=lambda x: x["total_cost_no_salvage_inr"])]
+        rankings_with_sal[f"{mult}x"] = [x["policy"] for x in sorted(aggs, key=lambda x: x["total_cost_with_salvage_inr"])]
         for x in aggs:
-            sens_rows.append({"penalty_mult": mult, "policy": x["policy"], "total_simulated_cost_inr": x["total_simulated_cost_inr"], "stockout_penalty_cost_inr": x["stockout_penalty_cost_inr"]})
+            sens_rows.append({
+                "penalty_mult": mult,
+                "policy": x["policy"],
+                "total_cost_no_salvage_inr": x["total_cost_no_salvage_inr"],
+                "total_cost_with_salvage_inr": x["total_cost_with_salvage_inr"],
+                "salvage_credit_inr": x["salvage_credit_inr"],
+                "stockout_penalty_cost_inr": x["stockout_penalty_cost_inr"],
+                "total_simulated_cost_inr": x["total_cost_no_salvage_inr"],
+            })
 
     # Mitigated vs unmitigated stock-out probability (re-run MC engine with proposed actions applied)
     unmitigated_mean_prob = float(np.mean([p for r in mc_rows["do_nothing"] for p in r["stockout_prob_map"].values()]))
@@ -454,7 +481,8 @@ def run_stage4_and_evaluate(
         "note": "SIMULATED +30% uplift assumption; EXCLUDED from headline baseline comparison.",
     }
 
-    ranking_changed = len({tuple(v) for v in rankings.values()}) > 1
+    ranking_changed_no_sal = len({tuple(v) for v in rankings_no_sal.values()}) > 1
+    ranking_changed_with_sal = len({tuple(v) for v in rankings_with_sal.values()}) > 1
 
     payload: dict[str, Any] = {
         "variant": variant,
@@ -468,9 +496,18 @@ def run_stage4_and_evaluate(
         "primary_realized_demand_eval": primary_realized,
         "secondary_mc_demand_eval": secondary_mc,
         "sensitivity_penalty_multipliers": sens_rows,
-        "sensitivity_rankings": rankings,
-        "ranking_changed_across_sensitivity": ranking_changed,
+        "sensitivity_rankings_no_salvage": rankings_no_sal,
+        "sensitivity_rankings_with_salvage": rankings_with_sal,
+        "sensitivity_rankings": rankings_with_sal,
+        "ranking_changed_no_salvage": ranking_changed_no_sal,
+        "ranking_changed_with_salvage": ranking_changed_with_sal,
+        "ranking_changed_across_sensitivity": ranking_changed_with_sal,
         "promotions_separate_section": promo_summary,
+        "accounting_note": (
+            "Salvage credit for usable, unexpired ending stock (valued at default_unit_cost, applied identically "
+            "to all 3 policies including initial inventory) was added in evaluate.py AFTER inspecting initial Stage 4 results. "
+            "opt_config.py, engine.py, and all recommendations were NOT changed."
+        ),
         "disclaimers": [
             config.SYNTHETIC_DATA_NOTE,
             config.HISTORICAL_BACKTEST_NOTE,

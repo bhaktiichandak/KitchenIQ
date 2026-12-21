@@ -1,4 +1,4 @@
-policy,stockout_freq_pct,unmet_demand_qty,service_level_pct,holding_cost_inr,procurement_cost_inr,transfer_cost_inr,expiry_waste_qty,expiry_waste_cost_inr,stockout_penalty_cost_inr,total_simulated_cost_inr
-do_nothing,61.33,10392.6,66.53,41210.08,0.0,0.0,440.16,45848.54,7132073.1,7219131.72
-baseline_sS,23.59,2660.31,91.43,77084.39,4711619.34,0.0,440.21,45851.39,1892086.2,6726641.32
-proposed_heuristic,24.74,2799.66,90.98,95944.89,2644456.34,1961.63,774.12,66554.05,1902954.56,4711871.47
+policy,stockout_freq_pct,unmet_demand_qty,service_level_pct,holding_cost_inr,procurement_cost_inr,transfer_cost_inr,expiry_waste_qty,expiry_waste_cost_inr,ending_unexpired_qty,salvage_credit_inr,stockout_penalty_cost_inr,total_cost_no_salvage_inr,total_cost_with_salvage_inr,total_simulated_cost_inr
+do_nothing,61.33,10392.6,66.53,41210.08,0.0,0.0,440.16,45848.54,3448.87,470891.59,7132073.1,7219131.72,6748240.13,7219131.72
+baseline_sS,23.59,2660.31,91.43,77084.39,4711619.34,0.0,440.21,45851.39,16211.8,2347989.31,1892086.2,6726641.32,4378652.01,6726641.32
+proposed_heuristic,24.74,2799.66,90.98,95944.89,2644456.34,1961.63,774.12,66554.05,11114.33,1621332.82,1902954.56,4711871.47,3090538.65,4711871.47
