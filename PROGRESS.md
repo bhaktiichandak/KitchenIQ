@@ -1,0 +1,76 @@
+# KitchenIQ — Project Progress
+
+> **Important framing:** KitchenIQ is a **synthetic proof of concept**, not a validated production system.
+> Every simulated quantity, probability, and cost assumption is labelled as synthetic. Historical December 2025 backtests are never presented as current inventory or live predictions.
+> **Recipes in `recipes.csv` are standardized assumptions, not learned from data.**
+
+## Completed Stages
+
+### Stage 0 — Read-Only Baseline Inspection (`2026-12-21`)
+- Audited workspace tree, venv (`Python 3.15.2`), packages, 6 notebooks, 8 LightGBM models (`.pkl` + `.txt`), raw data, and processed files. Report: `reports/00_baseline.md`.
+- Verified dataset identity: `data/raw/restaurant_sales.csv` (`91,375` rows × `54` cols, `5` outlets `OUT01`–`OUT05`, `25` menu items `M01`–`M25`, `2024-01-01`–`2025-12-31`, `is_synthetic == True` on 100% of rows).
+- Verified all 8 LightGBM models load cleanly (`feature_match=True`, 75 features, `0.00e+00` `.pkl`/`.txt` parity).
+- Verified `recursive_forecast_backtest.csv` directly matches all 8 columns required by NB06.
+- Root cause of `NameError: name 'pred' is not defined` in NB06: out-of-order cell execution (Cell 5 run without Cell 1).
+- Initialized Git (`master`), added `.gitignore`, created baseline commit `ad2476b` (51 files, no secrets).
+
+### Stage 1 — Notebook 06, Recipes & Ingredient Demand (`2026-12-21`)
+- Created `src/config.py`, `src/io_utils.py` (`read_csv_safe` with `keep_default_na=False, na_values=[""]`), `src/inventory/recipes.py`.
+- Installed lightweight `pytest==9.2.0`; created `tests/test_recipes.py` (6/6 passing, including deterministic Paneer Butter Masala test: 50 servings × 150 g = `7.5 kg` paneer).
+- Restructured and executed `notebooks/06_recipe_and_ingredient_demand.ipynb` from a fresh kernel (`0` errors).
+- Saved non-destructive `_v2` outputs (`ingredient_demand_daily_v2.csv`, `ingredient_demand_weekly_v2.csv`, `recipe_tag_comparison_v2.csv`, `ingredient_demand_metadata_v2.json`, `recipe_planning_v2.sqlite`); verified `max_abs_diff = 0.0` vs v1 on daily (`4,340` rows) and latest-origin weekly (`155` rows).
+- Audited D7 (`recipes.csv` vs `ingredient_tags`): `2` exact synonym matches (`M08`, `M21`), `2` coarse expansions only (`M18`, `M19`), `21` mismatches. `recipes.csv` stays the source of truth.
+- **Note:** Recipes in `recipes.csv` are standardized assumptions, not learned from data.
+
+### Stage 2 — Synthetic Inventory & Supplier Simulation (`2026-12-21`)
+- Created modular simulation package:
+  - `src/inventory/sim_config.py` (all simulation parameters, fictional Nagpur coordinates, 31 ingredient specs, 8 fictional suppliers, 5 single-source specialty ingredients, 12 policy parameters, scenario mix & cover-day distributions, seed `42` from `src/config.py`)
+  - `src/inventory/schema.py` (SQLite DDL with primary keys, foreign keys, `CHECK` constraints, and 7 indexes across 11 tables)
+  - `src/inventory/simulate.py` (deterministic `numpy.random.default_rng(seed)` generator anchored strictly to pre-origin 28-day raw consumption)
+  - `src/inventory/validate.py` (`28` structural, identity, MOQ/pack-size, supplier diversity, capacity, and scenario-mix checks)
+- Generated CSV copies and FK-enforced SQLite database under `data/simulated/` (`kitcheniq_simulation.sqlite`, `simulation_metadata.json`, 11 CSVs):
+  - `outlets` (`5`), `ingredients` (`31`), `storage_capacity` (`15`), `suppliers` (`8`), `supplier_items` (`297`: `26` multi-source, `5` single-source ingredients; `155/155` outlet-ingredient pairs covered), `transfer_costs` (`20` directed pairs), `policy_parameters` (`12`), `inventory_batches` (`1,680` FEFO batches across 4 origins), `pending_purchase_orders` (`184`: `71` on_time, `71` delayed, `42` partially_delivered), `scheduled_deliveries` (`184`), `scenario_labels` (`620`, test/evaluation only).
+- **Validation result:** **`28/28` rules passed, `0` violations** (`max_capacity_utilization = 0.500`, `PRAGMA foreign_key_check = []`).
+- **Scenario mix (`n=620`, 155 per origin):**
+  - `normal`: `407` (`65.6%`, target `64%`)
+  - `excess`: `66` (`10.6%`, target `10%`)
+  - `shortage_prone`: `59` (`9.5%`, target `10%`)
+  - `near_expiry`: `46` (`7.4%`, target `8%`)
+  - `delayed_delivery`: `42` (`6.8%`, target `8%`)
+- **Anti-leakage proof:** Worked example `OUT01` + `ING017` (Paneer) at `2025-11-30` sizes stock from `(2025-11-02, 2025-11-30]` (`28d total = 793.300 kg`, `avg_daily = 28.3321 kg/day`, `safety_stock = 28.332 kg`, `reorder_point = 70.830 kg`, `target_cover = 2.090 d`, `actual = 59.201 kg` in `2` batches). Unit test perturbs post-origin demand by `100x + 999` and confirms identical output.
+- **`scenario_labels` isolation:** Grep confirms only `schema.py` (DDL), `simulate.py` (writer), and `validate.py` (validation) reference `scenario_labels`.
+- Created `reports/database_schema.md`.
+- Created `tests/test_simulation.py` — full suite **`pytest -v tests/`: `10/10` passed in `2.89s`** (same-seed hash identity, different-seed divergence, validation & SQLite FKs, anti-leakage perturbation).
+- Created and executed `notebooks/07_inventory_and_supplier_simulation.ipynb` from a fresh kernel (`exec=1..6`, `0` errors, `163,378` bytes).
+
+## Observed Metrics (Upstream Models — Unchanged, Read-Only)
+- **Validation 1-step (Oct–Nov 2025, `n=6,974` active):** coverage `80.01%`, mean width `22.35`, below `9.41%`, above `10.58%`, symmetric padding `0.22929`.
+- **Retrospective Test 1-step (Dec 2025, `n=3,413` active):** `point` WAPE `17.70%` (MAE `7.69`, Bias `-1.56`), `p50` WAPE `17.77%` (MAE `7.72`, Bias `-2.14`); calibrated coverage `78.32%`, below `8.26%`, above `13.42%`. *(uses realized weather, so results are optimistic)*
+- **Recursive Multi-Horizon Backtest (Dec 1–28, 2025, `n=3,077` active):** `point` MAE `8.01`, WAPE `18.55%`; calibrated coverage `77.12%`, below `7.93%`, above `14.95%`. *(uses realized weather, so results are optimistic)*
+
+## Confirmed Limitations & Risks
+- **D1 — Zero historical stock-outs:** `restaurant_sales.csv` has `0` stock-outs and `0` lost sales. Stock-out risk uses explicitly labelled synthetic opening stock and simulated demand paths — never learned from historical stock-outs.
+- **D2 — Realized weather proxy:** Upstream forecasts **use realized weather, so results are optimistic**. Carry this note on every forecast metric, chart, and table.
+- **D3 — Under-coverage & negative bias in recursive replay:** Recursive coverage is `77.12%` (`14.95%` above P90) vs `80%` target, with negative bias. Stage 3 stock-out simulation must resample **multi-horizon recursive residuals**, not 1-step conformal padding.
+- **D4 — Partial December backtest window:** `2025-12-01` to `2025-12-28` only; Dec 29–31 are excluded and not extrapolated.
+- **D5 — Literal `'None'` CSV parsing trap:** Handled by `src/io_utils.py::read_csv_safe` in all new modules, tests, and notebooks `06`–`07`. Legacy notebooks `01`–`05` are frozen per user decision.
+- **D6 — Summed planning scenarios:** `scenario_low`, `scenario_central`, `scenario_high` are summed menu-level scenarios, not calibrated joint ingredient quantiles.
+- **D7 — Recipe vs `ingredient_tags` mismatches:** `21` mismatches, `2` coarse expansions, `2` exact synonym matches (`recipe_tag_comparison_v2.csv`). **Recipes in `recipes.csv` are standardized assumptions, not learned from data.**
+- **D8 — Legacy notebooks frozen:** Notebooks `01`–`05` are kept frozen; do not edit them.
+
+## Key Decisions
+1. Stock-out risk will use explicitly labelled synthetic opening stock and simulated demand paths (no historical stock-outs exist).
+2. Keep existing models/calibration; do not retrain. Always note `"uses realized weather, so results are optimistic"`.
+3. Carry D3 (`77.12%` coverage, negative bias) into Stage 3 using multi-horizon recursive residual resampling.
+4. Keep legacy notebooks `01`–`05` frozen (do not edit them).
+5. Recipes in `recipes.csv` are standardized assumptions, not learned from data — state this in `PROGRESS.md` and every document reporting ingredient quantities.
+6. Never overwrite v1 processed outputs; Stage 1 wrote `_v2` outputs and Stage 2 wrote to `data/simulated/`.
+7. Do not tune Stage 2 simulation parameters to make downstream results look good; `scenario_labels` is strictly evaluation/test only.
+
+## Blockers
+- None.
+
+## Remaining Tasks
+- Stage 3: Stochastic stock-out risk estimation resampling multi-horizon recursive residuals (synthetic opening stock + FEFO consumption + scheduled deliveries).
+- Stage 4+: Recommendation engine (transfers, POs, promotions), policy RAG aligned to `policy_parameters`, agent/tool layer with explicit human approval gates.
+- Awaiting user instruction (`"continue"`).

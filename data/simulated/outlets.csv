@@ -1,0 +1,6 @@
+outlet_id,outlet_name,city,location,location_type,seating_capacity,fictional_lat,fictional_lon,is_synthetic
+OUT01,Zaika Junction - Dharampeth,Nagpur,Dharampeth,Mixed-Use,84,21.143,79.06,1
+OUT02,Zaika Junction - Sitabuldi,Nagpur,Sitabuldi,Commercial,110,21.1466,79.0882,1
+OUT03,Zaika Junction - Sadar,Nagpur,Sadar,Shopping,96,21.161,79.0805,1
+OUT04,Zaika Junction - Manish Nagar,Nagpur,Manish Nagar,Residential,72,21.099,79.067,1
+OUT05,Zaika Junction - Hingna,Nagpur,Hingna,Educational,64,21.106,78.985,1

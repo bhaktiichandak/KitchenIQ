@@ -1,0 +1,32 @@
+ingredient_id,ingredient_name,unit,storage_category,shelf_life_days,perishability_class,default_unit_cost,is_synthetic
+ING001,Bell pepper,kg,chilled,7,high,90.0,1
+ING002,Black lentils,kg,ambient,180,low,140.0,1
+ING003,Butter,kg,chilled,45,medium,520.0,1
+ING004,Cabbage,kg,chilled,10,high,45.0,1
+ING005,Carrot,kg,chilled,14,medium,55.0,1
+ING006,Chicken,kg,frozen,30,high,260.0,1
+ING007,Coffee,kg,ambient,180,low,850.0,1
+ING008,Corn flour,kg,ambient,180,low,65.0,1
+ING009,Cream,L,chilled,10,high,280.0,1
+ING010,Cumin,kg,ambient,240,low,480.0,1
+ING011,Kidney beans,kg,ambient,180,low,160.0,1
+ING012,Milk,L,chilled,4,high,62.0,1
+ING013,Milk powder,kg,ambient,180,low,420.0,1
+ING014,Noodles,kg,ambient,120,low,110.0,1
+ING015,Oil,L,ambient,180,low,145.0,1
+ING016,Onion,kg,ambient,25,medium,42.0,1
+ING017,Paneer,kg,chilled,6,high,380.0,1
+ING018,Peas,kg,frozen,90,medium,110.0,1
+ING019,Potato,kg,ambient,30,medium,32.0,1
+ING020,Rice,kg,ambient,240,low,95.0,1
+ING021,Soy sauce,L,ambient,180,low,190.0,1
+ING022,Spice mix,kg,ambient,180,low,620.0,1
+ING023,Sugar,kg,ambient,300,low,46.0,1
+ING024,Tea,kg,ambient,240,low,450.0,1
+ING025,Tomato,kg,chilled,6,high,48.0,1
+ING026,Toor dal,kg,ambient,180,low,155.0,1
+ING027,Urad dal,kg,ambient,180,low,145.0,1
+ING028,Water,L,ambient,365,low,10.0,1
+ING029,Wheat flour,kg,ambient,150,low,44.0,1
+ING030,Yeast,kg,ambient,90,medium,750.0,1
+ING031,Yogurt,kg,chilled,7,high,85.0,1

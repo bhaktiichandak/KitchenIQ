@@ -1,0 +1,26 @@
+menu_item_id,menu_item_name,status,raw_tags,recipe_ingredients,raw_tags_missing_in_recipe,recipe_ingredients_not_in_raw_tags,coarse_tag_expansions
+M01,Paneer Tikka,mismatch,capsicum; curd; onion; paneer; spices,Bell pepper; Oil; Onion; Paneer; Spice mix; Yogurt,,Oil,
+M02,Malai Paneer Tikka,mismatch,cashew; cream; curd; paneer; spices,Bell pepper; Cream; Oil; Paneer; Spice mix; Yogurt,cashew,Bell pepper; Oil,
+M03,Paneer 65,mismatch,corn_flour; curd; curry_leaves; paneer; spices,Corn flour; Oil; Paneer; Spice mix; Yogurt,curry_leaves,Oil,
+M04,Tandoori Chicken,mismatch,chicken; curd; ginger_garlic; spices,Chicken; Oil; Spice mix; Yogurt,ginger_garlic,Oil,
+M05,Veg Manchurian,mismatch,cabbage; carrot; corn_flour; garlic; onion; soy_sauce,Cabbage; Carrot; Corn flour; Oil; Onion; Soy sauce,garlic,Oil,
+M06,Paneer Butter Masala,mismatch,butter; cream; paneer; spices; tomato,Butter; Cream; Onion; Paneer; Spice mix; Tomato,,Onion,
+M07,Kadai Paneer,mismatch,capsicum; onion; paneer; spices; tomato,Bell pepper; Oil; Onion; Paneer; Spice mix; Tomato,,Oil,
+M08,Dal Makhani,exact_synonym_match,black_lentil; butter; cream; kidney_beans; spices; tomato,Black lentils; Butter; Cream; Kidney beans; Spice mix; Tomato,,,
+M09,Dal Tadka,mismatch,ghee; onion; spices; tomato; toor_dal,Oil; Onion; Spice mix; Tomato; Toor dal,ghee,Oil,
+M10,Butter Chicken,mismatch,butter; chicken; cream; spices; tomato,Butter; Chicken; Cream; Onion; Spice mix; Tomato,,Onion,
+M11,Chicken Curry,mismatch,chicken; onion; spices; tomato,Chicken; Oil; Onion; Spice mix; Tomato,,Oil,
+M12,Veg Biryani,mismatch,basmati_rice; curd; mixed_vegetables; onion; spices,Carrot; Oil; Onion; Peas; Rice; Spice mix; Yogurt,,Oil,"mixed_vegetables->['Carrot', 'Onion', 'Peas']"
+M13,Chicken Biryani,mismatch,basmati_rice; chicken; curd; onion; spices,Chicken; Oil; Onion; Rice; Spice mix; Yogurt,,Oil,
+M14,Jeera Rice,mismatch,basmati_rice; cumin; ghee,Cumin; Oil; Rice,ghee,Oil,
+M15,Veg Fried Rice,mismatch,garlic; mixed_vegetables; rice; soy_sauce,Cabbage; Carrot; Oil; Peas; Rice; Soy sauce,garlic,Oil,"mixed_vegetables->['Cabbage', 'Carrot', 'Peas']"
+M16,Hakka Noodles,mismatch,cabbage; carrot; garlic; noodles; soy_sauce,Bell pepper; Cabbage; Carrot; Noodles; Oil; Soy sauce,garlic,Bell pepper; Oil,
+M17,Masala Dosa,mismatch,onion; potato; rice_batter; spices,Oil; Onion; Potato; Rice; Spice mix; Urad dal,,Oil,"rice_batter->['Rice', 'Urad dal']"
+M18,Plain Dosa,coarse_expansion_only,oil; rice_batter,Oil; Rice; Urad dal,,,"rice_batter->['Rice', 'Urad dal']"
+M19,Idli Sambar,coarse_expansion_only,mixed_vegetables; rice_batter; spices; toor_dal,Carrot; Onion; Rice; Spice mix; Tomato; Toor dal; Urad dal,,,"mixed_vegetables->['Carrot', 'Onion', 'Tomato']; rice_batter->['Rice', 'Urad dal']"
+M20,Butter Naan,mismatch,butter; wheat_flour; yeast,Butter; Wheat flour; Yeast; Yogurt,,Yogurt,
+M21,Tandoori Roti,exact_synonym_match,wheat_flour,Wheat flour,,,
+M22,Gulab Jamun,mismatch,ghee; milk_solids; sugar,Milk powder; Oil; Sugar; Wheat flour,ghee,Oil; Wheat flour,
+M23,Sweet Lassi,mismatch,curd; milk; sugar,Sugar; Water; Yogurt,milk,Water,
+M24,Masala Chai,mismatch,milk; spices; sugar; tea_leaves,Milk; Spice mix; Sugar; Tea; Water,,Water,
+M25,Cold Coffee,mismatch,coffee; ice; milk; sugar,Coffee; Milk; Sugar,ice,,

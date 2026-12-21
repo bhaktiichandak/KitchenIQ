@@ -1,0 +1,80 @@
+{
+  "stage": "Stage 1 — Recipes & Ingredient Demand (v2)",
+  "source_forecast_file": "data\\processed\\recursive_forecast_backtest.csv",
+  "recipe_source_of_truth": "data\\processed\\recipes.csv",
+  "backtest_window": {
+    "start": "2025-12-01",
+    "end": "2025-12-28",
+    "extrapolated_dec_29_31": false
+  },
+  "origins": [
+    "2025-11-30",
+    "2025-12-07",
+    "2025-12-14",
+    "2025-12-21"
+  ],
+  "row_counts": {
+    "ingredients": 31,
+    "recipes": 125,
+    "detail_v2": 17500,
+    "daily_v2": 4340,
+    "weekly_v2": 620,
+    "recipe_tag_comparison_v2": 25
+  },
+  "recipe_tag_status_counts": {
+    "mismatch": 21,
+    "exact_synonym_match": 2,
+    "coarse_expansion_only": 2
+  },
+  "v1_comparison": {
+    "daily": {
+      "v1_rows": 4340,
+      "v2_rows": 4340,
+      "matched": 4340,
+      "only_v1": 0,
+      "only_v2": 0,
+      "max_abs_diff": 0.0,
+      "per_col_max_diff": {
+        "point_qty_vs_point_qty": 0.0,
+        "low_qty_vs_scenario_low": 0.0,
+        "central_qty_vs_scenario_central": 0.0,
+        "high_qty_vs_scenario_high": 0.0
+      }
+    },
+    "weekly_all_origins": {
+      "v1_rows": 155,
+      "v2_rows": 620,
+      "matched": 155,
+      "only_v1": 0,
+      "only_v2": 465,
+      "max_abs_diff": 0.0,
+      "per_col_max_diff": {
+        "point_qty_vs_point_qty": 0.0,
+        "low_qty_vs_scenario_low": 0.0,
+        "central_qty_vs_scenario_central": 0.0,
+        "high_qty_vs_scenario_high": 0.0
+      }
+    },
+    "weekly_latest_origin": {
+      "v1_rows": 155,
+      "v2_rows": 155,
+      "matched": 155,
+      "only_v1": 0,
+      "only_v2": 0,
+      "max_abs_diff": 0.0,
+      "per_col_max_diff": {
+        "point_qty_vs_point_qty": 0.0,
+        "low_qty_vs_scenario_low": 0.0,
+        "central_qty_vs_scenario_central": 0.0,
+        "high_qty_vs_scenario_high": 0.0
+      }
+    }
+  },
+  "disclaimers": [
+    "Synthetic proof-of-concept data only; not validated production data or real-world savings.",
+    "Historical retrospective backtest covering 2025-12-01 to 2025-12-28 only (Dec 29-31 are not extrapolated); never treat as live inventory or live predictions.",
+    "uses realized weather, so results are optimistic",
+    "scenario_low, scenario_central, and scenario_high are summed menu-level planning scenarios, not calibrated joint ingredient quantiles.",
+    "recipes.csv contains illustrative standardized raw quantities per serving (kg/L), kept as the single source of truth; validate with a domain expert before real use."
+  ]
+}

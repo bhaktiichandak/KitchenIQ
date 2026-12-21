@@ -1,0 +1,13 @@
+param_name,param_value,param_type,unit,description,source_doc
+safety_stock_days_high_perish,1.0,float,days,Default safety stock cover for high-perishability ingredients.,policies/inventory_policy.md
+safety_stock_days_medium_perish,2.0,float,days,Default safety stock cover for medium-perishability ingredients.,policies/inventory_policy.md
+safety_stock_days_low_perish,3.0,float,days,Default safety stock cover for low-perishability ingredients.,policies/inventory_policy.md
+min_donor_cover_days_after_transfer,2.5,float,days,Donor outlet must retain at least this many days of cover after any outbound transfer.,policies/transfer_policy.md
+max_transfer_share_of_surplus,0.60,float,ratio,Maximum fraction of donor surplus above min_donor_cover_days transferable in one event.,policies/transfer_policy.md
+expiry_buffer_days,2,int,days,Minimum remaining shelf life required to transfer a batch; below this triggers promotion/FEFO alert.,policies/inventory_policy.md
+stockout_risk_alert_threshold,0.20,float,probability,Simulated stock-out probability above which an ingredient is flagged high risk.,policies/inventory_policy.md
+po_auto_approval_allowed,false,bool,flag,Hard governance rule: no purchase order runs without explicit human approval.,policies/approval_policy.md
+transfer_approval_threshold_inr,0.0,float,INR,All inter-outlet transfers require explicit human approval (simulated execution only).,policies/approval_policy.md
+po_manager_approval_threshold_inr,15000.0,float,INR,"POs above INR 15,000 require senior/regional manager sign-off.",policies/approval_policy.md
+max_promo_discount_pct,25.0,float,percent,Maximum allowed promotional discount to clear near-expiry surplus stock.,policies/promotion_policy.md
+simulation_random_seed,42,int,seed,Master numpy Generator seed for reproducible synthetic simulation.,src/config.py

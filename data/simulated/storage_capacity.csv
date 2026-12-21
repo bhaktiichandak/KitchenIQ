@@ -1,0 +1,16 @@
+outlet_id,storage_category,max_capacity_qty,capacity_unit,is_synthetic
+OUT01,ambient,3019.04,kg_or_L_equiv,1
+OUT01,chilled,1689.5,kg_or_L_equiv,1
+OUT01,frozen,731.91,kg_or_L_equiv,1
+OUT02,ambient,3565.0,kg_or_L_equiv,1
+OUT02,chilled,1999.23,kg_or_L_equiv,1
+OUT02,frozen,1300.6,kg_or_L_equiv,1
+OUT03,ambient,2998.36,kg_or_L_equiv,1
+OUT03,chilled,1771.75,kg_or_L_equiv,1
+OUT03,frozen,690.62,kg_or_L_equiv,1
+OUT04,ambient,2710.06,kg_or_L_equiv,1
+OUT04,chilled,1326.39,kg_or_L_equiv,1
+OUT04,frozen,461.4,kg_or_L_equiv,1
+OUT05,ambient,2716.32,kg_or_L_equiv,1
+OUT05,chilled,1202.67,kg_or_L_equiv,1
+OUT05,frozen,874.1,kg_or_L_equiv,1
