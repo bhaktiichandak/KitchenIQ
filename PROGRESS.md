@@ -245,10 +245,20 @@
   - Live browser check (`OUT01`, `0` console errors, `0` failed requests out of `50`): verified Paneer reconciliation (`17.01 kg`, `diff 0.0000`), drafted Chicken PO (`4 → 3` triggers), edited/approved/dry-run previewed email (`created → edited → approved → dry_run_preview`), verified `Manager Q&A` (`943.4` expected plates, `TreeSHAP err=1.4e-13`), and verified customer-count refusal.
   - Screenshots saved to `docs/screenshots/12_stage8_ledger_depletion_emails.png`, `13_stage8_home_draft_onorder.png`, `14_stage8_manager_qa.png`. Committed locally; **not pushed**.
 
+### Stage 8 (Step 5 only — Checkpoint before Step 6): Synthetic Supplier Policy Markdown RAG — COMPLETE
+- **Generator (`src/agent/generate_supplier_docs.py`):** Deterministically wrote **`policies/suppliers/SUP01.md .. SUP08.md`** directly from `data/simulated/suppliers.csv`, `supplier_items.csv`, and `ingredients.csv` (matching city, cold-chain capability, reliability, payment terms, delivery weekdays, supported outlets, MOQ, pack size, lead time mean ± SD, max supply capacity, price range, and single-source flags verbatim). Every file is labelled **SYNTHETIC POC** and treated as untrusted data.
+- **Retriever (`src/agent/rag.py`):** Changed `glob("*.md")` to recursive `rglob("*.md")` using POSIX relative `doc_name` (root policy docs keep their exact names for full backwards compatibility; supplier docs cite as `suppliers/SUP01.md .. SUP08.md`). Existing injection detection and `DEFAULT_MIN_RELEVANCE_SCORE = 0.14` remain active.
+- **UI (`frontend/src/pages/AssistantPage.tsx`):** Added info banner noting **6 synthetic policy docs + 8 synthetic supplier profiles** and 2 clickable supplier sample questions (`SUP02` Deccan Dairy and `SUP07` AromaCraft single-source items).
+- **Verification:**
+  - `pytest -q tests/` → **`78 passed, 2757 warnings in 41.72s`** (includes 3 new tests in `tests/test_supplier_rag.py`: verbatim CSV parity for all 8 docs, retriever citations for `SUP02`/`SUP07`, prompt-injection blocking on poisoned supplier doc, and API smoke test).
+  - `npm.cmd run build` → **`✓ built in 620ms`**.
+  - Live browser check (`0` console errors, `0` failed requests out of `29`): `SUP02` returned `suppliers/SUP02.md § ...` (`7 days`, cold-chain `Yes`, `0.95`, `ING012` Milk MOQ `10.0`, pack `5.0`, LT `1.0 (±0.2)`); `SUP07` returned `suppliers/SUP07.md § ...` (Pune, cold-chain `No`, `0.82`, `30 days`, all 5 single-source items).
+  - Minor formatting note: `MockOfflineLLMClient` flattens Markdown newlines to spaces, so raw `**bold**` and pipe characters from tables appear verbatim in the excerpt (can be prettified cleanly in Step 6's wording layer).
+  - Screenshot saved to `docs/screenshots/15_stage8_supplier_rag.png`. Committed locally; **not pushed**.
+
 ## Blockers
 - None for local development. Remote `origin` is configured (`https://github.com/bhaktiichandak/KitchenIQ.git`, pushed at `48fe61f`); **holding push per user instruction**.
 
 ## Remaining Tasks
-- **Stage 8 Steps 5–6 (waiting for user go-ahead):**
-  - Step 5: Synthetic supplier policy markdown RAG (`policies/suppliers/SUP01.md..SUP08.md` matching CSVs + updated retriever).
-  - Step 6: Keep `mock_offline` default + optional LLM wording adapter with numeric verification guardrail (verify official LLM model names from docs before user adds a key).
+- **Stage 8 Step 6 (waiting for user go-ahead):**
+  - Keep `mock_offline` as default + optional LLM wording adapter with numeric verification guardrail (verify official Gemini/OpenAI model names via web docs before user adds a key).

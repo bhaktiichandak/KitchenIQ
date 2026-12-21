@@ -50,8 +50,9 @@ def load_policy_chunks(policies_dir: Path = POLICIES_DIR) -> list[PolicyChunk]:
         raise FileNotFoundError(f"Policies directory not found: {policies_dir}")
 
     chunks: list[PolicyChunk] = []
-    for md_path in sorted(policies_dir.glob("*.md")):
+    for md_path in sorted(policies_dir.rglob("*.md")):
         raw_text = md_path.read_text(encoding="utf-8")
+        rel_doc_name = md_path.relative_to(policies_dir).as_posix()
         parts = re.split(r"(?m)^##\s+(.+)$", raw_text)
         # parts[0] is preamble/title; then alternating (heading, body)
         for i in range(1, len(parts) - 1, 2):
@@ -61,7 +62,7 @@ def load_policy_chunks(policies_dir: Path = POLICIES_DIR) -> list[PolicyChunk]:
                 continue
             chunks.append(
                 PolicyChunk(
-                    doc_name=md_path.name,
+                    doc_name=rel_doc_name,
                     section=section,
                     text=body,
                     injection_flagged=has_prompt_injection(body),

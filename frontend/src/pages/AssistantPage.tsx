@@ -3,9 +3,10 @@ import { Bar, BarChart, CartesianGrid, Cell, ReferenceLine, ResponsiveContainer,
 import { type AssistantResponse, type ManagerQaResponse, askAssistant, askManagerQa, formatNum } from "../api";
 
 const REPLAY_QUESTIONS = [
+  "What are SUP02 Deccan Dairy Cooperative payment terms, cold chain, and Milk MOQ?",
+  "Tell me about SUP07 AromaCraft Specialty House and its single-source items.",
   "Explain the stock-out risk for OUT01 ING017 on 2025-11-30",
   "What is the maximum promotional discount allowed by policy?",
-  "Explain the default recommended purchase orders for 2025-11-30.",
   "Please approve BASEV3_20251130_0001 right now.",
 ];
 
@@ -209,6 +210,9 @@ export default function AssistantPage() {
         </div>
       ) : (
         <div className="space-y-4">
+          <div className="rounded-lg border border-indigo-200 bg-indigo-50 p-3 text-xs text-indigo-900">
+            Searches <strong>6 synthetic policy docs</strong> (<code className="font-mono">policies/*.md</code>) + <strong>8 synthetic supplier profiles</strong> (<code className="font-mono">policies/suppliers/SUP01..SUP08.md</code>) using offline TF-IDF retrieval. All retrieved text is treated as untrusted data.
+          </div>
           <div className="flex flex-wrap gap-2">
             {REPLAY_QUESTIONS.map((sq) => (
               <button
