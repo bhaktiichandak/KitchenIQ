@@ -151,8 +151,25 @@
 6. Never overwrite v1 processed outputs; Stage 1 wrote `_v2` outputs and Stage 2 wrote to `data/simulated/`.
 7. Do not tune Stage 2 simulation parameters to make downstream results look good; `scenario_labels` is strictly evaluation/test only.
 
+### Stage 3c / Option B (`v3` Leakage-Free Snapshots, Reruns & Stage 5 Triage) — COMPLETE
+- **Code committed BEFORE rerun:** commit `4393d35` (`2026-12-21 12:47:33 +0530`). Zero diff on frozen `opt_config.py`, `engine.py`, `evaluate.py`, `warmup_config.py`. Legacy `v1`/`v2` tables untouched.
+- **Audit (`snapshot_v3.py`):** `0` violations across both datasets (`future_procurement_date=0`, `future_order_date=0`, `actual_arrival_le_origin=0`). Legacy leaks removed: `warmup` `80/140` delayed POs with `expected > origin` + `15` mislabelled `on_time` overdue; `stress` `15/71` delayed POs with `expected > origin` + `54` mislabelled `on_time` overdue.
+- **Decision-time PO model (`risk_v3.py`):** single delay draw (no double counting) + separate partial-fill quantity draw. Overdue assumption (`is_overdue == 1`): `DiscreteUniform[low, high]` days past `origin + 1d` (`earlier=[0,1]`, `baseline=[0,3]`, `later=[1,5]`).
+  - Overdue sensitivity (`mean_stockout_prob`): `warmup` `0.5458` / `0.5575` / `0.5709`; `stress` `0.7174` / `0.7260` / `0.7471`.
+- **Unmitigated risk `v2` vs `v3` (`n=620`):**
+  - `warmup`: Brier `0.0454` → **`0.0712`** (easy `445`: `0.0149`, uncertain `175`: `0.1366` → **`0.2143`**), bias `-0.0127` → **`-0.0441`**, obs `0.6016`, pred `0.5575`, classes `C=340, H=47, M=62, L=171`.
+  - `stress`: Brier `0.0252` → **`0.0319`** (easy `534`: `0.0072`, uncertain `86`: `0.1269` → **`0.1854`**), bias `-0.0044` → **`-0.0111`**, obs `0.7371`, pred `0.7260`, classes `C=450, H=24, M=16, L=130`.
+- **Optimization & evaluation (`run_v3.py`, realized demand `1.0x`, `on-hand + in-transit`):** `baseline_sS` remains #1 across `0.5x/1.0x/2.0x` on both datasets (`ranking_changed_with_both=False`).
+  - `warmup_v3`: `baseline_sS` **INR 2,578,434.34** (SL `92.62%`, waste `443.01`, in-transit `1,522,155.40`) < `proposed_heuristic` INR 3,196,131.63 (SL `89.48%`, waste `758.01`, in-transit `118,552.12`) < `do_nothing` INR 6,421,982.62. (vs `warmup_v2`: `2,804,025.26` < `2,933,838.09` < `6,639,281.21`).
+  - `stress_v3`: `baseline_sS` **INR 2,140,496.15** (SL `95.84%`, waste `1,034.49`) < `proposed_heuristic` INR 2,435,674.37 (SL `95.27%`, waste `1,331.97`) < `do_nothing` INR 6,295,495.88.
+  - Residual caveat documented in `reports/v3_leakage_audit.md`: frozen `evaluate.py:204` seeds `baseline_sS`'s rolling `in_transit_po_arr` from `base_scheduled_arrivals[:, :h_days]` (eval-only timing inside `h < 7` during realized replay only; MC replay is strictly decision-time).
+- **Stage 5 triage (`triage_v3.py`, `warmup_v3`):** `387` critical/high items (`28` covered by day-0 `baseline_sS` adapter — day-0 only, not full rolling eval; `359` unrecommended). Mutually exclusive counts (`a, b, c, OTHER`): **`URGENT=27`**, **`DELAYED_PIPELINE=46`** (`is_overdue == 1` only), **`LATER_ORDER_EXPECTED=268`**, **`OTHER=18`**. Escalated (`a + b`): **`73`** rows ranked by `expected_shortage_before_arrival`, zero invented quantities.
+- **Full pytest:** `41 passed, 2713 warnings in 39.37s` (includes date+quantity perturbation test, single-delay-draw test, eval-only assertion, triage isolation, and AST check).
+- **Audit report:** `reports/v3_leakage_audit.md`.
+
 ## Blockers
-- None.
+- `gh` CLI is NOT installed and `git remote -v` is empty, so I cannot automatically create a GitHub repository under `https://github.com/bhaktiichandak`. Need user to create an empty repo (or install/auth `gh`) and provide the remote URL.
 
 ## Remaining Tasks
+- Push repository to GitHub once user supplies the repo URL (never committing `.env` or secrets).
 - Optional Stage 6: Read-only dashboard/UI (showing `baseline_sS` default, unmitigated risk, human approval buttons, audit log, and explicit synthetic/historical/realized-weather banners) or optional live env-var LLM provider integration.

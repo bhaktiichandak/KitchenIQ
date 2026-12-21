@@ -1,0 +1,28 @@
+{
+  "stage": "Stage 3c (v3) — Leakage-Free Unmitigated Risk (warmup, overdue=baseline)",
+  "dataset": "warmup",
+  "overdue_assumption": "baseline",
+  "overdue_delay_range_days_after_origin_plus_1": [
+    0,
+    3
+  ],
+  "n_sims": 2000,
+  "seed": 42,
+  "risk_class_counts": {
+    "critical": 340,
+    "low": 171,
+    "medium": 62,
+    "high": 47
+  },
+  "mean_stockout_prob": 0.5575,
+  "mean_expected_shortage": 15.2951,
+  "max_conservation_error": 8.526512829121202e-14,
+  "disclaimers": [
+    "Synthetic proof-of-concept data only; not validated production data or real-world savings.",
+    "Historical retrospective backtest covering 2025-12-01 to 2025-12-28 only (Dec 29-31 are not extrapolated); never treat as live inventory or live predictions.",
+    "uses realized weather, so results are optimistic",
+    "Recipes in recipes.csv are standardized assumptions, not learned from data. Validate with a domain expert before real use.",
+    "Unmitigated risk (no new orders, transfers, or promotions during horizon).",
+    "Decision-time PO table only (actual arrival dates never read)."
+  ]
+}

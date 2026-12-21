@@ -1,0 +1,69 @@
+{
+  "dataset": "warmup",
+  "total_critical_high_items": 387,
+  "covered_by_baseline_day0": 28,
+  "unrecommended_critical_high": 359,
+  "totals": {
+    "URGENT": 27,
+    "DELAYED_PIPELINE": 46,
+    "LATER_ORDER_EXPECTED": 268,
+    "OTHER": 18,
+    "total_unrecommended": 359,
+    "escalated_a_plus_b": 73
+  },
+  "by_origin": {
+    "2025-11-30": {
+      "URGENT": 9,
+      "DELAYED_PIPELINE": 13,
+      "LATER_ORDER_EXPECTED": 68,
+      "OTHER": 4,
+      "total_unrecommended": 94,
+      "escalated_a_plus_b": 22
+    },
+    "2025-12-07": {
+      "URGENT": 3,
+      "DELAYED_PIPELINE": 5,
+      "LATER_ORDER_EXPECTED": 77,
+      "OTHER": 3,
+      "total_unrecommended": 88,
+      "escalated_a_plus_b": 8
+    },
+    "2025-12-14": {
+      "URGENT": 9,
+      "DELAYED_PIPELINE": 14,
+      "LATER_ORDER_EXPECTED": 53,
+      "OTHER": 7,
+      "total_unrecommended": 83,
+      "escalated_a_plus_b": 23
+    },
+    "2025-12-21": {
+      "URGENT": 6,
+      "DELAYED_PIPELINE": 14,
+      "LATER_ORDER_EXPECTED": 70,
+      "OTHER": 4,
+      "total_unrecommended": 94,
+      "escalated_a_plus_b": 20
+    }
+  },
+  "raw_flag_overlaps": {
+    "raw_urgent_true": 27,
+    "raw_delayed_pipeline_true": 68,
+    "raw_later_order_true": 273,
+    "both_urgent_and_delayed": 22,
+    "both_urgent_and_later": 0,
+    "both_delayed_and_later": 5
+  },
+  "priority_order": [
+    "URGENT",
+    "DELAYED_PIPELINE",
+    "LATER_ORDER_EXPECTED",
+    "OTHER"
+  ],
+  "notes": [
+    "DELAYED_PIPELINE uses ONLY is_overdue from pending_purchase_orders_v3_warmup.csv (zero actual arrival data).",
+    "LATER_ORDER_EXPECTED replays frozen baseline_sS rolling logic on forecast p50 demand only.",
+    "Escalation list contains ONLY URGENT (a) and DELAYED_PIPELINE (b), ranked by expected_shortage_before_arrival.",
+    "No order quantities are invented.",
+    "Unmitigated risk on synthetic historical backtest (uses realized weather, so results are optimistic)."
+  ]
+}

@@ -1,0 +1,274 @@
+{
+  "warmup": {
+    "meta": {
+      "stage": "Stage 3c (v3) — Leakage-Free Unmitigated Risk (warmup, overdue=baseline)",
+      "dataset": "warmup",
+      "overdue_assumption": "baseline",
+      "overdue_delay_range_days_after_origin_plus_1": [
+        0,
+        3
+      ],
+      "n_sims": 2000,
+      "seed": 42,
+      "risk_class_counts": {
+        "critical": 340,
+        "low": 171,
+        "medium": 62,
+        "high": 47
+      },
+      "mean_stockout_prob": 0.5575,
+      "mean_expected_shortage": 15.2951,
+      "max_conservation_error": 8.526512829121202e-14,
+      "disclaimers": [
+        "Synthetic proof-of-concept data only; not validated production data or real-world savings.",
+        "Historical retrospective backtest covering 2025-12-01 to 2025-12-28 only (Dec 29-31 are not extrapolated); never treat as live inventory or live predictions.",
+        "uses realized weather, so results are optimistic",
+        "Recipes in recipes.csv are standardized assumptions, not learned from data. Validate with a domain expert before real use.",
+        "Unmitigated risk (no new orders, transfers, or promotions during horizon).",
+        "Decision-time PO table only (actual arrival dates never read)."
+      ]
+    },
+    "eval": {
+      "dataset": "warmup",
+      "observed_stockout_rate": 0.6016,
+      "mean_mc_predicted_prob": 0.5575,
+      "bias_pred_minus_obs": -0.0441,
+      "brier_all": 0.0712,
+      "easy_count": 445,
+      "brier_easy": 0.0149,
+      "uncertain_count": 175,
+      "brier_uncertain": 0.2143,
+      "reliability": [
+        {
+          "bin": "[0.0, 0.1)",
+          "count": 205,
+          "mean_predicted_prob": 0.01677560975609756,
+          "observed_stockout_rate": 0.06341463414634146,
+          "calibration_gap_obs_minus_pred": 0.04663902439024391
+        },
+        {
+          "bin": "[0.1, 0.2)",
+          "count": 28,
+          "mean_predicted_prob": 0.15210714285714286,
+          "observed_stockout_rate": 0.32142857142857145,
+          "calibration_gap_obs_minus_pred": 0.1693214285714286
+        },
+        {
+          "bin": "[0.2, 0.3)",
+          "count": 19,
+          "mean_predicted_prob": 0.25473684210526315,
+          "observed_stockout_rate": 0.42105263157894735,
+          "calibration_gap_obs_minus_pred": 0.1663157894736842
+        },
+        {
+          "bin": "[0.3, 0.5)",
+          "count": 30,
+          "mean_predicted_prob": 0.39408333333333334,
+          "observed_stockout_rate": 0.6666666666666666,
+          "calibration_gap_obs_minus_pred": 0.2725833333333333
+        },
+        {
+          "bin": "[0.5, 0.7)",
+          "count": 21,
+          "mean_predicted_prob": 0.6123095238095237,
+          "observed_stockout_rate": 0.6666666666666666,
+          "calibration_gap_obs_minus_pred": 0.05435714285714288
+        },
+        {
+          "bin": "[0.7, 0.9)",
+          "count": 36,
+          "mean_predicted_prob": 0.7849722222222222,
+          "observed_stockout_rate": 0.8611111111111112,
+          "calibration_gap_obs_minus_pred": 0.07613888888888898
+        },
+        {
+          "bin": "[0.9, 1.0)",
+          "count": 281,
+          "mean_predicted_prob": 0.9969964412811388,
+          "observed_stockout_rate": 0.9893238434163701,
+          "calibration_gap_obs_minus_pred": -0.007672597864768704
+        }
+      ]
+    },
+    "overdue_sensitivity": {
+      "earlier": {
+        "range_days": [
+          0,
+          1
+        ],
+        "mean_stockout_prob": 0.5458,
+        "mean_expected_shortage": 15.1513,
+        "risk_class_counts": {
+          "critical": 336,
+          "low": 181,
+          "medium": 60,
+          "high": 43
+        }
+      },
+      "baseline": {
+        "range_days": [
+          0,
+          3
+        ],
+        "mean_stockout_prob": 0.5575,
+        "mean_expected_shortage": 15.2951,
+        "risk_class_counts": {
+          "critical": 340,
+          "low": 171,
+          "medium": 62,
+          "high": 47
+        }
+      },
+      "later": {
+        "range_days": [
+          1,
+          5
+        ],
+        "mean_stockout_prob": 0.5709,
+        "mean_expected_shortage": 15.7466,
+        "risk_class_counts": {
+          "critical": 350,
+          "low": 170,
+          "medium": 58,
+          "high": 42
+        }
+      }
+    }
+  },
+  "stress": {
+    "meta": {
+      "stage": "Stage 3c (v3) — Leakage-Free Unmitigated Risk (stress, overdue=baseline)",
+      "dataset": "stress",
+      "overdue_assumption": "baseline",
+      "overdue_delay_range_days_after_origin_plus_1": [
+        0,
+        3
+      ],
+      "n_sims": 2000,
+      "seed": 42,
+      "risk_class_counts": {
+        "critical": 450,
+        "low": 130,
+        "high": 24,
+        "medium": 16
+      },
+      "mean_stockout_prob": 0.726,
+      "mean_expected_shortage": 14.9658,
+      "max_conservation_error": 1.1368683772161603e-13,
+      "disclaimers": [
+        "Synthetic proof-of-concept data only; not validated production data or real-world savings.",
+        "Historical retrospective backtest covering 2025-12-01 to 2025-12-28 only (Dec 29-31 are not extrapolated); never treat as live inventory or live predictions.",
+        "uses realized weather, so results are optimistic",
+        "Recipes in recipes.csv are standardized assumptions, not learned from data. Validate with a domain expert before real use.",
+        "Unmitigated risk (no new orders, transfers, or promotions during horizon).",
+        "Decision-time PO table only (actual arrival dates never read)."
+      ]
+    },
+    "eval": {
+      "dataset": "stress",
+      "observed_stockout_rate": 0.7371,
+      "mean_mc_predicted_prob": 0.726,
+      "bias_pred_minus_obs": -0.0111,
+      "brier_all": 0.0319,
+      "easy_count": 534,
+      "brier_easy": 0.0072,
+      "uncertain_count": 86,
+      "brier_uncertain": 0.1854,
+      "reliability": [
+        {
+          "bin": "[0.0, 0.1)",
+          "count": 135,
+          "mean_predicted_prob": 0.007603703703703704,
+          "observed_stockout_rate": 0.037037037037037035,
+          "calibration_gap_obs_minus_pred": 0.029433333333333332
+        },
+        {
+          "bin": "[0.1, 0.2)",
+          "count": 11,
+          "mean_predicted_prob": 0.15372727272727274,
+          "observed_stockout_rate": 0.18181818181818182,
+          "calibration_gap_obs_minus_pred": 0.028090909090909083
+        },
+        {
+          "bin": "[0.2, 0.3)",
+          "count": 6,
+          "mean_predicted_prob": 0.26008333333333333,
+          "observed_stockout_rate": 0.16666666666666666,
+          "calibration_gap_obs_minus_pred": -0.09341666666666668
+        },
+        {
+          "bin": "[0.3, 0.5)",
+          "count": 18,
+          "mean_predicted_prob": 0.4160833333333333,
+          "observed_stockout_rate": 0.5555555555555556,
+          "calibration_gap_obs_minus_pred": 0.13947222222222228
+        },
+        {
+          "bin": "[0.5, 0.7)",
+          "count": 18,
+          "mean_predicted_prob": 0.6175555555555555,
+          "observed_stockout_rate": 0.7222222222222222,
+          "calibration_gap_obs_minus_pred": 0.10466666666666669
+        },
+        {
+          "bin": "[0.7, 0.9)",
+          "count": 21,
+          "mean_predicted_prob": 0.8224285714285715,
+          "observed_stockout_rate": 0.7619047619047619,
+          "calibration_gap_obs_minus_pred": -0.060523809523809646
+        },
+        {
+          "bin": "[0.9, 1.0)",
+          "count": 411,
+          "mean_predicted_prob": 0.9974282238442822,
+          "observed_stockout_rate": 0.9975669099756691,
+          "calibration_gap_obs_minus_pred": 0.00013868613138690034
+        }
+      ]
+    },
+    "overdue_sensitivity": {
+      "earlier": {
+        "range_days": [
+          0,
+          1
+        ],
+        "mean_stockout_prob": 0.7174,
+        "mean_expected_shortage": 14.95,
+        "risk_class_counts": {
+          "critical": 444,
+          "low": 139,
+          "high": 21,
+          "medium": 16
+        }
+      },
+      "baseline": {
+        "range_days": [
+          0,
+          3
+        ],
+        "mean_stockout_prob": 0.726,
+        "mean_expected_shortage": 14.9658,
+        "risk_class_counts": {
+          "critical": 450,
+          "low": 130,
+          "high": 24,
+          "medium": 16
+        }
+      },
+      "later": {
+        "range_days": [
+          1,
+          5
+        ],
+        "mean_stockout_prob": 0.7471,
+        "mean_expected_shortage": 15.3578,
+        "risk_class_counts": {
+          "critical": 465,
+          "low": 102,
+          "high": 30,
+          "medium": 23
+        }
+      }
+    }
+  }
+}
