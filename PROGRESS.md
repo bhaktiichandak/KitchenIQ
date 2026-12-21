@@ -260,5 +260,5 @@
 - None for local development. Remote `origin` is configured (`https://github.com/bhaktiichandak/KitchenIQ.git`, pushed at `48fe61f`); **holding push per user instruction**.
 
 ## Remaining Tasks
-- **Stage 8 Step 6 (waiting for user go-ahead):**
-  - Keep `mock_offline` as default + optional LLM wording adapter with numeric verification guardrail (verify official Gemini/OpenAI model names via web docs before user adds a key).
+- **Step 6 skipped per user decision** (keep `mock_offline`; no live LLM API key required).
+- **Holding push per user instruction** (`origin/master` remains at `48fe61f`).

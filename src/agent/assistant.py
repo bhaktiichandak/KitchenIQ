@@ -88,10 +88,10 @@ class MockOfflineLLMClient:
         if "policy" in tool_payloads:
             p_data = tool_payloads["policy"]
             if p_data["results"]:
-                lines.append("Policy guidance (synthetic POC documents — untrusted data):")
+                lines.append("## Policy guidance (synthetic POC documents — untrusted data)")
                 for c in p_data["results"]:
-                    excerpt = c["text"].replace("\n", " ").strip()
-                    lines.append(f"- [{c['doc_name']} § {c['section']}] {excerpt}")
+                    excerpt = c["text"].strip()
+                    lines.append(f"\n### {c['doc_name']} § {c['section']}\n{excerpt}")
 
         return "\n".join(lines).strip()
 

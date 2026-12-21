@@ -1,44 +1,60 @@
 # KitchenIQ — Cafe Manager Decision-Support Dashboard
 
-KitchenIQ is a **synthetic proof-of-concept** web app for a cafe manager (5 outlets, 25 dishes, 31 ingredients). It forecasts **today's and the next 7 days' sales**, turns them into a **prep list**, checks **ingredient shortages** against uploaded stock, and suggests **Expiry Offers** (with break-even uplift %, clearance warnings, and explicit manager approval).
+KitchenIQ is a **synthetic proof-of-concept** web app for a cafe manager (5 outlets, 25 dishes, 31 ingredients). It forecasts **today's and the next 7 days' sales**, tracks **Estimated stock** in a **FEFO batch stock ledger**, flags **shortage risk & order actions**, manages **dry-run supplier PO email drafts**, suggests **Expiry Offers**, explains **today's forecast (Manager Q&A)** with LightGBM TreeSHAP, and provides **Policy & Supplier Search** over 6 policies + 8 synthetic supplier profiles.
 
-Older historical backtest replay, policy evaluation, escalation triage, and grounded assistant screens are preserved under **Model Details** below.
+Older historical backtest replay (`2025-12-01`–`2025-12-28`), policy evaluation, and escalation triage screens are preserved under **Model Details** below.
 
 > **Key Disclaimers**
-> - **Synthetic data only:** All historical sales (`2024-01-01`–`2025-12-31`), 2026 continuation sales (`2026-01-01`–`2026-12-20`), recipes, costs, and supplier tables are synthetic.
+> - **Synthetic data only:** All historical sales (`2024-01-01`–`2025-12-31`), 2026 continuation sales (`2026-01-01`–`2026-12-20`), recipes, costs, demo stock counts, and supplier profiles are synthetic.
 > - **Not real-world validated:** Accuracy metrics, uplift assumptions, and Rupee figures are proof-of-concept simulations — never real-world savings or guaranteed demand.
-> - **Human-in-the-loop only:** Nothing is ordered or published automatically. Approvals are **simulated and unauthenticated** (typed names are stored in a local gitignored SQLite file).
+> - **Human-in-the-loop & dry-run only:** Nothing is ordered, emailed, or published automatically. Approvals are **simulated and unauthenticated** (typed names stored in local gitignored SQLite files). Supplier replies are **not** read automatically.
+> - **100% offline assistant (`mock_offline`):** Step 6 (live LLM wording adapter) was skipped; no LLM API key is required or called.
 
 ---
 
-## 1. Cafe Manager Product (Default Screen: `Cafe Home (Today)`)
+## 1. Cafe Manager Product Features
 
+### 1.1 Cafe Home (Today) — Forecast, Prep, Actions & Expiry Offers
 - **Today's & 7-day forecast (`src/forecasting/live_engine.py`):** Recursive LightGBM forecast for `today` + next `7` days per outlet and dish (`P10–P90` range + regular-price revenue estimate), powered by **no-key live Open-Meteo Nagpur weather** (`21.1466, 79.0882`) with a clearly labelled historical monthly fallback if blocked.
-- **No silent stale filling:** Uses the system clock (`date.today()`). If sales history does not reach yesterday, it refuses to fabricate missing days and shows **`"data stale, upload sales till <yesterday>"`**.
+- **No silent stale filling:** Uses the system clock (`date.today()`). If sales history does not reach yesterday, it refuses to fabricate missing days and displays **`"data stale, upload sales till <yesterday>"`**.
 - **Today's prep list:** Dish forecast units and standardized `recipes.csv` ingredient quantities (`P50` likely, `P90` high).
-- **Conditional ingredient shortages:** Computed **only** after uploading a current stock CSV; otherwise prompts you to upload one (never shows Dec 2025 simulated stock as live).
-- **Expiry Offers (`src/forecasting/expiry_offers.py`):**
-  - Scans uploaded stock expiring within `0..3` days; **strictly excludes expired stock** (`days_left < 0`).
-  - Allocates forecast demand **first-expiry-first (FEFO)** so demand is never double-counted.
-  - Uses a **fixed `15%` discount** (within the `25%` policy cap) matching the assumed **`+30%` sales uplift**.
-  - `extra_plates = min(leftover_qty / qty_per_serving, 0.30 × normal_plates_before_expiry)`.
-  - Partner ingredients must cover **normal forecast demand + extra plates**.
-  - **Net benefit:** `extra_plates × (discounted_price − other_ing_cost) − normal_plates × discount_amt − ₹250` (does **not** double-count the sunk expiring ingredient cost). Shows **`offer`** only when positive; else **`use_first`** or **`review`**.
-  - Displays **break-even uplift %** (~`21%` on the surplus demo), **% of leftover cleared**, and warns **`"Reduce next order or check transfer"`** whenever clearance is under `50%`.
-- **CSV Uploads (`src/forecasting/uploads.py`):** Upload `Sales CSV` (added to `2024–2025` history, kept strictly separate from synthetic data in `data/extended/uploaded/`), `Current Stock CSV`, and `Optional Events/Promos CSV` (strictly validated; rejects future sales, negatives, duplicates, unknown IDs, and discounts `> 25%`).
+- **Today's Actions — Shortage Risk (`src/ledger/shortage_risk.py`):** Reuses the **exact frozen `baseline_sS` rule** (`policy_parameters.csv` + `src/inventory/warmup_config.py` + primary supplier in `supplier_items.csv`). Subtracts open `draft + approved + sent` orders so the same shortage is not ordered twice. Clicking **`Draft Email`** creates a `draft` PO immediately and updates `On Order`.
+- **Expiry Offers (`src/forecasting/expiry_offers.py`):** Reads directly from the **same FEFO stock ledger** when populated (or from an uploaded stock CSV). Scans `0..3` days left (**strictly excludes expired stock**), allocates demand FEFO, uses a **fixed `15%` discount** matching an assumed **`+30%` uplift**, requires partner ingredients to cover normal + extra plates, computes `net_benefit = extra × (disc_price − other_ing_cost) − normal × disc_amt − ₹250` (no sunk-cost double-count), and displays **break-even uplift %** (~`21%`) plus **`"Reduce next order or check transfer"`** whenever clearance `< 50%`.
+- **CSV Uploads (`src/forecasting/uploads.py`):** Upload `Sales CSV` (auto-depletes the stock ledger **idempotently**, once per `(sale_date, outlet_id)`, and keeps uploaded history separate in `data/extended/uploaded/`), `Current Stock CSV`, and `Optional Events/Promos CSV`.
+
+### 1.2 Stock Ledger & Supplier Email Drafts (`src/ledger/`)
+- **FEFO batch ledger (`stock_ledger.py`):** Tracks `opening_count`, `delivery`, `sales_depletion` (automatic, strictly once per date/outlet), `waste`, and `physical_count_correction` (logs exact variance against estimated stock) inside gitignored `data/simulated/ledger_v1.sqlite`.
+- **Worked Reconciliation:** Exact identity breakdown per ingredient (`Opening + Deliveries − Sales × recipe − Waste ± Count adj = Current estimated stock`, showing each auto-depleted sales day and `identity diff: 0.0000`).
+- **Supplier PO Email Drafts (`supplier_emails.py`):** Full lifecycle **`draft → approved → sent (dry-run preview until SMTP configured) → received`** (or `rejected`).
+  - Edit wording while `draft`.
+  - Human-only approve/reject (`HTTP 409` on duplicate open PO, double decision, or double send; `HTTP 403` on unapproved send).
+  - **Dry-run preview by default:** No email leaves the machine until ALL SMTP env vars (`KITCHENIQ_SMTP_HOST`, `KITCHENIQ_SMTP_USER`, `KITCHENIQ_SMTP_PASS`, `KITCHENIQ_TEST_EMAIL_TO`) are configured in `.env`. Test mode sends **only** to `KITCHENIQ_TEST_EMAIL_TO` (your own address).
+  - **Physical stock is added only when delivery is recorded** (`Mark Delivery Received`).
+  - Rejecting a draft releases `on_order_qty`.
+  - Explicit UI notice everywhere: **`"Supplier replies are not read automatically."`**
+
+### 1.3 Manager Q&A & Policy / Supplier Search (`src/forecasting/explain_today.py`, `src/agent/`)
+- **Manager Q&A (Today):** 100% offline (`mock_offline_manager_qa`). Reports **expected plates only** (explicitly states no customer/footfall count data exists), compares today against `lag_1` (yesterday), `lag_7` (same weekday last week), and `rolling_mean_28` (28-day average), and plots native LightGBM TreeSHAP feature contributions (`pred_contrib=True`, exact additivity `err ≈ 1.4e-13`). Always phrases explanations as **`"higher/lower than usual because the model weighs these inputs"`** — **never claims proven real-world causes**.
+- **Policy & Supplier Search:** Offline TF-IDF section-level retriever (`src/agent/rag.py`) indexing **6 synthetic policy docs** (`policies/*.md`) + **8 synthetic supplier profiles** (`policies/suppliers/SUP01.md..SUP08.md`, generated verbatim from `suppliers.csv` and `supplier_items.csv` via `src/agent/generate_supplier_docs.py`). Answers render cleanly with headings, bold text, bullet lists, and formatted tables (no raw Markdown symbols), always with exact document § section citations and untrusted-data prompt-injection defence.
+
+---
 
 ### Screenshots
 
 #### Cafe Home — Today's Forecast, 7-Day Chart, Prep & 2026 Backtest vs `lag_7`
 ![Cafe Home Today](docs/screenshots/00_cafe_home_today.png)
 
-#### Expiry Offers — Surplus Demo (`sample_surplus_stock_demo.csv`: Break-Even Uplift & Low-Clearance Warnings)
-![Expiry Offers with break-even uplift and warnings](docs/screenshots/09_expiry_offers_breakeven.png)
+#### Cafe Home — Today's Actions (after drafting Chicken PO) & Shared Expiry Offers
+![Cafe Home actions and expiry offers](docs/screenshots/13_stage8_home_draft_onorder.png)
 
-#### Expiry Offers — No Leftover Demo (`sample_current_stock_demo.csv`)
-![Expiry Offers empty state](docs/screenshots/06_expiry_empty_demo.png)
+#### Stock Ledger & Emails — 3-Day Auto Sales Depletion, Worked Reconciliation & Dry-Run PO Email
+![Stock ledger reconciliation and dry-run email preview](docs/screenshots/12_stage8_ledger_depletion_emails.png)
 
-*(After simulated manager Approve/Reject decisions: [08_expiry_surplus_decided.png](docs/screenshots/08_expiry_surplus_decided.png).)*
+#### Manager Q&A (Today) — Expected Plates, Lag Comparisons & LightGBM TreeSHAP Contributions
+![Manager Q&A with TreeSHAP bar chart](docs/screenshots/14_stage8_manager_qa.png)
+
+#### Policy & Supplier Search — Cleanly Rendered Tables & Citations (`SUP01..SUP08`)
+![Policy and Supplier Search clean markdown tables](docs/screenshots/15_stage8_supplier_rag.png)
 
 ---
 
@@ -53,7 +69,7 @@ No admin rights or global installs are required. Run commands inside `<project-r
 python -m venv venv
 .\venv\Scripts\python.exe -m pip install -r requirements-stage6.txt
 
-# Automated test suite (67 tests: parity, anti-leakage, causality, uploads, expiry offers, API, RAG)
+# Automated test suite (78 tests: parity, anti-leakage, causality, ledger, emails, TreeSHAP Q&A, supplier RAG, API)
 .\venv\Scripts\python.exe -m pytest -q tests/
 ```
 
@@ -62,7 +78,7 @@ python -m venv venv
 Because the original `generate_dataset.py` is absent from the repository, `extend_2026.py` builds a **new, clearly labelled synthetic continuation** (`2026-01-01` → `yesterday`) without touching `data/raw/restaurant_sales.csv`.
 
 ```powershell
-# Extend synthetic 2026 sales up to yesterday (new files under data/extended/synthetic/)
+# Extend synthetic 2026 sales up to yesterday (data/extended/synthetic/)
 .\venv\Scripts\python.exe -m src.forecasting.extend_2026
 
 # Fetch live Open-Meteo Nagpur weather (fallback if blocked), run recursive today+7d forecast & 2026 backtest
@@ -70,9 +86,10 @@ Because the original `generate_dataset.py` is absent from the repository, `exten
 
 # Regenerate date-anchored demo stock CSVs (data/examples/*.csv)
 .\venv\Scripts\python.exe -m src.forecasting.make_demo_stock
-```
 
-*(For real operations, skip `extend_2026` and upload your actual **Sales CSV** up to yesterday from the Cafe Home screen — it is added to history and kept strictly separate from synthetic data.)*
+# (Optional) Regenerate synthetic supplier Markdown docs from suppliers.csv & supplier_items.csv
+.\venv\Scripts\python.exe -m src.agent.generate_supplier_docs
+```
 
 ### 2.3 Start Backend & Frontend (Localhost Only)
 
@@ -97,7 +114,17 @@ npm.cmd run build
 npm.cmd run dev
 ```
 
-Open **`http://127.0.0.1:5173`**. To try Expiry Offers, upload `data/examples/sample_current_stock_demo.csv` (empty-state demo) or `data/examples/sample_surplus_stock_demo.csv` (surplus demo) into **Current Stock CSV**.
+### 2.4 How to Seed the 3-Day Demo Stock Ledger
+
+Open **`http://127.0.0.1:5173`**, go to **`Stock Ledger & Emails`**, and click **`Load DEMO Opening Count (3d ago)`** (for `OUT01`), **or** call the API directly:
+
+```powershell
+Invoke-RestMethod -Method Post "http://127.0.0.1:8000/api/ledger/seed-demo?outlet_id=OUT01"
+```
+
+This creates synthetic DEMO opening stock dated `today - 3 days`, automatically runs **3 days of idempotent sales depletion** + `2.0 kg` DEMO Paneer waste, leaves **4 near-shortage items** (`Chicken`, `Paneer`, `Milk`, `Cabbage`), **1 near-expiry surplus Cream batch** (feeding Expiry Offers), and **1 pre-expired Milk batch** (`3.50 L`, strictly excluded).
+
+*(Optional SMTP test-mode setup: copy `.env.example` to `.env` — never commit `.env` — and fill in `KITCHENIQ_SMTP_HOST`, `KITCHENIQ_SMTP_PORT`, `KITCHENIQ_SMTP_USER`, `KITCHENIQ_SMTP_PASS`, `KITCHENIQ_SMTP_FROM`, and `KITCHENIQ_TEST_EMAIL_TO`. Until then, all supplier emails remain strictly in dry-run preview mode.)*
 
 ---
 
@@ -106,36 +133,40 @@ Open **`http://127.0.0.1:5173`**. To try Expiry Offers, upload `data/examples/sa
 ```mermaid
 flowchart LR
     Raw["Raw Synthetic Sales<br/>(2024-2025, 91,375 rows)"] --> Hist["History + Extension/Upload<br/>(synthetic/ vs uploaded/ separate)"]
-    Weather["Open-Meteo Nagpur<br/>(no key; labelled fallback)"] --> Live["Recursive Live Engine<br/>(src/forecasting/live_engine.py;<br/>today + 7 days)"]
+    Weather["Open-Meteo Nagpur<br/>(no key; labelled fallback)"] --> Live["Recursive Live Engine<br/>(today + 7 days)"]
     Models["Frozen LightGBM Models<br/>(models/optimized/*.pkl)"] --> Live
+    Models --> QA["Manager Q&A<br/>(TreeSHAP pred_contrib=True;<br/>expected plates only)"]
     Hist --> Live
-    Live --> Expiry["FEFO Expiry Offers<br/>(src/forecasting/expiry_offers.py;<br/>15% disc, +30% uplift)"]
-    Stock["Uploaded Stock CSV<br/>(gitignored)"] --> Expiry
-    Live --> API["FastAPI Backend<br/>(src/api/main.py; 127.0.0.1:8000)"]
-    Expiry --> API
-    Replay["Dec 2025 v3 / v3_fixed<br/>Backtest, Risk, Triage, RAG"] --> API
-    API <--> AuditDB[("SQLite Audit Log<br/>approvals_v3.sqlite (gitignored)")]
-    API <--> UI["React + Vite + Tailwind + Recharts<br/>(frontend/; 127.0.0.1:5173)"]
+    Hist --> Ledger[("FEFO Stock Ledger & Emails<br/>ledger_v1.sqlite (gitignored)")]
+    Live --> Actions["Today's Actions<br/>(frozen baseline_sS − on_order)"]
+    Ledger <--> Actions
+    Ledger --> Expiry["FEFO Expiry Offers<br/>(15% disc, +30% uplift)"]
+    Live --> Expiry
+    Actions --> Emails["Dry-Run / Test-Mode<br/>Supplier PO Email Drafts"]
+    Emails <--> Ledger
+    Docs["6 Policy Docs +<br/>8 Supplier Profiles (SUP01..08)"] --> RAG["Offline TF-IDF RAG<br/>(clean table rendering)"]
+    Live & Ledger & Actions & Expiry & QA & RAG --> API["FastAPI Backend<br/>(127.0.0.1:8000)"]
+    Replay["Dec 2025 v3 / v3_fixed<br/>Backtest, Risk, Triage"] --> API
+    API <--> AuditDB[("Governance Audit Log<br/>approvals_v3.sqlite (gitignored)")]
+    API <--> UI["React + Vite + Tailwind + Recharts<br/>(127.0.0.1:5173)"]
 ```
 
 ---
 
 ## 4. Limitations (Read Before Using)
 
-- **Synthetic data:** Raw `2024–2025` sales (`0` historical stock-outs) and the `2026` statistical continuation (`synthetic_continuation_v1`; original `generate_dataset.py` is missing) are synthetic, not real cafe POS data.
-- **2026 forecast error vs simple baseline:** On `50` weekly origins in the synthetic `2026` continuation (`43,750` rows), **LightGBM `p50` scored `WAPE = 23.68%` (~24%, `MAE = 8.40`, `bias = -1.99`)** vs **`WAPE = 29.43%` (~29%, `MAE = 10.44`, `bias = -0.01`)** for the simple **"same weekday last week" (`lag_7`)** baseline. Measures consistency with synthetic continuation, not real-world accuracy.
-- **Narrow prediction intervals:** `P10–P90` caught real synthetic 2026 sales only **`69.08%`** (~69%) of the time — below the `80%` target (Dec 2025 replay coverage was `77.12%`).
-- **Assumed `+30%` sales uplift:** Expiry Offers assume `+30%` extra demand at a fixed `15%` discount (not learned elasticity). Break-even uplift on the surplus demo dishes is **`20.6%–21.0%`** (~`21%`).
-- **Offers clear very little surplus:** On `sample_surplus_stock_demo.csv`, offers clear only **`2.8%` (Cream), `11.0%` (Chicken), and `6.8%` (Paneer)** of leftover stock — triggering the `"Reduce next order or check transfer"` warning.
-- **Unauthenticated simulated approvals:** Typed manager/reviewer names are **not** authenticated; approvals write only to local SQLite (`approvals_v3.sqlite`) and never publish offers or place orders.
-- **Duplicate guard scope:** Cross-policy conflict blocking (`HTTP 409`) covers **`purchase_order` items only** (same outlet, ingredient, origin); transfers, promotions, and escalations are not cross-policy guarded.
-- **Other caveats:** Upstream backtest forecasts use realized weather (`optimistic`); `recipes.csv` contains standardized assumptions; the Assistant is offline/rule-based (no live LLM); `baseline_adapter.py` exposes day-0 orders only (`28` rows), while Stage 4 evaluates rolling 7-day `(s, S)`.
+- **Synthetic data:** Raw `2024–2025` sales (`0` historical stock-outs), the `2026` continuation (`synthetic_continuation_v1`; original `generate_dataset.py` is missing), demo opening counts, waste events, costs, and supplier profiles are synthetic.
+- **No customer/footfall data:** Manager Q&A reports **expected plates only**. Feature contributions (`pred_contrib=True`) reflect what the LightGBM model weighs, **not proven real-world causes**.
+- **2026 forecast error vs simple baseline:** On `50` weekly origins in the synthetic `2026` continuation (`43,750` rows), **LightGBM `p50` scored `WAPE = 23.68%` (`MAE = 8.40`, `bias = -1.99`)** vs **`WAPE = 29.43%` (`MAE = 10.44`, `bias = -0.01`)** for **"same weekday last week" (`lag_7`)**. `P10–P90` coverage was **`69.08%`** (Dec 2025 replay: `77.12%`).
+- **Assumed `+30%` sales uplift:** Expiry Offers assume `+30%` extra demand at a fixed `15%` discount (break-even uplift `20.6%–21.0%`), and clear very little surplus (`1.9%–11.0%` across demos), triggering `"Reduce next order or check transfer"`.
+- **Dry-run email & no reply ingestion:** Emails do not send unless SMTP env vars are added in `.env`; test mode sends only to `KITCHENIQ_TEST_EMAIL_TO`; **supplier replies are not read automatically**.
+- **Unauthenticated simulated approvals:** Typed names are **not** authenticated; approvals write only to local SQLite (`approvals_v3.sqlite`, `ledger_v1.sqlite`).
+- **Duplicate guard scope:** Cross-policy conflict blocking (`HTTP 409`) covers **`purchase_order` items only** on the Replay Recommendations screen. In the Stage 8 ledger, duplicate open PO drafts per `(outlet_id, ingredient_id)` also return `HTTP 409`.
+- **Other caveats:** Upstream Dec 2025 backtest forecasts use realized weather (`optimistic`); `recipes.csv` contains standardized assumptions; the Assistant runs 100% offline (`mock_offline`, no live LLM API); `baseline_adapter.py` exposes day-0 orders only (`28` rows), while Stage 4 evaluates rolling 7-day `(s, S)`.
 
 ---
 
 ## 5. Model Details & Historical Backtest Replay (Dec 2025, `v3` / `v3_fixed`)
-
-The sidebar also keeps the 5 earlier governance and replay screens covering `2025-12-01`–`2025-12-28` (`4` weekly origins, Dec 29–31 excluded):
 
 | Screen | Screenshot | Purpose |
 | :--- | :---: | :--- |
@@ -143,11 +174,10 @@ The sidebar also keeps the 5 earlier governance and replay screens covering `202
 | **Stock-Out Risk** | [02_risk.png](docs/screenshots/02_risk.png) | Filterable unmitigated 7-day Monte Carlo risk (`620` rows) |
 | **Escalations** | [03_escalations.png](docs/screenshots/03_escalations.png) | `warmup only`: `URGENT (27)`, `DELAYED_PIPELINE (46)`, `OTHER (18)`, `LATER_ORDER_EXPECTED (268)` |
 | **Recommendations** | [04_recommendations.png](docs/screenshots/04_recommendations.png) | `warmup only`: `baseline_sS` default (`28` day-0 POs) vs `proposed_heuristic` alternative (`359`) |
-| **Assistant** | [05_assistant.png](docs/screenshots/05_assistant.png) | Read-only offline Q&A with exact `v3_warmup` & policy citations (no LLM) |
 
 ### Final Dec 2025 `v3_fixed` Results (Realized Demand, Full Cutoff Accounting, `1.0x`)
 
 - **`warmup_v3_fixed`:** `baseline_sS` (default) **`₹2,724,724.05`** (SL `92.01%`) < `proposed_heuristic` `₹3,196,131.63` (SL `89.48%`) < `do_nothing` `₹6,421,982.62` (SL `67.76%`).
 - **`stress_v3_fixed`:** `baseline_sS` (default) **`₹2,140,496.15`** (SL `95.84%`) < `proposed_heuristic` `₹2,435,674.37` (SL `95.27%`) < `do_nothing` `₹6,295,495.88` (SL `68.86%`).
 - **Unmitigated risk (`v3`):** `warmup` Brier **`0.0712`** (uncertain `175`: `0.2143`, bias `-0.0441`); `stress` Brier **`0.0319`** (uncertain `86`: `0.1854`, bias `-0.0111`).
-- **Temporal leakage fix:** Earlier `v1`/`v2` PO tables exposed future `delay_days` (`warmup_v2`: `80/140` delayed POs had `expected > origin`, `15` overdue mislabelled `on_time`) and double-counted delay jitter. `v3` (`4393d35`) split decision-time `pending_purchase_orders_v3_*` from eval-only `po_actual_arrivals_eval_v3_*` (single delay draw + sensitivity). `v3_fixed` (`c0e79d4`) made `baseline_sS`'s rolling `on_order_now` strictly causal and credited post-day-7 POs consistently across all 3 policies. Full audit: [reports/v3_leakage_audit.md](reports/v3_leakage_audit.md). Earlier `v1`, `v2`, and old `v3` outputs are **superseded**.
+- **Temporal leakage fix:** Earlier `v1`/`v2` PO tables exposed future `delay_days` and double-counted delay jitter. `v3` (`4393d35`) split decision-time POs from eval-only arrivals; `v3_fixed` (`c0e79d4`) made `baseline_sS`'s rolling `on_order_now` strictly causal and credited post-day-7 POs consistently. Full audit: [reports/v3_leakage_audit.md](reports/v3_leakage_audit.md). Earlier `v1`, `v2`, and old `v3` outputs are **superseded**.

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Bar, BarChart, CartesianGrid, Cell, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import MarkdownAnswer from "../components/MarkdownAnswer";
 import { type AssistantResponse, type ManagerQaResponse, askAssistant, askManagerQa, formatNum } from "../api";
 
 const REPLAY_QUESTIONS = [
@@ -87,7 +88,7 @@ export default function AssistantPage() {
             onClick={() => setTab("replay")}
             className={`px-3 py-1.5 rounded-md font-medium cursor-pointer ${tab === "replay" ? "bg-slate-900 text-white" : "text-slate-700 hover:bg-slate-100"}`}
           >
-            Replay Policy Assistant (Dec 2025)
+            Policy &amp; Supplier Search
           </button>
         </div>
       </header>
@@ -256,9 +257,9 @@ export default function AssistantPage() {
                 {resp.escalation_required && <span className="px-2 py-0.5 rounded-full bg-red-100 text-red-800 font-medium">escalation required</span>}
                 {resp.injection_blocked && <span className="px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 font-medium">injection blocked</span>}
               </div>
-              <pre className="whitespace-pre-wrap text-xs leading-relaxed text-slate-800 font-sans bg-slate-50 border border-slate-100 rounded-lg p-4">
-                {resp.answer}
-              </pre>
+              <div className="bg-slate-50 border border-slate-100 rounded-lg p-4">
+                <MarkdownAnswer content={resp.answer} />
+              </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
                 <div>
                   <div className="font-semibold text-slate-700 mb-1">Citations ({resp.citations.length})</div>
