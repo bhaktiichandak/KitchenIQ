@@ -1,0 +1,567 @@
+"""Stage 8 Step 1: Batch-level FEFO Estimated Stock Ledger (SQLite).
+
+DESIGN INVARIANTS:
+- Stock is stored in **batches with expiry dates** (``ledger_batches``) and depleted
+  strictly **first-expiry-first (FEFO)** from unexpired batches.
+- **Estimated stock identity:** ``opening_count + deliveries - (sales * recipes) - waste``
+  (re-anchored when a ``physical_count_correction`` is recorded, logging exact variance).
+- **Idempotent sales depletion:** ``sales_depletion_applied`` enforces
+  ``UNIQUE (sale_date, outlet_id)`` so re-uploading or re-running the same date NEVER
+  deducts twice.
+- **PO pipeline separation:** ``ledger_po_pipeline`` tracks
+  ``draft -> approved -> sent -> received`` (or ``rejected``). Open orders
+  (``draft``, ``approved``, ``sent``) count as ``on_order_qty`` ONLY; physical stock is
+  added **only** when a delivery is explicitly recorded (``status -> received``).
+- Expiry Offers reads directly from this same ledger when batches exist.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from datetime import date, datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+
+from src import config
+from src.io_utils import read_csv_safe
+
+DEFAULT_LEDGER_DB: Path = config.SIMULATED_DATA_DIR / "ledger_v1.sqlite"
+
+LEDGER_DDL: tuple[str, ...] = (
+    """
+    CREATE TABLE IF NOT EXISTS stock_ledger_events (
+        event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        event_type TEXT NOT NULL CHECK (event_type IN (
+            'opening_count', 'delivery', 'sales_depletion', 'waste', 'physical_count_correction'
+        )),
+        event_date TEXT NOT NULL,
+        outlet_id TEXT NOT NULL,
+        ingredient_id TEXT NOT NULL,
+        qty_delta REAL NOT NULL,
+        unit TEXT NOT NULL,
+        expiry_date TEXT,
+        variance_qty REAL,
+        po_id TEXT,
+        note TEXT NOT NULL DEFAULT '',
+        actor TEXT NOT NULL DEFAULT 'system',
+        is_demo INTEGER NOT NULL DEFAULT 0,
+        timestamp_utc TEXT NOT NULL
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS ledger_batches (
+        batch_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        outlet_id TEXT NOT NULL,
+        ingredient_id TEXT NOT NULL,
+        unit TEXT NOT NULL,
+        opening_qty REAL NOT NULL,
+        remaining_qty REAL NOT NULL CHECK (remaining_qty >= -1e-6),
+        received_date TEXT NOT NULL,
+        expiry_date TEXT NOT NULL,
+        source_event_id INTEGER,
+        is_demo INTEGER NOT NULL DEFAULT 0,
+        note TEXT NOT NULL DEFAULT ''
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS sales_depletion_applied (
+        sale_date TEXT NOT NULL,
+        outlet_id TEXT NOT NULL,
+        sales_rows INTEGER NOT NULL,
+        total_depleted_qty REAL NOT NULL,
+        applied_at_utc TEXT NOT NULL,
+        PRIMARY KEY (sale_date, outlet_id)
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS ledger_po_pipeline (
+        po_id TEXT PRIMARY KEY,
+        outlet_id TEXT NOT NULL,
+        ingredient_id TEXT NOT NULL,
+        supplier_id TEXT NOT NULL,
+        quantity REAL NOT NULL,
+        unit TEXT NOT NULL,
+        unit_price REAL NOT NULL,
+        total_cost REAL NOT NULL,
+        expected_arrival_date TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('draft', 'approved', 'sent', 'received', 'rejected')),
+        is_demo INTEGER NOT NULL DEFAULT 0,
+        created_by TEXT NOT NULL,
+        created_at_utc TEXT NOT NULL,
+        updated_at_utc TEXT NOT NULL,
+        note TEXT NOT NULL DEFAULT ''
+    );
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_ledger_batches_oi ON ledger_batches (outlet_id, ingredient_id, expiry_date);",
+    "CREATE INDEX IF NOT EXISTS idx_ledger_events_oi ON stock_ledger_events (outlet_id, ingredient_id, event_date);",
+)
+
+
+def _now_utc() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _ing_unit_map() -> dict[str, str]:
+    ing = read_csv_safe(config.SIMULATED_DATA_DIR / "ingredients.csv")
+    return dict(zip(ing["ingredient_id"].astype(str), ing["unit"].astype(str)))
+
+
+class StockLedger:
+    """SQLite-backed FEFO batch stock ledger with idempotent sales depletion."""
+
+    def __init__(self, sqlite_path: Path = DEFAULT_LEDGER_DB) -> None:
+        self.sqlite_path = Path(sqlite_path)
+        self.sqlite_path.parent.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(self.sqlite_path) as conn:
+            for stmt in LEDGER_DDL:
+                conn.execute(stmt)
+            conn.commit()
+
+    def has_stock_data(self, outlet_id: str | None = None) -> bool:
+        with sqlite3.connect(self.sqlite_path) as conn:
+            if outlet_id:
+                row = conn.execute(
+                    "SELECT 1 FROM ledger_batches WHERE outlet_id = ? LIMIT 1", (outlet_id,)
+                ).fetchone()
+            else:
+                row = conn.execute("SELECT 1 FROM ledger_batches LIMIT 1").fetchone()
+        return row is not None
+
+    def _fefo_deduct_conn(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        outlet_id: str,
+        ingredient_id: str,
+        qty_needed: float,
+        as_of_date: str,
+    ) -> float:
+        """Deduct ``qty_needed`` FEFO from unexpired batches (``expiry_date >= as_of_date``).
+
+        Returns actual quantity deducted (never drives any batch below 0).
+        """
+        if qty_needed <= 0.0:
+            return 0.0
+        rows = conn.execute(
+            """
+            SELECT batch_id, remaining_qty, expiry_date
+            FROM ledger_batches
+            WHERE outlet_id = ? AND ingredient_id = ? AND remaining_qty > 0 AND expiry_date >= ?
+            ORDER BY expiry_date ASC, batch_id ASC
+            """,
+            (outlet_id, ingredient_id, as_of_date),
+        ).fetchall()
+        rem_need = float(qty_needed)
+        deducted = 0.0
+        for batch_id, rem_qty, _ in rows:
+            if rem_need <= 1e-9:
+                break
+            take = min(float(rem_qty), rem_need)
+            new_rem = max(0.0, round(float(rem_qty) - take, 6))
+            conn.execute(
+                "UPDATE ledger_batches SET remaining_qty = ? WHERE batch_id = ?",
+                (new_rem, batch_id),
+            )
+            deducted += take
+            rem_need -= take
+        return round(deducted, 6)
+
+    def add_opening_or_delivery(
+        self,
+        *,
+        event_type: str,
+        event_date: str,
+        outlet_id: str,
+        ingredient_id: str,
+        qty: float,
+        expiry_date: str,
+        actor: str = "manager",
+        note: str = "",
+        po_id: str | None = None,
+        is_demo: bool = False,
+    ) -> dict[str, Any]:
+        """Record ``opening_count`` or ``delivery`` adding a batch with expiry date."""
+        if event_type not in ("opening_count", "delivery"):
+            raise ValueError(f"Expected 'opening_count' or 'delivery', got '{event_type}'")
+        if qty < 0.0:
+            raise ValueError("qty cannot be negative")
+        units = _ing_unit_map()
+        if ingredient_id not in units:
+            raise ValueError(f"Unknown ingredient_id: {ingredient_id}")
+        unit = units[ingredient_id]
+        ts = _now_utc()
+        with sqlite3.connect(self.sqlite_path) as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO stock_ledger_events
+                    (event_type, event_date, outlet_id, ingredient_id, qty_delta, unit, expiry_date, po_id, note, actor, is_demo, timestamp_utc)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (event_type, event_date, outlet_id, ingredient_id, float(qty), unit, expiry_date, po_id, note, actor, int(is_demo), ts),
+            )
+            ev_id = int(cur.lastrowid)
+            if qty > 0.0:
+                conn.execute(
+                    """
+                    INSERT INTO ledger_batches
+                        (outlet_id, ingredient_id, unit, opening_qty, remaining_qty, received_date, expiry_date, source_event_id, is_demo, note)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (outlet_id, ingredient_id, unit, float(qty), float(qty), event_date, expiry_date, ev_id, int(is_demo), note),
+                )
+            if po_id and event_type == "delivery":
+                conn.execute(
+                    "UPDATE ledger_po_pipeline SET status = 'received', updated_at_utc = ? WHERE po_id = ? AND status IN ('draft','approved','sent')",
+                    (ts, po_id),
+                )
+            conn.commit()
+        return {"event_id": ev_id, "event_type": event_type, "outlet_id": outlet_id, "ingredient_id": ingredient_id, "qty": float(qty), "expiry_date": expiry_date}
+
+    def record_waste(
+        self,
+        *,
+        event_date: str,
+        outlet_id: str,
+        ingredient_id: str,
+        qty: float,
+        actor: str = "manager",
+        note: str = "",
+    ) -> dict[str, Any]:
+        """Record waste deducting FEFO from unexpired batches."""
+        if qty <= 0.0:
+            raise ValueError("waste qty must be > 0")
+        units = _ing_unit_map()
+        if ingredient_id not in units:
+            raise ValueError(f"Unknown ingredient_id: {ingredient_id}")
+        unit = units[ingredient_id]
+        ts = _now_utc()
+        with sqlite3.connect(self.sqlite_path) as conn:
+            deducted = self._fefo_deduct_conn(
+                conn, outlet_id=outlet_id, ingredient_id=ingredient_id, qty_needed=qty, as_of_date=event_date
+            )
+            cur = conn.execute(
+                """
+                INSERT INTO stock_ledger_events
+                    (event_type, event_date, outlet_id, ingredient_id, qty_delta, unit, note, actor, is_demo, timestamp_utc)
+                VALUES ('waste', ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                """,
+                (event_date, outlet_id, ingredient_id, -deducted, unit, note or f"requested={qty}", actor, ts),
+            )
+            ev_id = int(cur.lastrowid)
+            conn.commit()
+        return {"event_id": ev_id, "event_type": "waste", "outlet_id": outlet_id, "ingredient_id": ingredient_id, "requested_qty": float(qty), "deducted_qty": deducted}
+
+    def record_physical_count_correction(
+        self,
+        *,
+        event_date: str,
+        outlet_id: str,
+        ingredient_id: str,
+        counted_qty: float,
+        expiry_date: str | None = None,
+        actor: str = "manager",
+        note: str = "",
+    ) -> dict[str, Any]:
+        """Re-anchor unexpired stock to physical count and log variance = counted - estimated."""
+        if counted_qty < 0.0:
+            raise ValueError("counted_qty cannot be negative")
+        units = _ing_unit_map()
+        if ingredient_id not in units:
+            raise ValueError(f"Unknown ingredient_id: {ingredient_id}")
+        unit = units[ingredient_id]
+        ts = _now_utc()
+
+        with sqlite3.connect(self.sqlite_path) as conn:
+            cur_est_row = conn.execute(
+                """
+                SELECT COALESCE(SUM(remaining_qty), 0.0)
+                FROM ledger_batches
+                WHERE outlet_id = ? AND ingredient_id = ? AND remaining_qty > 0 AND expiry_date >= ?
+                """,
+                (outlet_id, ingredient_id, event_date),
+            ).fetchone()
+            est_before = float(cur_est_row[0])
+            variance = round(float(counted_qty) - est_before, 6)
+
+            if variance < 0.0:
+                self._fefo_deduct_conn(
+                    conn, outlet_id=outlet_id, ingredient_id=ingredient_id, qty_needed=-variance, as_of_date=event_date
+                )
+            elif variance > 0.0:
+                if not expiry_date:
+                    ing_df = read_csv_safe(config.SIMULATED_DATA_DIR / "ingredients.csv")
+                    sl = int(ing_df.loc[ing_df["ingredient_id"] == ingredient_id, "shelf_life_days"].iloc[0])
+                    expiry_date = (pd.Timestamp(event_date) + pd.Timedelta(days=sl)).strftime("%Y-%m-%d")
+                conn.execute(
+                    """
+                    INSERT INTO ledger_batches
+                        (outlet_id, ingredient_id, unit, opening_qty, remaining_qty, received_date, expiry_date, is_demo, note)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)
+                    """,
+                    (outlet_id, ingredient_id, unit, variance, variance, event_date, expiry_date, note or "physical count adjustment"),
+                )
+
+            cur = conn.execute(
+                """
+                INSERT INTO stock_ledger_events
+                    (event_type, event_date, outlet_id, ingredient_id, qty_delta, unit, expiry_date, variance_qty, note, actor, is_demo, timestamp_utc)
+                VALUES ('physical_count_correction', ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                """,
+                (event_date, outlet_id, ingredient_id, variance, unit, expiry_date, variance, note, actor, ts),
+            )
+            ev_id = int(cur.lastrowid)
+            conn.commit()
+        return {
+            "event_id": ev_id,
+            "event_type": "physical_count_correction",
+            "outlet_id": outlet_id,
+            "ingredient_id": ingredient_id,
+            "estimated_before": round(est_before, 4),
+            "counted_qty": round(float(counted_qty), 4),
+            "variance_qty": round(variance, 4),
+        }
+
+    def apply_sales_depletion(
+        self,
+        sales_df: pd.DataFrame,
+        *,
+        recipes_df: pd.DataFrame | None = None,
+    ) -> dict[str, Any]:
+        """Automatically deplete ``sales * recipes`` FEFO — STRICTLY ONCE per ``(sale_date, outlet_id)``.
+
+        Re-running or re-uploading the same date/outlet is safely skipped!
+        """
+        if sales_df.empty:
+            return {"applied_pairs": 0, "skipped_already_applied": 0, "total_depleted_qty": 0.0}
+        if recipes_df is None:
+            recipes_df = read_csv_safe(config.RECIPES_CSV)
+        units = _ing_unit_map()
+
+        sdf = sales_df[["date", "outlet_id", "menu_item_id", "demand_quantity"]].copy()
+        sdf["date"] = pd.to_datetime(sdf["date"]).dt.strftime("%Y-%m-%d")
+        sdf["demand_quantity"] = sdf["demand_quantity"].astype(float)
+
+        applied_pairs = 0
+        skipped_pairs = 0
+        total_depleted = 0.0
+        ts = _now_utc()
+
+        with sqlite3.connect(self.sqlite_path) as conn:
+            for (sale_date, outlet_id), grp in sdf.groupby(["date", "outlet_id"]):
+                already = conn.execute(
+                    "SELECT 1 FROM sales_depletion_applied WHERE sale_date = ? AND outlet_id = ?",
+                    (str(sale_date), str(outlet_id)),
+                ).fetchone()
+                if already is not None:
+                    skipped_pairs += 1
+                    continue
+
+                joined = grp.merge(
+                    recipes_df[["menu_item_id", "ingredient_id", "qty_per_serving"]],
+                    on="menu_item_id",
+                    how="inner",
+                )
+                joined["need"] = joined["demand_quantity"] * joined["qty_per_serving"].astype(float)
+                ing_need = joined.groupby("ingredient_id")["need"].sum().to_dict()
+
+                pair_dep = 0.0
+                for iid, need_q in ing_need.items():
+                    need_f = float(need_q)
+                    if need_f <= 0.0:
+                        continue
+                    dep = self._fefo_deduct_conn(
+                        conn,
+                        outlet_id=str(outlet_id),
+                        ingredient_id=str(iid),
+                        qty_needed=need_f,
+                        as_of_date=str(sale_date),
+                    )
+                    if dep > 0.0:
+                        conn.execute(
+                            """
+                            INSERT INTO stock_ledger_events
+                                (event_type, event_date, outlet_id, ingredient_id, qty_delta, unit, note, actor, is_demo, timestamp_utc)
+                            VALUES ('sales_depletion', ?, ?, ?, ?, ?, ?, 'auto_sales', 0, ?)
+                            """,
+                            (str(sale_date), str(outlet_id), str(iid), -dep, units.get(str(iid), ""), f"recipe_need={need_f:.3f}", ts),
+                        )
+                        pair_dep += dep
+
+                conn.execute(
+                    """
+                    INSERT INTO sales_depletion_applied (sale_date, outlet_id, sales_rows, total_depleted_qty, applied_at_utc)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (str(sale_date), str(outlet_id), int(len(grp)), round(pair_dep, 6), ts),
+                )
+                applied_pairs += 1
+                total_depleted += pair_dep
+            conn.commit()
+
+        return {
+            "applied_pairs": applied_pairs,
+            "skipped_already_applied": skipped_pairs,
+            "total_depleted_qty": round(total_depleted, 4),
+        }
+
+    def add_po_to_pipeline(
+        self,
+        *,
+        po_id: str,
+        outlet_id: str,
+        ingredient_id: str,
+        supplier_id: str,
+        quantity: float,
+        unit: str,
+        unit_price: float,
+        expected_arrival_date: str,
+        status: str = "draft",
+        created_by: str = "manager",
+        note: str = "",
+        is_demo: bool = False,
+    ) -> dict[str, Any]:
+        if status not in ("draft", "approved", "sent"):
+            raise ValueError(f"Initial PO pipeline status must be draft/approved/sent, got '{status}'")
+        ts = _now_utc()
+        with sqlite3.connect(self.sqlite_path) as conn:
+            conn.execute(
+                """
+                INSERT INTO ledger_po_pipeline
+                    (po_id, outlet_id, ingredient_id, supplier_id, quantity, unit, unit_price, total_cost, expected_arrival_date, status, is_demo, created_by, created_at_utc, updated_at_utc, note)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (po_id, outlet_id, ingredient_id, supplier_id, float(quantity), unit, float(unit_price), round(float(quantity) * float(unit_price), 2), expected_arrival_date, status, int(is_demo), created_by, ts, ts, note),
+            )
+            conn.commit()
+        return {"po_id": po_id, "status": status, "quantity": float(quantity), "outlet_id": outlet_id, "ingredient_id": ingredient_id}
+
+    def get_open_on_order_map(self, outlet_id: str | None = None) -> dict[tuple[str, str], float]:
+        """Open on-order quantities (statuses: draft, approved, sent — excludes received/rejected)."""
+        with sqlite3.connect(self.sqlite_path) as conn:
+            if outlet_id:
+                rows = conn.execute(
+                    """
+                    SELECT outlet_id, ingredient_id, SUM(quantity)
+                    FROM ledger_po_pipeline
+                    WHERE outlet_id = ? AND status IN ('draft', 'approved', 'sent')
+                    GROUP BY outlet_id, ingredient_id
+                    """,
+                    (outlet_id,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT outlet_id, ingredient_id, SUM(quantity)
+                    FROM ledger_po_pipeline
+                    WHERE status IN ('draft', 'approved', 'sent')
+                    GROUP BY outlet_id, ingredient_id
+                    """
+                ).fetchall()
+        return {(str(o), str(i)): float(q) for o, i, q in rows}
+
+    def get_po_pipeline(self, outlet_id: str | None = None) -> list[dict[str, Any]]:
+        with sqlite3.connect(self.sqlite_path) as conn:
+            conn.row_factory = sqlite3.Row
+            if outlet_id:
+                rows = conn.execute("SELECT * FROM ledger_po_pipeline WHERE outlet_id = ? ORDER BY created_at_utc DESC", (outlet_id,)).fetchall()
+            else:
+                rows = conn.execute("SELECT * FROM ledger_po_pipeline ORDER BY created_at_utc DESC").fetchall()
+        return [dict(r) for r in rows]
+
+    def get_batches_df(self, outlet_id: str | None = None) -> pd.DataFrame:
+        with sqlite3.connect(self.sqlite_path) as conn:
+            if outlet_id:
+                df = pd.read_sql_query(
+                    "SELECT batch_id, outlet_id, ingredient_id, unit, opening_qty, remaining_qty AS available_qty, received_date, expiry_date, is_demo, note FROM ledger_batches WHERE outlet_id = ? AND remaining_qty > 0 ORDER BY expiry_date ASC, batch_id ASC",
+                    conn,
+                    params=(outlet_id,),
+                )
+            else:
+                df = pd.read_sql_query(
+                    "SELECT batch_id, outlet_id, ingredient_id, unit, opening_qty, remaining_qty AS available_qty, received_date, expiry_date, is_demo, note FROM ledger_batches WHERE remaining_qty > 0 ORDER BY outlet_id, expiry_date ASC, batch_id ASC",
+                    conn,
+                )
+        return df
+
+    def get_estimated_balances(self, outlet_id: str, *, as_of_date: str | None = None) -> list[dict[str, Any]]:
+        """Return estimated stock per ingredient with expired qty separated, on-order qty, and last count."""
+        as_of = as_of_date or date.today().isoformat()
+        ing = read_csv_safe(config.SIMULATED_DATA_DIR / "ingredients.csv").sort_values("ingredient_id")
+        on_order = self.get_open_on_order_map(outlet_id)
+
+        with sqlite3.connect(self.sqlite_path) as conn:
+            batch_rows = conn.execute(
+                """
+                SELECT ingredient_id,
+                       SUM(CASE WHEN expiry_date >= ? THEN remaining_qty ELSE 0.0 END) AS usable_est,
+                       SUM(CASE WHEN expiry_date < ? THEN remaining_qty ELSE 0.0 END) AS expired_qty,
+                       MIN(CASE WHEN expiry_date >= ? AND remaining_qty > 0 THEN expiry_date ELSE NULL END) AS earliest_expiry
+                FROM ledger_batches
+                WHERE outlet_id = ? AND remaining_qty > 0
+                GROUP BY ingredient_id
+                """,
+                (as_of, as_of, as_of, outlet_id),
+            ).fetchall()
+            b_map = {str(i): (float(u), float(e), ee) for i, u, e, ee in batch_rows}
+
+            # Last physical count correction per ingredient
+            pc_rows = conn.execute(
+                """
+                SELECT ingredient_id, event_date, variance_qty
+                FROM stock_ledger_events
+                WHERE outlet_id = ? AND event_type = 'physical_count_correction'
+                ORDER BY event_id ASC
+                """,
+                (outlet_id,),
+            ).fetchall()
+            pc_map = {str(i): (str(d), float(v or 0.0)) for i, d, v in pc_rows}
+
+        out = []
+        for r in ing.itertuples(index=False):
+            iid = str(r.ingredient_id)
+            usable, expired, earliest = b_map.get(iid, (0.0, 0.0, None))
+            oo = on_order.get((outlet_id, iid), 0.0)
+            pc_d, pc_var = pc_map.get(iid, (None, None))
+            out.append({
+                "outlet_id": outlet_id,
+                "ingredient_id": iid,
+                "ingredient_name": str(r.ingredient_name),
+                "unit": str(r.unit),
+                "estimated_stock_qty": round(usable, 3),
+                "expired_qty_excluded": round(expired, 3),
+                "earliest_expiry_date": earliest,
+                "on_order_qty": round(oo, 3),
+                "inventory_position_qty": round(usable + oo, 3),
+                "last_physical_count_date": pc_d,
+                "last_physical_variance_qty": round(pc_var, 3) if pc_var is not None else None,
+                "label": "Estimated stock",
+            })
+        return out
+
+    def get_events(self, outlet_id: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
+        with sqlite3.connect(self.sqlite_path) as conn:
+            conn.row_factory = sqlite3.Row
+            if outlet_id:
+                rows = conn.execute(
+                    "SELECT * FROM stock_ledger_events WHERE outlet_id = ? ORDER BY event_id DESC LIMIT ?",
+                    (outlet_id, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM stock_ledger_events ORDER BY event_id DESC LIMIT ?", (limit,)
+                ).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_applied_sales_depletions(self, outlet_id: str | None = None) -> list[dict[str, Any]]:
+        with sqlite3.connect(self.sqlite_path) as conn:
+            conn.row_factory = sqlite3.Row
+            if outlet_id:
+                rows = conn.execute(
+                    "SELECT * FROM sales_depletion_applied WHERE outlet_id = ? ORDER BY sale_date DESC",
+                    (outlet_id,),
+                ).fetchall()
+            else:
+                rows = conn.execute("SELECT * FROM sales_depletion_applied ORDER BY sale_date DESC").fetchall()
+        return [dict(r) for r in rows]

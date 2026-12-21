@@ -6,6 +6,7 @@ __pycache__/
 *.pyc
 .pytest_cache/
 data/simulated/approvals_v3.sqlite
+data/simulated/ledger_v1.sqlite
 data/extended/uploaded/
 frontend/node_modules/
 frontend/dist/

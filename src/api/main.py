@@ -38,6 +38,9 @@ from src.forecasting.uploads import (
     validate_and_save_stock_csv,
 )
 from src.io_utils import read_csv_safe
+from src.ledger.seed_demo_ledger import seed_demo_opening_count
+from src.ledger.shortage_risk import compute_expiry_offers_from_df, compute_shortage_risk_and_actions
+from src.ledger.stock_ledger import DEFAULT_LEDGER_DB, StockLedger
 
 DEFAULT_APPROVALS_DB: Path = config.SIMULATED_DATA_DIR / "approvals_v3.sqlite"
 
@@ -68,6 +71,32 @@ class CsvUploadRequest(BaseModel):
     csv_text: str = Field(..., min_length=1)
 
 
+class LedgerEventRequest(BaseModel):
+    event_type: Literal["opening_count", "delivery", "waste", "physical_count_correction"]
+    event_date: str
+    outlet_id: str
+    ingredient_id: str
+    qty: float = Field(..., ge=0.0)
+    expiry_date: str | None = None
+    po_id: str | None = None
+    actor: str = Field(default="manager", min_length=1, max_length=120)
+    note: str = Field(default="", max_length=300)
+
+
+class LedgerPoRequest(BaseModel):
+    po_id: str = Field(..., min_length=1, max_length=80)
+    outlet_id: str
+    ingredient_id: str
+    supplier_id: str
+    quantity: float = Field(..., gt=0.0)
+    unit: str
+    unit_price: float = Field(..., ge=0.0)
+    expected_arrival_date: str
+    status: Literal["draft", "approved", "sent"] = "draft"
+    created_by: str = Field(default="manager", min_length=1, max_length=120)
+    note: str = Field(default="", max_length=300)
+
+
 def _clean_value(v: Any) -> Any:
     """Convert NaN/Inf floats to JSON-safe None."""
     if isinstance(v, float) and (math.isnan(v) or math.isinf(v)):
@@ -85,11 +114,13 @@ def _read_json(path: Path) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def create_app(*, sqlite_path: Path | None = None) -> FastAPI:
-    """Create the FastAPI application with an injectable SQLite approvals database."""
+def create_app(*, sqlite_path: Path | None = None, ledger_db_path: Path | None = None) -> FastAPI:
+    """Create the FastAPI application with injectable SQLite approvals & ledger DBs."""
     db_path = Path(sqlite_path) if sqlite_path is not None else DEFAULT_APPROVALS_DB
+    l_path = Path(ledger_db_path) if ledger_db_path is not None else DEFAULT_LEDGER_DB
     tools = KitchenIQTools(sqlite_path=db_path, dataset_version="v3_warmup")
     assistant = KitchenIQAssistant(tools=tools, llm_client=MockOfflineLLMClient())
+    ledger = StockLedger(sqlite_path=l_path)
 
     app = FastAPI(
         title="KitchenIQ Stage 6 API (v3 / v3_fixed)",
@@ -106,6 +137,7 @@ def create_app(*, sqlite_path: Path | None = None) -> FastAPI:
 
     app.state.tools = tools
     app.state.assistant = assistant
+    app.state.ledger = ledger
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:
@@ -508,7 +540,14 @@ def create_app(*, sqlite_path: Path | None = None) -> FastAPI:
     @app.post("/api/cafe/upload-sales")
     def upload_sales(body: CsvUploadRequest) -> dict[str, Any]:
         try:
-            return validate_and_save_sales_csv(body.csv_text)
+            res = validate_and_save_sales_csv(body.csv_text)
+            # Auto-deplete ledger idempotently (ONLY ONCE per date/outlet!)
+            if ledger.has_stock_data():
+                import io
+                up_df = pd.read_csv(io.StringIO(body.csv_text), keep_default_na=False, na_values=[""])
+                dep_res = ledger.apply_sales_depletion(up_df)
+                res["ledger_sales_depletion"] = dep_res
+            return res
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -532,9 +571,111 @@ def create_app(*, sqlite_path: Path | None = None) -> FastAPI:
         mode: Literal["synthetic", "uploaded"] = "synthetic",
     ) -> dict[str, Any]:
         try:
+            # Shared source of truth: read from live FEFO ledger if populated for this outlet!
+            if ledger.has_stock_data(outlet_id):
+                src_dir = EXTENDED_SYNTH_DIR if mode == "synthetic" else EXTENDED_UPLOADED_DIR
+                fc_path = src_dir / "live_forecast_today.csv"
+                if fc_path.exists():
+                    from datetime import date as _d
+                    fc_df = read_csv_safe(fc_path)
+                    return compute_expiry_offers_from_df(
+                        outlet_id=outlet_id,
+                        batches_df=ledger.get_batches_df(outlet_id),
+                        today=_d.today(),
+                        forecast_df=fc_df,
+                        sqlite_path=db_path,
+                    )
             return compute_expiry_offers(outlet_id=outlet_id, mode=mode, sqlite_path=db_path)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.get("/api/ledger")
+    def get_ledger(outlet_id: str = "OUT01") -> dict[str, Any]:
+        return {
+            "outlet_id": outlet_id,
+            "stock_label": "Estimated stock (FEFO batch ledger)",
+            "has_stock_data": ledger.has_stock_data(outlet_id),
+            "balances": ledger.get_estimated_balances(outlet_id),
+            "batches": _df_to_records(ledger.get_batches_df(outlet_id)),
+            "events": ledger.get_events(outlet_id, limit=50),
+            "applied_sales_depletions": ledger.get_applied_sales_depletions(outlet_id),
+            "po_pipeline": ledger.get_po_pipeline(outlet_id),
+        }
+
+    @app.post("/api/ledger/event")
+    def post_ledger_event(body: LedgerEventRequest) -> dict[str, Any]:
+        try:
+            if body.event_type in ("opening_count", "delivery"):
+                if not body.expiry_date:
+                    raise ValueError("expiry_date is required for opening_count and delivery.")
+                return ledger.add_opening_or_delivery(
+                    event_type=body.event_type,
+                    event_date=body.event_date,
+                    outlet_id=body.outlet_id,
+                    ingredient_id=body.ingredient_id,
+                    qty=body.qty,
+                    expiry_date=body.expiry_date,
+                    po_id=body.po_id,
+                    actor=body.actor,
+                    note=body.note,
+                )
+            if body.event_type == "waste":
+                return ledger.record_waste(
+                    event_date=body.event_date,
+                    outlet_id=body.outlet_id,
+                    ingredient_id=body.ingredient_id,
+                    qty=body.qty,
+                    actor=body.actor,
+                    note=body.note,
+                )
+            return ledger.record_physical_count_correction(
+                event_date=body.event_date,
+                outlet_id=body.outlet_id,
+                ingredient_id=body.ingredient_id,
+                counted_qty=body.qty,
+                expiry_date=body.expiry_date,
+                actor=body.actor,
+                note=body.note,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/ledger/seed-demo")
+    def post_seed_demo_ledger(outlet_id: str = "OUT01") -> dict[str, Any]:
+        if ledger.has_stock_data(outlet_id):
+            return {"status": "already_seeded", "outlet_id": outlet_id, "message": "Ledger already has batches for this outlet."}
+        return seed_demo_opening_count(ledger, outlet_id=outlet_id)
+
+    @app.post("/api/ledger/po-pipeline")
+    def post_ledger_po(body: LedgerPoRequest) -> dict[str, Any]:
+        try:
+            return ledger.add_po_to_pipeline(
+                po_id=body.po_id,
+                outlet_id=body.outlet_id,
+                ingredient_id=body.ingredient_id,
+                supplier_id=body.supplier_id,
+                quantity=body.quantity,
+                unit=body.unit,
+                unit_price=body.unit_price,
+                expected_arrival_date=body.expected_arrival_date,
+                status=body.status,
+                created_by=body.created_by,
+                note=body.note,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/cafe/actions")
+    def get_cafe_actions(
+        outlet_id: str = "OUT01",
+        mode: Literal["synthetic", "uploaded"] = "synthetic",
+    ) -> dict[str, Any]:
+        return compute_shortage_risk_and_actions(
+            outlet_id=outlet_id,
+            ledger=ledger,
+            mode=mode,
+            approvals_db_path=db_path,
+        )
 
     @app.post("/api/cafe/expiry-offers/{offer_id}/approve")
     def approve_expiry_offer(offer_id: str, body: ApprovalRequest) -> dict[str, Any]:

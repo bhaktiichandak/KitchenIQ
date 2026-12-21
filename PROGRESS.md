@@ -209,9 +209,28 @@
 - **Live browser verification:** Uploaded both CSVs cleanly in UI (`0` console errors, `0` failed requests), verified empty-state text, verified Approve (`Cream` → `approved by Cafe Manager`) and Reject (`Paneer` → `rejected by Cafe Manager`), buttons removed after decision. Screenshots saved to `docs/screenshots/06_expiry_empty_demo.png`, `07_expiry_surplus_proposed.png`, `08_expiry_surplus_decided.png`.
 - **Verification:** `pytest -q tests/` → **`66 passed, 2749 warnings in 49.81s`** (includes `tests/test_expiry_offers.py`: expired exclusion, FEFO no double-counting, hand-verified net benefit formula, partner-shortage block, demo date anchoring, `409` double decision); `npm.cmd run build` → **`✓ built in 593ms`**. Committed locally; **not pushed**.
 
+### Stage 8 (Steps 1–2 only — Checkpoint before Steps 3–6): FEFO Stock Ledger, Shortage Risk & Shared Expiry Offers — COMPLETE
+- **Modules created under `src/ledger/`:**
+  - `stock_ledger.py`: SQLite ledger (`data/simulated/ledger_v1.sqlite`, gitignored) storing `stock_ledger_events`, `ledger_batches` (FEFO expiry order, expired batches excluded), `sales_depletion_applied` (`PRIMARY KEY (sale_date, outlet_id)` — idempotent auto-depletion on sales upload so re-uploads never deduct twice), and `ledger_po_pipeline` (`draft/approved/sent/received/rejected`; physical stock added only when delivery is recorded). Physical count corrections log variance against estimated stock.
+  - `shortage_risk.py`: Reuses the **exact frozen `baseline_sS` rule** (`policy_parameters.csv` + `src/inventory/warmup_config.py` + primary supplier in `supplier_items.csv`), subtracting open `draft+approved+sent` POs so the same shortage is not ordered twice. Also exports `compute_expiry_offers_from_df(...)` so Expiry Offers reads from the **same FEFO ledger**.
+  - `seed_demo_ledger.py`: Clearly labelled **DEMO** synthetic opening count (`OUT01`, anchored to `date.today()`): 4 near-shortage items (`ING006` Chicken `12 kg`, `ING017` Paneer `18 kg`, `ING012` Milk `10 L`, `ING004` Cabbage `4 kg`), 1 near-expiry surplus (`ING009` Cream `95 L`, `+2d`), and 1 expired batch (`ING012` Milk `3.5 L`, `-1d`). Fixed inline comment on `ING004` from Butter to Cabbage.
+- **API & UI updates:**
+  - `src/api/main.py`: Added `ledger_db_path` support in `create_app`, `GET /api/ledger`, `POST /api/ledger/event`, `POST /api/ledger/seed-demo`, `POST /api/ledger/po-pipeline`, and `GET /api/cafe/actions`; `/api/cafe/expiry-offers` now prefers the live ledger when populated; `/api/cafe/upload-sales` auto-runs idempotent `ledger.apply_sales_depletion`.
+  - `frontend/src/pages/LedgerPage.tsx`: New `Stock Ledger` screen (`Load DEMO Opening Count`, event form, `Estimated stock` balances table, variance, expired excluded, recent events).
+  - `frontend/src/pages/CafeHomePage.tsx`: Added **`Today's Actions — Shortage Risk (Estimated stock • baseline_sS)`** panel above Expiry Offers, and updated the Ingredient Shortages card to show `"Using Stock Ledger (Estimated stock)"` instead of `"Stock data required"` when ledger batches are active.
+- **Zero edits** to frozen `data/raw/*`, `data/processed/*`, `models/*`, `src/optimization/*`, `src/inventory/*`, or legacy notebooks `01`–`05`.
+- **Verification:**
+  - `pytest -q tests/` → **`70 passed, 2749 warnings in 35.77s`** (includes 3 new tests in `tests/test_stage8_ledger.py`: FEFO/idempotency/physical count variance, PO pipeline subtraction + delivery + shared Expiry Offers, API endpoints).
+  - `npm.cmd run build` → **`✓ built in 488ms`**.
+  - Live browser check (`OUT01`, `0` console errors, `0` failed HTTP requests): seeded DEMO opening count (`31` rows, `32` events, `ING012` `3.50 L` expired excluded), recorded physical count correction (`ING017` `18 → 15 kg`, `Δ -3.00`), verified `Today's Actions` shows 4 `CRITICAL` triggers (`ING006` PO `135.00 kg`, `ING017` PO `126.00 kg`, `ING012` PO `40.00 L`, `ING004` PO `25.00 kg`), and verified `Expiry Offers` reads the same ledger (`1 expired batch(es) excluded`, Cream `ING009` / Dal Makhani `OFFER`, `15%`, `58` extra plates, BE `20.7%`, clears `1.9%`, `₹3,616.54`).
+  - Screenshots saved to `docs/screenshots/10_stage8_ledger.png` and `docs/screenshots/11_stage8_home_actions.png`. Committed locally; **not pushed**.
+
 ## Blockers
-- `gh` CLI is NOT installed and `git remote -v` is empty; user previously asked to hold push until deciding on the 2 large CSV blobs (`48.88 MB`, `35.36 MB`).
+- None for local development. Remote `origin` is configured (`https://github.com/bhaktiichandak/KitchenIQ.git`, pushed at `48fe61f`); **holding push per user instruction**.
 
 ## Remaining Tasks
-- Optional: push to GitHub once user decides how to handle large CSV blobs (`48.88 MB`, `35.36 MB`).
-- Optional: live env-var LLM provider plug-in (keeping strict read-only tool contract).
+- **Stage 8 Steps 3–6 (waiting for user go-ahead):**
+  - Step 3: Supplier email draft → edit → approve/reject → single test-mode send (`smtplib`, `.env`, `KITCHENIQ_TEST_EMAIL_TO`, `409` double-send guard; UI note that supplier replies are not read automatically).
+  - Step 4: Manager Q&A (expected plates only — no customer data; comparisons vs `lag_1`/`lag_7`/`rolling_mean_28` + native LightGBM `pred_contrib=True` model contributions, never causes).
+  - Step 5: Synthetic supplier markdown RAG (`policies/suppliers/SUP01.md..SUP08.md` matching CSVs + updated retriever).
+  - Step 6: `mock_offline` default + optional LLM wording adapter with numeric verification guardrail (verify official LLM model names from docs before user adds a key).

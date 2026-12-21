@@ -10,12 +10,14 @@ import {
   YAxis,
 } from "recharts";
 import {
+  type CafeActionsResponse,
   type CafeLiveResponse,
   type ExpiryOfferRow,
   type ExpiryOffersResponse,
   decideExpiryOffer,
   formatInr,
   formatNum,
+  getCafeActions,
   getCafeLive,
   getExpiryOffers,
   uploadCafeCsv,
@@ -26,6 +28,7 @@ export default function CafeHomePage() {
   const [mode, setMode] = useState<"synthetic" | "uploaded">("synthetic");
   const [data, setData] = useState<CafeLiveResponse | null>(null);
   const [expiry, setExpiry] = useState<ExpiryOffersResponse | null>(null);
+  const [actions, setActions] = useState<CafeActionsResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [uploadMsg, setUploadMsg] = useState<string | null>(null);
   const [uploadErr, setUploadErr] = useState<string | null>(null);
@@ -71,11 +74,12 @@ export default function CafeHomePage() {
   useEffect(() => {
     let cancelled = false;
     setError(null);
-    Promise.all([getCafeLive(outletId, mode), getExpiryOffers(outletId, mode)])
-      .then(([res, expRes]) => {
+    Promise.all([getCafeLive(outletId, mode), getExpiryOffers(outletId, mode), getCafeActions(outletId, mode)])
+      .then(([res, expRes, actRes]) => {
         if (!cancelled) {
           setData(res);
           setExpiry(expRes);
+          setActions(actRes);
         }
       })
       .catch((err) => {
@@ -215,11 +219,21 @@ export default function CafeHomePage() {
           <div>
             <h2 className="text-sm font-semibold mb-2">Ingredient Shortages (Today)</h2>
             {!data.ingredient_shortages.stock_available ? (
-              <div className="rounded-lg border border-dashed border-amber-400 bg-amber-50 p-4 text-xs text-amber-900 space-y-1">
-                <div className="font-semibold">Stock data required</div>
-                <div>{data.ingredient_shortages.message}</div>
-                <div className="text-amber-800/80">(Historical Dec 2025 simulated stock is intentionally NOT shown as live 2026 stock.)</div>
-              </div>
+              actions?.ledger_initialized ? (
+                <div className="rounded-lg border border-indigo-200 bg-indigo-50 p-4 text-xs text-indigo-900 space-y-1">
+                  <div className="font-semibold">Using Stock Ledger (Estimated stock)</div>
+                  <div>
+                    No standalone stock CSV uploaded — live FEFO ledger batches are active ({actions.actions_to_order.length} order trigger(s) in <strong>Today's Actions</strong> below).
+                  </div>
+                  <div className="text-indigo-800/80">(Historical Dec 2025 simulated stock is intentionally NOT shown as live 2026 stock.)</div>
+                </div>
+              ) : (
+                <div className="rounded-lg border border-dashed border-amber-400 bg-amber-50 p-4 text-xs text-amber-900 space-y-1">
+                  <div className="font-semibold">Stock data required</div>
+                  <div>{data.ingredient_shortages.message}</div>
+                  <div className="text-amber-800/80">(Historical Dec 2025 simulated stock is intentionally NOT shown as live 2026 stock.)</div>
+                </div>
+              )
             ) : (
               <div className="overflow-x-auto max-h-56">
                 <table className="w-full text-xs">
@@ -264,6 +278,64 @@ export default function CafeHomePage() {
           )}
         </section>
       </div>
+
+      <section className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold">Today's Actions — Shortage Risk (Estimated stock • baseline_sS)</h2>
+            <p className="text-[11px] text-slate-500">
+              {actions?.ordering_rule ?? "Reuses exact frozen baseline_sS rule; subtracts open draft+approved+sent orders."}
+            </p>
+          </div>
+          {actions?.ledger_initialized && (
+            <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-red-100 text-red-800 font-medium">
+              {actions.actions_to_order.length} order trigger(s)
+            </span>
+          )}
+        </div>
+        {!actions?.ledger_initialized ? (
+          <div className="text-xs text-amber-900 bg-amber-50 border border-dashed border-amber-300 rounded-lg p-3">
+            {actions?.message ?? "Load opening count in Stock Ledger to view today's shortage actions."}
+          </div>
+        ) : actions.actions_to_order.length === 0 ? (
+          <div className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg p-3">
+            All ingredients are above their baseline_sS reorder point (estimated stock + on-order).
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead className="text-left text-slate-500 border-b border-slate-200">
+                <tr>
+                  <th className="py-1.5 pr-2">Ingredient</th>
+                  <th className="py-1.5 px-2">Risk</th>
+                  <th className="py-1.5 px-2 text-right">Est. Stock</th>
+                  <th className="py-1.5 px-2 text-right">On Order</th>
+                  <th className="py-1.5 px-2 text-right">Reorder Pt (s)</th>
+                  <th className="py-1.5 px-2 text-right">Cover</th>
+                  <th className="py-1.5 px-2 text-right">Suggested PO</th>
+                  <th className="py-1.5 pl-2">Supplier (ETA)</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {actions.actions_to_order.slice(0, 8).map((a) => (
+                  <tr key={a.ingredient_id} className="hover:bg-slate-50">
+                    <td className="py-1.5 pr-2 font-medium">{a.ingredient_name} <span className="text-slate-400">({a.ingredient_id})</span></td>
+                    <td className="py-1.5 px-2">
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase ${a.risk_class === "critical" ? "bg-red-100 text-red-800" : "bg-orange-100 text-orange-800"}`}>{a.risk_class}</span>
+                    </td>
+                    <td className="py-1.5 px-2 text-right tabular-nums">{formatNum(a.estimated_stock_qty)} {a.unit}</td>
+                    <td className="py-1.5 px-2 text-right tabular-nums">{formatNum(a.on_order_qty)} {a.unit}</td>
+                    <td className="py-1.5 px-2 text-right tabular-nums">{formatNum(a.reorder_point_s)}</td>
+                    <td className="py-1.5 px-2 text-right tabular-nums">{formatNum(a.days_of_cover, 1)}d</td>
+                    <td className="py-1.5 px-2 text-right tabular-nums font-semibold">{formatNum(a.suggested_order_qty)} {a.unit} ({formatInr(a.estimated_po_cost_inr)})</td>
+                    <td className="py-1.5 pl-2 text-slate-600">{a.supplier_name} ({a.expected_arrival_date})</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
 
       <section className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">

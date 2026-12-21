@@ -411,6 +411,81 @@ export interface ExpiryOffersResponse {
   auth_warning?: string;
 }
 
+export interface LedgerBalanceRow {
+  outlet_id: string;
+  ingredient_id: string;
+  ingredient_name: string;
+  unit: string;
+  estimated_stock_qty: number;
+  expired_qty_excluded: number;
+  earliest_expiry_date: string | null;
+  on_order_qty: number;
+  inventory_position_qty: number;
+  last_physical_count_date: string | null;
+  last_physical_variance_qty: number | null;
+  label: string;
+}
+
+export interface LedgerResponse {
+  outlet_id: string;
+  stock_label: string;
+  has_stock_data: boolean;
+  balances: LedgerBalanceRow[];
+  batches: { batch_id: number; ingredient_id: string; unit: string; opening_qty: number; available_qty: number; received_date: string; expiry_date: string; is_demo: number; note: string }[];
+  events: { event_id: number; event_type: string; event_date: string; ingredient_id: string; qty_delta: number; unit: string; variance_qty: number | null; actor: string; note: string; timestamp_utc: string }[];
+  po_pipeline: { po_id: string; ingredient_id: string; supplier_id: string; quantity: number; unit: string; total_cost: number; expected_arrival_date: string; status: string }[];
+}
+
+export interface ShortageActionRow {
+  ingredient_id: string;
+  ingredient_name: string;
+  unit: string;
+  estimated_stock_qty: number;
+  on_order_qty: number;
+  inventory_position_qty: number;
+  days_of_cover: number;
+  lead_time_days_mean: number;
+  reorder_point_s: number;
+  order_up_to_S: number;
+  shortage_before_arrival: number;
+  risk_class: string;
+  suggested_order_qty: number;
+  supplier_id: string;
+  supplier_name: string;
+  estimated_po_cost_inr: number;
+  expected_arrival_date: string;
+}
+
+export interface CafeActionsResponse {
+  ledger_initialized: boolean;
+  message?: string;
+  today?: string;
+  stock_label?: string;
+  ordering_rule?: string;
+  actions_to_order: ShortageActionRow[];
+  items: ShortageActionRow[];
+}
+
+export function getLedger(outletId: string): Promise<LedgerResponse> {
+  return fetchJson(`/api/ledger?outlet_id=${encodeURIComponent(outletId)}`);
+}
+
+export function seedDemoLedger(outletId = "OUT01"): Promise<Record<string, unknown>> {
+  return fetchJson(`/api/ledger/seed-demo?outlet_id=${encodeURIComponent(outletId)}`, { method: "POST" });
+}
+
+export function postLedgerEvent(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return fetchJson("/api/ledger/event", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getCafeActions(outletId: string, mode: "synthetic" | "uploaded" = "synthetic"): Promise<CafeActionsResponse> {
+  return fetchJson(`/api/cafe/actions?outlet_id=${encodeURIComponent(outletId)}&mode=${encodeURIComponent(mode)}`);
+}
+
 export function getExpiryOffers(outletId: string, mode: "synthetic" | "uploaded" = "synthetic"): Promise<ExpiryOffersResponse> {
   return fetchJson(`/api/cafe/expiry-offers?outlet_id=${encodeURIComponent(outletId)}&mode=${encodeURIComponent(mode)}`);
 }
