@@ -1,0 +1,32 @@
+ingredient_id,ingredient_name,unit
+ING001,Bell pepper,kg
+ING002,Black lentils,kg
+ING003,Butter,kg
+ING004,Cabbage,kg
+ING005,Carrot,kg
+ING006,Chicken,kg
+ING007,Coffee,kg
+ING008,Corn flour,kg
+ING009,Cream,L
+ING010,Cumin,kg
+ING011,Kidney beans,kg
+ING012,Milk,L
+ING013,Milk powder,kg
+ING014,Noodles,kg
+ING015,Oil,L
+ING016,Onion,kg
+ING017,Paneer,kg
+ING018,Peas,kg
+ING019,Potato,kg
+ING020,Rice,kg
+ING021,Soy sauce,L
+ING022,Spice mix,kg
+ING023,Sugar,kg
+ING024,Tea,kg
+ING025,Tomato,kg
+ING026,Toor dal,kg
+ING027,Urad dal,kg
+ING028,Water,L
+ING029,Wheat flour,kg
+ING030,Yeast,kg
+ING031,Yogurt,kg

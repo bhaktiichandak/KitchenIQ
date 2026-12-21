@@ -1,0 +1,126 @@
+menu_item_name,ingredient_name,qty_per_serving,menu_item_id,ingredient_id,unit
+Paneer Tikka,Paneer,0.15,M01,ING017,kg
+Paneer Tikka,Yogurt,0.04,M01,ING031,kg
+Paneer Tikka,Bell pepper,0.04,M01,ING001,kg
+Paneer Tikka,Onion,0.03,M01,ING016,kg
+Paneer Tikka,Oil,0.01,M01,ING015,L
+Paneer Tikka,Spice mix,0.008,M01,ING022,kg
+Malai Paneer Tikka,Paneer,0.15,M02,ING017,kg
+Malai Paneer Tikka,Cream,0.035,M02,ING009,L
+Malai Paneer Tikka,Yogurt,0.025,M02,ING031,kg
+Malai Paneer Tikka,Bell pepper,0.03,M02,ING001,kg
+Malai Paneer Tikka,Oil,0.008,M02,ING015,L
+Malai Paneer Tikka,Spice mix,0.005,M02,ING022,kg
+Paneer 65,Paneer,0.14,M03,ING017,kg
+Paneer 65,Corn flour,0.025,M03,ING008,kg
+Paneer 65,Oil,0.02,M03,ING015,L
+Paneer 65,Yogurt,0.02,M03,ING031,kg
+Paneer 65,Spice mix,0.008,M03,ING022,kg
+Tandoori Chicken,Chicken,0.22,M04,ING006,kg
+Tandoori Chicken,Yogurt,0.05,M04,ING031,kg
+Tandoori Chicken,Oil,0.012,M04,ING015,L
+Tandoori Chicken,Spice mix,0.012,M04,ING022,kg
+Veg Manchurian,Cabbage,0.08,M05,ING004,kg
+Veg Manchurian,Carrot,0.04,M05,ING005,kg
+Veg Manchurian,Corn flour,0.03,M05,ING008,kg
+Veg Manchurian,Oil,0.02,M05,ING015,L
+Veg Manchurian,Soy sauce,0.015,M05,ING021,L
+Veg Manchurian,Onion,0.03,M05,ING016,kg
+Paneer Butter Masala,Paneer,0.15,M06,ING017,kg
+Paneer Butter Masala,Tomato,0.1,M06,ING025,kg
+Paneer Butter Masala,Butter,0.02,M06,ING003,kg
+Paneer Butter Masala,Cream,0.03,M06,ING009,L
+Paneer Butter Masala,Onion,0.05,M06,ING016,kg
+Paneer Butter Masala,Spice mix,0.008,M06,ING022,kg
+Kadai Paneer,Paneer,0.15,M07,ING017,kg
+Kadai Paneer,Bell pepper,0.06,M07,ING001,kg
+Kadai Paneer,Tomato,0.08,M07,ING025,kg
+Kadai Paneer,Onion,0.05,M07,ING016,kg
+Kadai Paneer,Oil,0.015,M07,ING015,L
+Kadai Paneer,Spice mix,0.01,M07,ING022,kg
+Dal Makhani,Black lentils,0.065,M08,ING002,kg
+Dal Makhani,Kidney beans,0.015,M08,ING011,kg
+Dal Makhani,Butter,0.02,M08,ING003,kg
+Dal Makhani,Cream,0.025,M08,ING009,L
+Dal Makhani,Tomato,0.05,M08,ING025,kg
+Dal Makhani,Spice mix,0.006,M08,ING022,kg
+Dal Tadka,Toor dal,0.08,M09,ING026,kg
+Dal Tadka,Onion,0.04,M09,ING016,kg
+Dal Tadka,Tomato,0.04,M09,ING025,kg
+Dal Tadka,Oil,0.012,M09,ING015,L
+Dal Tadka,Spice mix,0.006,M09,ING022,kg
+Butter Chicken,Chicken,0.18,M10,ING006,kg
+Butter Chicken,Tomato,0.1,M10,ING025,kg
+Butter Chicken,Butter,0.025,M10,ING003,kg
+Butter Chicken,Cream,0.035,M10,ING009,L
+Butter Chicken,Onion,0.04,M10,ING016,kg
+Butter Chicken,Spice mix,0.01,M10,ING022,kg
+Chicken Curry,Chicken,0.18,M11,ING006,kg
+Chicken Curry,Onion,0.08,M11,ING016,kg
+Chicken Curry,Tomato,0.08,M11,ING025,kg
+Chicken Curry,Oil,0.02,M11,ING015,L
+Chicken Curry,Spice mix,0.012,M11,ING022,kg
+Veg Biryani,Rice,0.1,M12,ING020,kg
+Veg Biryani,Carrot,0.04,M12,ING005,kg
+Veg Biryani,Peas,0.035,M12,ING018,kg
+Veg Biryani,Onion,0.05,M12,ING016,kg
+Veg Biryani,Yogurt,0.03,M12,ING031,kg
+Veg Biryani,Oil,0.015,M12,ING015,L
+Veg Biryani,Spice mix,0.01,M12,ING022,kg
+Chicken Biryani,Rice,0.1,M13,ING020,kg
+Chicken Biryani,Chicken,0.16,M13,ING006,kg
+Chicken Biryani,Onion,0.06,M13,ING016,kg
+Chicken Biryani,Yogurt,0.04,M13,ING031,kg
+Chicken Biryani,Oil,0.018,M13,ING015,L
+Chicken Biryani,Spice mix,0.012,M13,ING022,kg
+Jeera Rice,Rice,0.1,M14,ING020,kg
+Jeera Rice,Oil,0.01,M14,ING015,L
+Jeera Rice,Cumin,0.003,M14,ING010,kg
+Veg Fried Rice,Rice,0.1,M15,ING020,kg
+Veg Fried Rice,Carrot,0.035,M15,ING005,kg
+Veg Fried Rice,Cabbage,0.035,M15,ING004,kg
+Veg Fried Rice,Peas,0.025,M15,ING018,kg
+Veg Fried Rice,Oil,0.015,M15,ING015,L
+Veg Fried Rice,Soy sauce,0.012,M15,ING021,L
+Hakka Noodles,Noodles,0.11,M16,ING014,kg
+Hakka Noodles,Cabbage,0.04,M16,ING004,kg
+Hakka Noodles,Carrot,0.035,M16,ING005,kg
+Hakka Noodles,Bell pepper,0.035,M16,ING001,kg
+Hakka Noodles,Oil,0.015,M16,ING015,L
+Hakka Noodles,Soy sauce,0.012,M16,ING021,L
+Masala Dosa,Rice,0.07,M17,ING020,kg
+Masala Dosa,Urad dal,0.025,M17,ING027,kg
+Masala Dosa,Potato,0.12,M17,ING019,kg
+Masala Dosa,Onion,0.03,M17,ING016,kg
+Masala Dosa,Oil,0.012,M17,ING015,L
+Masala Dosa,Spice mix,0.005,M17,ING022,kg
+Plain Dosa,Rice,0.07,M18,ING020,kg
+Plain Dosa,Urad dal,0.025,M18,ING027,kg
+Plain Dosa,Oil,0.01,M18,ING015,L
+Idli Sambar,Rice,0.065,M19,ING020,kg
+Idli Sambar,Urad dal,0.025,M19,ING027,kg
+Idli Sambar,Toor dal,0.035,M19,ING026,kg
+Idli Sambar,Tomato,0.03,M19,ING025,kg
+Idli Sambar,Onion,0.025,M19,ING016,kg
+Idli Sambar,Carrot,0.025,M19,ING005,kg
+Idli Sambar,Spice mix,0.005,M19,ING022,kg
+Butter Naan,Wheat flour,0.09,M20,ING029,kg
+Butter Naan,Yogurt,0.02,M20,ING031,kg
+Butter Naan,Butter,0.015,M20,ING003,kg
+Butter Naan,Yeast,0.002,M20,ING030,kg
+Tandoori Roti,Wheat flour,0.065,M21,ING029,kg
+Gulab Jamun,Milk powder,0.035,M22,ING013,kg
+Gulab Jamun,Wheat flour,0.01,M22,ING029,kg
+Gulab Jamun,Sugar,0.045,M22,ING023,kg
+Gulab Jamun,Oil,0.015,M22,ING015,L
+Sweet Lassi,Yogurt,0.18,M23,ING031,kg
+Sweet Lassi,Sugar,0.025,M23,ING023,kg
+Sweet Lassi,Water,0.06,M23,ING028,L
+Masala Chai,Milk,0.1,M24,ING012,L
+Masala Chai,Water,0.1,M24,ING028,L
+Masala Chai,Tea,0.003,M24,ING024,kg
+Masala Chai,Sugar,0.012,M24,ING023,kg
+Masala Chai,Spice mix,0.002,M24,ING022,kg
+Cold Coffee,Milk,0.22,M25,ING012,L
+Cold Coffee,Coffee,0.005,M25,ING007,kg
+Cold Coffee,Sugar,0.02,M25,ING023,kg
