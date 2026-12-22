@@ -636,6 +636,84 @@ export function postLedgerEvent(payload: Record<string, unknown>): Promise<Recor
   });
 }
 
+export interface MenuAvailability {
+  status: "available" | "limited" | "unavailable" | "unknown";
+  max_servings: number | null;
+  limiting_ingredient: string | null;
+  ingredient_count: number;
+}
+
+export interface MenuActiveOffer {
+  offer_id: string;
+  discount_pct: number;
+  original_price_inr: number;
+  new_price_inr: number;
+  valid_until: string;
+  customer_message: string;
+  reason_ingredient: string;
+  days_left: number;
+  leftover_qty: number;
+  unit: string;
+  leftover_cleared_pct: number;
+  assumed_uplift_pct: number;
+  estimated_net_benefit_inr: number;
+  today_extra_plates_assumed: number;
+}
+
+export interface MenuPendingOffer {
+  offer_id: string;
+  ingredient_name: string;
+  days_left: number;
+  discount_pct: number;
+}
+
+export interface MenuDish {
+  menu_item_id: string;
+  menu_item_name: string;
+  category: string;
+  dietary_type: string;
+  meal_type: string;
+  is_seasonal: boolean;
+  regular_price_inr: number;
+  availability: MenuAvailability;
+  active_offer: MenuActiveOffer | null;
+  pending_offer: MenuPendingOffer | null;
+  forecast_today_p50: number;
+  forecast_today_revenue_inr: number;
+}
+
+export interface MenuOfferComparison {
+  has_approved_offers: boolean;
+  approved_offer_count: number;
+  uplift_assumption_pct: number;
+  assumption_label: string;
+  normal_units_p50: number;
+  normal_revenue_p50_inr: number;
+  with_offer_units_p50: number;
+  with_offer_revenue_p50_inr: number;
+  delta_units: number;
+  delta_revenue_inr: number;
+}
+
+export interface CafeMenuResponse {
+  outlet_id: string;
+  outlet_name: string;
+  today: string;
+  forecast_date: string;
+  stock_loaded: boolean;
+  dish_count: number;
+  category_count: number;
+  availability_counts: { available: number; limited: number; unavailable: number; unknown: number };
+  approved_offer_count: number;
+  categories: { category: string; dishes: MenuDish[] }[];
+  offer_comparison: MenuOfferComparison;
+  data_gaps: string[];
+}
+
+export function getCafeMenu(outletId: string, mode: "synthetic" | "uploaded" = "synthetic"): Promise<CafeMenuResponse> {
+  return fetchJson(`/api/cafe/menu?outlet_id=${encodeURIComponent(outletId)}&mode=${encodeURIComponent(mode)}`);
+}
+
 export function getCafeActions(outletId: string, mode: "synthetic" | "uploaded" = "synthetic"): Promise<CafeActionsResponse> {
   return fetchJson(`/api/cafe/actions?outlet_id=${encodeURIComponent(outletId)}&mode=${encodeURIComponent(mode)}`);
 }

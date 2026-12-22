@@ -38,6 +38,7 @@ from src.forecasting.uploads import (
     validate_and_save_stock_csv,
 )
 from src.forecasting.explain_today import answer_manager_qa, explain_today_forecast
+from src.forecasting.menu import build_cafe_menu
 from src.io_utils import read_csv_safe
 from src.ledger.seed_demo_ledger import seed_demo_opening_count
 from src.ledger.shortage_risk import compute_expiry_offers_from_df, compute_shortage_risk_and_actions
@@ -639,6 +640,59 @@ def create_app(*, sqlite_path: Path | None = None, ledger_db_path: Path | None =
             return compute_expiry_offers(outlet_id=outlet_id, mode=mode, sqlite_path=db_path)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.get("/api/cafe/menu")
+    def get_cafe_menu(
+        outlet_id: str = "OUT01",
+        mode: Literal["synthetic", "uploaded"] = "synthetic",
+    ) -> dict[str, Any]:
+        """Serve read-only Menu with latest prices, ledger availability, approved-only expiry offers & 'With offer' assumption."""
+        from datetime import date as _d
+
+        src_dir = EXTENDED_SYNTH_DIR if mode == "synthetic" else EXTENDED_UPLOADED_DIR
+        fc_path = src_dir / "live_forecast_today.csv"
+        if not fc_path.exists():
+            raise HTTPException(
+                status_code=404,
+                detail=f"No live forecast found for mode='{mode}'. Upload sales first or generate synthetic continuation.",
+            )
+        fc_df = read_csv_safe(fc_path)
+        meta_path = src_dir / "live_forecast_metadata.json"
+        fc_meta_today = str(_read_json(meta_path)["today"]) if meta_path.exists() else None
+        outlets_df = fc_df[["outlet_id", "outlet_name"]].drop_duplicates()
+        match = outlets_df.loc[outlets_df["outlet_id"].astype(str) == str(outlet_id)]
+        if match.empty:
+            raise HTTPException(status_code=404, detail=f"Unknown outlet_id: {outlet_id}")
+        outlet_name = str(match.iloc[0]["outlet_name"])
+
+        today_d = _d.today()
+        fc_date_d = _d.fromisoformat(fc_meta_today[:10]) if fc_meta_today else today_d
+        ledger_balances = None
+        offers_payload: dict[str, Any] = {"offers": [], "uplift_assumption_pct": 30.0}
+        if ledger.has_stock_data(outlet_id):
+            ledger_balances = ledger.get_estimated_balances(outlet_id, as_of_date=today_d.isoformat())
+            offers_payload = compute_expiry_offers_from_df(
+                outlet_id=outlet_id,
+                batches_df=ledger.get_batches_df(outlet_id),
+                today=today_d,
+                forecast_df=fc_df,
+                sqlite_path=db_path,
+            )
+        else:
+            try:
+                offers_payload = compute_expiry_offers(outlet_id=outlet_id, mode=mode, sqlite_path=db_path)
+            except FileNotFoundError:
+                pass
+
+        return build_cafe_menu(
+            outlet_id=outlet_id,
+            outlet_name=outlet_name,
+            today_date=today_d,
+            forecast_date_override=fc_date_d.isoformat(),
+            forecast_df=fc_df,
+            ledger_balances=ledger_balances,
+            expiry_offers_payload=offers_payload,
+        )
 
     @app.get("/api/ledger")
     def get_ledger(
