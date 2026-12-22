@@ -968,6 +968,213 @@ export function getCafeInsights(outletId: string, mode: "synthetic" | "uploaded"
   return fetchJson(`/api/cafe/insights?outlet_id=${encodeURIComponent(outletId)}&mode=${encodeURIComponent(mode)}`);
 }
 
+// ---------------------------------------------------------------------------
+// Customer Menu Ordering, Live Manager Notifications & GST Billing (Phase 5)
+// ---------------------------------------------------------------------------
+
+export type CustomerOrderStatus =
+  | "placed"
+  | "preparing"
+  | "ready"
+  | "served"
+  | "billed"
+  | "cancelled";
+
+export type PaymentMethod = "cash" | "upi" | "card";
+
+export interface CustomerOrderPublicItem {
+  menu_item_name: string;
+  qty: number;
+  unit_regular_price_inr: number;
+  unit_final_price_inr: number;
+  offer_label: string | null;
+  line_total_inr: number;
+}
+
+export interface CustomerOrderBilling {
+  subtotal_inr: number;
+  discount_inr: number;
+  tax_rate_pct: number;
+  cgst_inr: number;
+  sgst_inr: number;
+  grand_total_inr: number;
+  invoice_number: string | null;
+  payment_method: PaymentMethod | null;
+  payment_status: "unpaid" | "paid";
+  paid_at_utc: string | null;
+  payment_note: string;
+}
+
+export interface CustomerOrderPublicView {
+  order_id: string;
+  order_number: string;
+  order_token?: string;
+  outlet_name: string;
+  table_label: string;
+  customer_name: string;
+  status: CustomerOrderStatus;
+  created_at_utc: string;
+  updated_at_utc: string;
+  items: CustomerOrderPublicItem[];
+  billing: CustomerOrderBilling;
+}
+
+export interface ManagerNotification {
+  notif_id: number;
+  outlet_id: string;
+  kind: "item_selected" | "order_placed" | "order_cancelled" | "bill_paid";
+  title: string;
+  message: string;
+  order_id: string | null;
+  menu_item_name: string | null;
+  is_read: boolean;
+  read_by: string;
+  created_at_utc: string;
+}
+
+export interface ManagerNotificationsResponse {
+  outlet_id: string;
+  unread_count: number;
+  active_orders_count: number;
+  notifications: ManagerNotification[];
+}
+
+export interface ManagerCustomerOrderItem {
+  menu_item_id: string;
+  menu_item_name: string;
+  qty: number;
+  unit_regular_price_inr: number;
+  unit_final_price_inr: number;
+  offer_id: string | null;
+  offer_label: string | null;
+  line_total_inr: number;
+}
+
+export interface ManagerCustomerOrderBill {
+  invoice_number: string;
+  payment_method: PaymentMethod;
+  payment_status: "paid";
+  amount_paid_inr: number;
+  billed_by: string;
+  paid_at_utc: string;
+}
+
+export interface ManagerCustomerOrder {
+  order_id: string;
+  order_number: string;
+  outlet_id: string;
+  outlet_name: string;
+  table_label: string;
+  customer_name: string;
+  status: CustomerOrderStatus;
+  subtotal_inr: number;
+  discount_inr: number;
+  tax_rate_pct: number;
+  cgst_inr: number;
+  sgst_inr: number;
+  grand_total_inr: number;
+  stock_depleted: number;
+  stock_depleted_qty: number;
+  handled_by: string;
+  created_at_utc: string;
+  updated_at_utc: string;
+  items: ManagerCustomerOrderItem[];
+  bill: ManagerCustomerOrderBill | null;
+}
+
+export interface ManagerCustomerOrdersResponse {
+  outlet_id: string;
+  orders: ManagerCustomerOrder[];
+  counts: Record<"all" | CustomerOrderStatus, number>;
+}
+
+export function customerSelectItem(payload: {
+  outlet_id: string;
+  mode?: "synthetic" | "uploaded";
+  session_id: string;
+  table_label: string;
+  menu_item_name: string;
+  action: "selected" | "removed";
+  qty: number;
+}): Promise<{ ok: boolean; notified: boolean }> {
+  return fetchJson("/api/customer/select-item", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function customerPlaceOrder(payload: {
+  outlet_id: string;
+  mode?: "synthetic" | "uploaded";
+  table_label: string;
+  customer_name?: string;
+  items: { menu_item_name: string; qty: number }[];
+}): Promise<CustomerOrderPublicView> {
+  return fetchJson("/api/customer/orders", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function customerGetOrder(orderId: string, token: string): Promise<CustomerOrderPublicView> {
+  return fetchJson(
+    `/api/customer/orders/${encodeURIComponent(orderId)}?token=${encodeURIComponent(token)}`
+  );
+}
+
+export function getCafeNotifications(
+  outletId: string,
+  unreadOnly = false
+): Promise<ManagerNotificationsResponse> {
+  return fetchJson(
+    `/api/cafe/notifications?outlet_id=${encodeURIComponent(outletId)}&unread_only=${unreadOnly ? "true" : "false"}`
+  );
+}
+
+export function markCafeNotificationsRead(
+  outletId: string,
+  notifId?: number
+): Promise<{ ok: boolean; marked_read: number; unread_count: number }> {
+  return fetchJson("/api/cafe/notifications/mark-read", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(notifId !== undefined ? { outlet_id: outletId, notif_id: notifId } : { outlet_id: outletId }),
+  });
+}
+
+export function getCafeCustomerOrders(
+  outletId: string,
+  status: "all" | CustomerOrderStatus = "all"
+): Promise<ManagerCustomerOrdersResponse> {
+  return fetchJson(
+    `/api/cafe/customer-orders?outlet_id=${encodeURIComponent(outletId)}&status=${encodeURIComponent(status)}`
+  );
+}
+
+export function updateCafeCustomerOrderStatus(
+  orderId: string,
+  status: "preparing" | "ready" | "served" | "cancelled"
+): Promise<ManagerCustomerOrder> {
+  return fetchJson(`/api/cafe/customer-orders/${encodeURIComponent(orderId)}/status`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ status }),
+  });
+}
+
+export function billCafeCustomerOrder(
+  orderId: string,
+  paymentMethod: PaymentMethod
+): Promise<ManagerCustomerOrder> {
+  return fetchJson(`/api/cafe/customer-orders/${encodeURIComponent(orderId)}/bill`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ payment_method: paymentMethod }),
+  });
+}
+
 export function askAssistant(question: string): Promise<AssistantResponse> {
   return fetchJson("/api/assistant/ask", {
     method: "POST",

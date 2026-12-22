@@ -64,6 +64,13 @@ from src.ledger.supplier_emails import (
     SupplierEmailWorkflow,
     get_smtp_status,
 )
+from src.orders.store import (
+    DEFAULT_ORDERS_DB,
+    CustomerOrderStore,
+    OrderAuthError,
+    OrderConflictError,
+    OrderNotFoundError,
+)
 
 DEFAULT_APPROVALS_DB: Path = config.SIMULATED_DATA_DIR / "approvals_v3.sqlite"
 
@@ -206,6 +213,48 @@ class ManagerQaRequest(BaseModel):
     mode: Literal["synthetic", "uploaded"] = "synthetic"
 
 
+class CustomerSelectItemRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    outlet_id: str = Field(..., min_length=1, max_length=20)
+    mode: Literal["synthetic", "uploaded"] = "synthetic"
+    session_id: str = Field(..., min_length=4, max_length=80)
+    table_label: str = Field(default="Walk-in", max_length=40)
+    menu_item_name: str = Field(..., min_length=1, max_length=120)
+    action: Literal["selected", "removed"] = "selected"
+    qty: int = Field(default=1, ge=0, le=20)
+
+
+class CustomerOrderItemInput(BaseModel):
+    model_config = {"extra": "forbid"}
+    menu_item_name: str = Field(..., min_length=1, max_length=120)
+    qty: int = Field(..., ge=1, le=20)
+
+
+class CustomerOrderPlaceRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    outlet_id: str = Field(..., min_length=1, max_length=20)
+    mode: Literal["synthetic", "uploaded"] = "synthetic"
+    table_label: str = Field(default="Walk-in", max_length=40)
+    customer_name: str = Field(default="", max_length=80)
+    items: list[CustomerOrderItemInput] = Field(..., min_length=1, max_length=30)
+
+
+class CustomerOrderStatusRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    status: Literal["preparing", "ready", "served", "cancelled"]
+
+
+class CustomerOrderBillRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    payment_method: Literal["cash", "upi", "card"]
+
+
+class MarkNotificationsReadRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    outlet_id: str = Field(..., min_length=1, max_length=20)
+    notif_id: int | None = None
+
+
 def _clean_value(v: Any) -> Any:
     """Convert NaN/Inf floats to JSON-safe None."""
     if isinstance(v, float) and (math.isnan(v) or math.isinf(v)):
@@ -228,16 +277,19 @@ def create_app(
     sqlite_path: Path | None = None,
     ledger_db_path: Path | None = None,
     auth_db_path: Path | None = None,
+    orders_db_path: Path | None = None,
 ) -> FastAPI:
-    """Create the FastAPI application with injectable SQLite approvals, ledger & auth DBs."""
+    """Create the FastAPI application with injectable SQLite approvals, ledger, auth & orders DBs."""
     db_path = Path(sqlite_path) if sqlite_path is not None else DEFAULT_APPROVALS_DB
     l_path = Path(ledger_db_path) if ledger_db_path is not None else DEFAULT_LEDGER_DB
     a_path = Path(auth_db_path) if auth_db_path is not None else DEFAULT_AUTH_DB
+    o_path = Path(orders_db_path) if orders_db_path is not None else DEFAULT_ORDERS_DB
     tools = KitchenIQTools(sqlite_path=db_path, dataset_version="v3_warmup")
     assistant = KitchenIQAssistant(tools=tools, llm_client=MockOfflineLLMClient())
     ledger = StockLedger(sqlite_path=l_path)
     email_wf = SupplierEmailWorkflow(sqlite_path=l_path)
     auth_store = AuthStore(sqlite_path=a_path)
+    order_store = CustomerOrderStore(sqlite_path=o_path)
 
     app = FastAPI(
         title="KitchenIQ Stage 6 API (v3 / v3_fixed)",
@@ -859,6 +911,200 @@ def create_app(
         """Strict customer-safe Menu endpoint: ZERO manager, cost, stock, ingredient, forecast, or expiry data."""
         manager_menu = _build_menu_for_outlet(outlet_id=outlet_id, mode=mode)
         return build_customer_menu(manager_menu)
+
+    def _index_menu_dishes_by_name(manager_menu: dict[str, Any]) -> dict[str, dict[str, Any]]:
+        index: dict[str, dict[str, Any]] = {}
+        for cat in manager_menu.get("categories", []):
+            for dish in cat.get("dishes", []):
+                index[str(dish["menu_item_name"]).strip().lower()] = dish
+        return index
+
+    @app.post("/api/customer/select-item")
+    def customer_select_item(body: CustomerSelectItemRequest) -> dict[str, Any]:
+        """Public endpoint logging customer menu selection & notifying the outlet manager (debounced 10s)."""
+        manager_menu = _build_menu_for_outlet(outlet_id=body.outlet_id, mode=body.mode)
+        dish = _index_menu_dishes_by_name(manager_menu).get(body.menu_item_name.strip().lower())
+        if dish is None:
+            raise HTTPException(status_code=404, detail=f"Unknown dish '{body.menu_item_name}'.")
+        if body.action == "selected" and dish["availability"]["status"] == "unavailable":
+            raise HTTPException(status_code=409, detail=f"{dish['menu_item_name']} is currently unavailable.")
+        return order_store.record_item_selection(
+            outlet_id=body.outlet_id,
+            session_id=body.session_id,
+            table_label=body.table_label,
+            menu_item_id=str(dish["menu_item_id"]),
+            menu_item_name=str(dish["menu_item_name"]),
+            action=body.action,
+            qty=body.qty,
+        )
+
+    @app.post("/api/customer/orders")
+    def customer_place_order(body: CustomerOrderPlaceRequest) -> dict[str, Any]:
+        """Public endpoint placing a customer order with 100% server-computed prices, offers & GST."""
+        manager_menu = _build_menu_for_outlet(outlet_id=body.outlet_id, mode=body.mode)
+        dish_index = _index_menu_dishes_by_name(manager_menu)
+
+        # Merge duplicate dish names so availability checks use total requested qty
+        merged_qty: dict[str, int] = {}
+        for item in body.items:
+            key = item.menu_item_name.strip().lower()
+            merged_qty[key] = merged_qty.get(key, 0) + int(item.qty)
+
+        priced_items: list[dict[str, Any]] = []
+        for key, qty in merged_qty.items():
+            dish = dish_index.get(key)
+            if dish is None:
+                raise HTTPException(status_code=404, detail=f"Unknown dish '{key}'.")
+            if qty > 20:
+                raise HTTPException(status_code=400, detail=f"Max 20 servings per dish ({dish['menu_item_name']}).")
+            avail_status = dish["availability"]["status"]
+            if avail_status == "unavailable":
+                raise HTTPException(status_code=409, detail=f"{dish['menu_item_name']} is currently unavailable.")
+            reg_price = round(float(dish["regular_price_inr"]), 2)
+            active_offer = dish.get("active_offer")
+            if active_offer:
+                final_price = round(float(active_offer["new_price_inr"]), 2)
+                offer_id = str(active_offer["offer_id"])
+                offer_label = str(active_offer["customer_label"])
+            else:
+                final_price = reg_price
+                offer_id = None
+                offer_label = None
+            priced_items.append(
+                {
+                    "menu_item_id": str(dish["menu_item_id"]),
+                    "menu_item_name": str(dish["menu_item_name"]),
+                    "qty": qty,
+                    "unit_regular_price_inr": reg_price,
+                    "unit_final_price_inr": final_price,
+                    "offer_id": offer_id,
+                    "offer_label": offer_label,
+                }
+            )
+
+        return order_store.place_order(
+            outlet_id=body.outlet_id,
+            outlet_name=str(manager_menu["outlet_name"]),
+            table_label=body.table_label,
+            customer_name=body.customer_name,
+            priced_items=priced_items,
+        )
+
+    @app.get("/api/customer/orders/{order_id}")
+    def customer_get_order(order_id: str, token: str = Query(..., min_length=1)) -> dict[str, Any]:
+        """Token-gated public customer order tracker & printable bill (strict public whitelist)."""
+        try:
+            return order_store.get_customer_order(order_id, token)
+        except OrderNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except OrderAuthError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+    @app.get("/api/cafe/notifications")
+    def get_cafe_notifications(
+        outlet_id: str = "OUT01",
+        unread_only: bool = False,
+        user: AuthUser = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        _check_outlet(user, outlet_id)
+        return order_store.get_notifications(outlet_id=outlet_id, unread_only=unread_only)
+
+    @app.post("/api/cafe/notifications/mark-read")
+    def post_mark_notifications_read(
+        body: MarkNotificationsReadRequest,
+        user: AuthUser = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        _check_outlet(user, body.outlet_id)
+        return order_store.mark_notifications_read(
+            outlet_id=body.outlet_id,
+            actor=user.username,
+            notif_id=body.notif_id,
+        )
+
+    @app.get("/api/cafe/customer-orders")
+    def get_cafe_customer_orders(
+        outlet_id: str = "OUT01",
+        status: str = "all",
+        user: AuthUser = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        _check_outlet(user, outlet_id)
+        orders = order_store.list_orders_for_outlet(outlet_id, status=status)
+        all_orders = order_store.list_orders_for_outlet(outlet_id, status="all", limit=200)
+        counts: dict[str, int] = {
+            "all": len(all_orders),
+            "placed": 0,
+            "preparing": 0,
+            "ready": 0,
+            "served": 0,
+            "billed": 0,
+            "cancelled": 0,
+        }
+        for o in all_orders:
+            st = str(o["status"])
+            if st in counts:
+                counts[st] += 1
+        return {"outlet_id": outlet_id, "orders": orders, "counts": counts}
+
+    @app.post("/api/cafe/customer-orders/{order_id}/status")
+    def post_cafe_customer_order_status(
+        order_id: str,
+        body: CustomerOrderStatusRequest,
+        user: AuthUser = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        from datetime import date as _d
+
+        try:
+            existing = order_store.get_order_internal(order_id)
+        except OrderNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        _check_outlet(user, str(existing["outlet_id"]))
+
+        try:
+            updated = order_store.update_order_status(
+                order_id=order_id,
+                new_status=body.status,
+                actor=user.username,
+            )
+        except OrderConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+        # Idempotent FEFO stock depletion when order is marked 'served'
+        if body.status == "served" and not int(updated.get("stock_depleted", 0)):
+            oid = str(updated["outlet_id"])
+            if ledger.has_stock_data(oid):
+                dep_qty = ledger.deplete_for_customer_order(
+                    outlet_id=oid,
+                    order_number=str(updated["order_number"]),
+                    items=updated["items"],
+                    as_of_date=_d.today().isoformat(),
+                    actor=user.username,
+                )
+                order_store.mark_stock_depleted(order_id=order_id, total_depleted_qty=dep_qty)
+                updated["stock_depleted"] = 1
+                updated["stock_depleted_qty"] = dep_qty
+
+        return updated
+
+    @app.post("/api/cafe/customer-orders/{order_id}/bill")
+    def post_cafe_customer_order_bill(
+        order_id: str,
+        body: CustomerOrderBillRequest,
+        user: AuthUser = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        try:
+            existing = order_store.get_order_internal(order_id)
+        except OrderNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        _check_outlet(user, str(existing["outlet_id"]))
+
+        try:
+            return order_store.generate_bill(
+                order_id=order_id,
+                payment_method=body.payment_method,
+                actor=user.username,
+            )
+        except OrderConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     def _build_menu_for_outlet(
         *,

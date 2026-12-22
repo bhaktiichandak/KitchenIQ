@@ -48,7 +48,13 @@ Older historical backtest replay (`2025-12-01`–`2025-12-28`), policy evaluatio
 - **Today Active Offers & single-counted shortage checks:** `Today` displays an **`Active offers`** panel plus a non-mutating **`With approved offer — assumption`** card beside the unchanged normal forecast. `src/ledger/shortage_risk.py` adds approved, unexpired, in-stock offer extra ingredient use **once** per `(dish_id, date)` (including partner ingredients).
 - **Customer view (`GET /api/customer/menu`):** Strict read-only public whitelist endpoint (full-screen & printable via `@media print`). Highlights active specials at the top with old price crossed out, new price, valid-until date, and **`Limited`** tag. Zero `"expiry"`, ingredient, cost, stock, uplift, or forecast data appears in the JSON or DOM.
 
-### 1.5 Login, Roles & Account CLI (`src/auth/`)
+### 1.5 Customer Menu Ordering, Live Manager Notifications & Billing (`src/orders/store.py`, `frontend/src/pages/CustomerOrdersPage.tsx`)
+- **Public Customer Menu ordering:** Customers pick a table/pickup label and optional name, select dishes with **`Add` / `− qty +`** (unavailable dishes disabled), review the cart, and click **`Place order`**. **All prices, approved offer discounts, and 5% GST (`2.5% CGST + 2.5% SGST`) are computed strictly on the server** — client-supplied price fields are rejected (`HTTP 422`).
+- **Live manager notifications:** Selecting a dish immediately emits a debounced (`10s` per dish) **`item_selected`** notification; placing an order emits **`order_placed`**; paying a bill emits **`bill_paid`**. Managers/staff see a live polling notification bell (`GET /api/cafe/notifications`, every `4s`) with unread badge, dropdown, toast alert, and **`Mark all read`**.
+- **Live Orders & GST billing (`Live Orders` tab):** Track customer orders through **`placed → preparing → ready → served → billed`** (or **`cancelled`**). Marking an order **`served`** runs **idempotent FEFO stock depletion** from unexpired batches only (expired batches are never touched). Any outlet-scoped `owner`, `manager`, or `staff` can generate a sequential **`INV-xxxx`** GST invoice and record simulated local payment (`UPI` / `Cash` / `Card` — no real payment gateway or card storage) with a full-screen printable receipt. Double-billing and invalid transitions return `HTTP 409`.
+- **Customer order tracker & privacy:** Token-gated `GET /api/customer/orders/{id}?token=...` shows live progress and printable GST bill with a strict public whitelist (zero cost, margin, batch, ingredient, forecast, `menu_item_id`, or `"expiry"` data).
+
+### 1.6 Login, Roles & Account CLI (`src/auth/`)
 - **Three roles:**
   - **`owner`:** Full access across all 5 outlets (`OUT01–OUT05`), demo seeding, Dec 2025 Replay overview, and historical replay approvals.
   - **`manager`:** Scoped strictly to assigned outlet(s). Can draft/edit/approve/reject/send PO emails, approve/reject expiry offers, choose customer menu labels, and upload CSVs for their outlet(s).
@@ -117,7 +123,7 @@ No admin rights or global installs are required. Run commands inside `<project-r
 python -m venv venv
 .\venv\Scripts\python.exe -m pip install -r requirements-stage6.txt
 
-# Automated test suite (100 tests: parity, anti-leakage, causality, ledger, batches, emails, PO qty edit, CSV import, insights, TreeSHAP Q&A, supplier RAG, Menu, customer privacy, single-counted shortage demand, auth/RBAC, API)
+# Automated test suite (102 tests: parity, anti-leakage, causality, ledger, batches, emails, PO qty edit, CSV import, insights, TreeSHAP Q&A, supplier RAG, Menu, customer ordering/notifications/GST billing/privacy, single-counted shortage demand, auth/RBAC, API)
 .\venv\Scripts\python.exe -m pytest -q tests/
 ```
 

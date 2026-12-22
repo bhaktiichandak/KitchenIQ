@@ -632,6 +632,76 @@ class StockLedger:
             "total_depleted_qty": round(total_depleted, 4),
         }
 
+    def deplete_for_customer_order(
+        self,
+        *,
+        outlet_id: str,
+        order_number: str,
+        items: list[dict[str, Any]],
+        as_of_date: str,
+        actor: str = "system",
+    ) -> float:
+        """Deduct recipe ingredients FEFO from unexpired batches for a served customer order.
+
+        Returns total ingredient quantity actually deducted (0.0 if no stock batches exist).
+        """
+        if not items:
+            return 0.0
+        recipes_path = config.RECIPES_CSV
+        if not recipes_path.exists():
+            return 0.0
+        recipes_df = read_csv_safe(recipes_path)
+        units = _ing_unit_map()
+
+        ing_need: dict[str, float] = {}
+        for item in items:
+            mid = str(item["menu_item_id"])
+            qty = float(item["qty"])
+            if qty <= 0.0:
+                continue
+            sub = recipes_df.loc[recipes_df["menu_item_id"].astype(str) == mid]
+            for r in sub.itertuples(index=False):
+                iid = str(r.ingredient_id)
+                ing_need[iid] = ing_need.get(iid, 0.0) + qty * float(r.qty_per_serving)
+
+        if not ing_need:
+            return 0.0
+
+        ts = _now_utc()
+        total_dep = 0.0
+        with sqlite3.connect(self.sqlite_path) as conn:
+            for iid, need_f in ing_need.items():
+                if need_f <= 0.0:
+                    continue
+                dep = self._fefo_deduct_conn(
+                    conn,
+                    outlet_id=str(outlet_id),
+                    ingredient_id=iid,
+                    qty_needed=need_f,
+                    as_of_date=str(as_of_date)[:10],
+                )
+                if dep > 0.0:
+                    conn.execute(
+                        """
+                        INSERT INTO stock_ledger_events
+                            (event_type, event_date, outlet_id, ingredient_id, qty_delta, unit, note, actor, is_demo, timestamp_utc)
+                        VALUES ('sales_depletion', ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                        """,
+                        (
+                            str(as_of_date)[:10],
+                            str(outlet_id),
+                            iid,
+                            -dep,
+                            units.get(iid, ""),
+                            f"customer_order={order_number}",
+                            actor,
+                            ts,
+                        ),
+                    )
+                    total_dep += dep
+            conn.commit()
+        return round(total_dep, 6)
+
     def add_po_to_pipeline(
         self,
         *,

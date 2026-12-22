@@ -1,13 +1,16 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   type AuthUser,
   type DatasetName,
+  type ManagerNotification,
   getAuthMe,
   getCafeActions,
   getCafeLive,
+  getCafeNotifications,
   getExpiryOffers,
   getLedger,
   logoutUser,
+  markCafeNotificationsRead,
   setUnauthorizedHandler,
 } from "./api";
 import { Badge } from "./components/ui/Badge";
@@ -20,6 +23,7 @@ import TodayPage from "./pages/TodayPage";
 import OrdersPage from "./pages/OrdersPage";
 import StockPage from "./pages/StockPage";
 import MenuPage from "./pages/MenuPage";
+import CustomerOrdersPage from "./pages/CustomerOrdersPage";
 import AssistantPage from "./pages/AssistantPage";
 import OverviewPage from "./pages/OverviewPage";
 import RiskPage from "./pages/RiskPage";
@@ -30,6 +34,7 @@ import InsightsPage from "./pages/InsightsPage";
 
 export type Screen =
   | "today"
+  | "live-orders"
   | "orders"
   | "stock"
   | "menu"
@@ -43,6 +48,7 @@ export type Screen =
 
 const PRIMARY_NAV: { id: Screen; label: string; shortLabel: string; icon: string }[] = [
   { id: "today", label: "Today", shortLabel: "Today", icon: "◉" },
+  { id: "live-orders", label: "Live Orders", shortLabel: "Live", icon: "🛎" },
   { id: "orders", label: "Orders", shortLabel: "Orders", icon: "▤" },
   { id: "stock", label: "Stock", shortLabel: "Stock", icon: "◫" },
   { id: "menu", label: "Menu", shortLabel: "Menu", icon: "☰" },
@@ -77,6 +83,11 @@ function AppShell() {
   const [uploadedAvailable, setUploadedAvailable] = useState(false);
   const [ordersBadge, setOrdersBadge] = useState(0);
   const [stockBadge, setStockBadge] = useState(0);
+  const [liveOrdersBadge, setLiveOrdersBadge] = useState(0);
+  const [notifications, setNotifications] = useState<ManagerNotification[]>([]);
+  const [unreadNotifCount, setUnreadNotifCount] = useState(0);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const lastSeenOrderNotifRef = useRef<number | null>(null);
 
   const triggerRefresh = useCallback(() => {
     setRefreshTick((t) => t + 1);
@@ -140,6 +151,50 @@ function AppShell() {
       cancelled = true;
     };
   }, [user, outletId, mode, refreshTick]);
+
+  // Poll live customer selection & order notifications every 4s
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    const poll = () => {
+      getCafeNotifications(outletId)
+        .then((res) => {
+          if (cancelled) return;
+          setNotifications(res.notifications);
+          setUnreadNotifCount(res.unread_count);
+          setLiveOrdersBadge(res.active_orders_count);
+          const latestPlaced = res.notifications.find((n) => n.kind === "order_placed" && !n.is_read);
+          if (latestPlaced) {
+            if (lastSeenOrderNotifRef.current !== null && latestPlaced.notif_id > lastSeenOrderNotifRef.current) {
+              showToast(latestPlaced.title, "info");
+            }
+            lastSeenOrderNotifRef.current = Math.max(
+              lastSeenOrderNotifRef.current ?? 0,
+              latestPlaced.notif_id
+            );
+          } else if (lastSeenOrderNotifRef.current === null && res.notifications.length > 0) {
+            lastSeenOrderNotifRef.current = res.notifications[0].notif_id;
+          }
+        })
+        .catch(() => undefined);
+    };
+    poll();
+    const timer = window.setInterval(poll, 4000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [user, outletId, refreshTick, showToast]);
+
+  async function handleMarkAllRead() {
+    try {
+      await markCafeNotificationsRead(outletId);
+      setUnreadNotifCount(0);
+      setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+    } catch {
+      // ignore
+    }
+  }
 
   async function handleSignOut() {
     try {
@@ -235,13 +290,21 @@ function AppShell() {
         <nav aria-label="Main navigation" className="flex-1 p-3 space-y-1 overflow-y-auto">
           {PRIMARY_NAV.map((item) => {
             const active = screen === item.id;
-            const count = item.id === "orders" ? ordersBadge : item.id === "stock" ? stockBadge : 0;
+            const count =
+              item.id === "orders"
+                ? ordersBadge
+                : item.id === "stock"
+                  ? stockBadge
+                  : item.id === "live-orders"
+                    ? liveOrdersBadge
+                    : 0;
             return (
               <button
                 key={item.id}
                 type="button"
+                aria-current={active ? "page" : undefined}
                 onClick={() => navigate(item.id)}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition cursor-pointer ${
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
                   active
                     ? "bg-indigo-600 text-white shadow-xs"
                     : "text-slate-300 hover:bg-slate-800 hover:text-white"
@@ -381,6 +444,102 @@ function AppShell() {
               </div>
             )}
 
+            {/* Live Manager Notifications Bell */}
+            <div className="relative">
+              <button
+                type="button"
+                aria-label={`Notifications (${unreadNotifCount} unread)`}
+                onClick={() => setNotifOpen((v) => !v)}
+                className="relative inline-flex items-center justify-center w-8 h-8 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 cursor-pointer"
+              >
+                <span aria-hidden="true" className="text-sm leading-none">
+                  🔔
+                </span>
+                {unreadNotifCount > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-red-600 text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
+                    {unreadNotifCount > 99 ? "99+" : unreadNotifCount}
+                  </span>
+                )}
+              </button>
+
+              {notifOpen && (
+                <div className="absolute right-0 mt-2 w-80 max-w-[90vw] bg-white border border-slate-200 rounded-2xl shadow-xl z-50 overflow-hidden">
+                  <div className="px-3.5 py-2.5 border-b border-slate-100 flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-slate-900">
+                      Notifications {unreadNotifCount > 0 ? `(${unreadNotifCount})` : ""}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      {unreadNotifCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => void handleMarkAllRead()}
+                          className="text-[11px] font-semibold text-indigo-700 hover:underline cursor-pointer"
+                        >
+                          Mark all read
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        aria-label="Close notifications"
+                        onClick={() => setNotifOpen(false)}
+                        className="text-slate-400 hover:text-slate-700 text-sm leading-none cursor-pointer"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  </div>
+                  <div className="max-h-72 overflow-y-auto divide-y divide-slate-100">
+                    {notifications.length === 0 ? (
+                      <div className="p-4 text-center text-xs text-slate-500">
+                        No customer selections or orders yet.
+                      </div>
+                    ) : (
+                      notifications.map((n) => (
+                        <button
+                          key={n.notif_id}
+                          type="button"
+                          onClick={() => {
+                            setNotifOpen(false);
+                            void markCafeNotificationsRead(outletId, n.notif_id).catch(() => undefined);
+                            setNotifications((prev) =>
+                              prev.map((x) => (x.notif_id === n.notif_id ? { ...x, is_read: true } : x))
+                            );
+                            setUnreadNotifCount((c) => (n.is_read ? c : Math.max(0, c - 1)));
+                            navigate("live-orders");
+                          }}
+                          className={`w-full text-left px-3.5 py-2.5 hover:bg-slate-50 transition-colors cursor-pointer ${
+                            n.is_read ? "opacity-70" : "bg-indigo-50/40"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-slate-900 truncate">
+                              {n.title}
+                            </span>
+                            {!n.is_read && (
+                              <span className="w-2 h-2 rounded-full bg-indigo-600 shrink-0" />
+                            )}
+                          </div>
+                          <div className="text-[11px] text-slate-600 mt-0.5">{n.message}</div>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                  <div className="px-3.5 py-2 border-t border-slate-100 bg-slate-50 text-center">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNotifOpen(false);
+                        navigate("live-orders");
+                      }}
+                      className="text-xs font-semibold text-indigo-700 hover:underline cursor-pointer"
+                    >
+                      Open Live Orders →
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
             <Badge tone={isSynthetic ? "amber" : "success"}>
               <span className="hidden sm:inline">{isSynthetic ? "Demo data" : "Uploaded data"}</span>
               <span className="sm:hidden">{isSynthetic ? "Demo" : "Live"}</span>
@@ -409,6 +568,13 @@ function AppShell() {
               onDataChanged={triggerRefresh}
               onModeChange={setMode}
               onNavigate={navigate}
+            />
+          )}
+          {screen === "live-orders" && (
+            <CustomerOrdersPage
+              outletId={outletId}
+              refreshTick={refreshTick}
+              onDataChanged={triggerRefresh}
             />
           )}
           {screen === "orders" && (
@@ -465,19 +631,24 @@ function AppShell() {
       {/* Mobile Bottom Navigation */}
       <nav
         aria-label="Mobile navigation"
-        className={`no-print lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white border-t border-slate-200 ${
-          visibleAdvanced.length > 0 ? "grid-cols-6" : "grid-cols-5"
-        } grid shadow-md`}
+        className="no-print lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white border-t border-slate-200 flex justify-around shadow-md"
       >
         {PRIMARY_NAV.map((item) => {
           const active = screen === item.id;
-          const count = item.id === "orders" ? ordersBadge : item.id === "stock" ? stockBadge : 0;
+          const count =
+            item.id === "orders"
+              ? ordersBadge
+              : item.id === "stock"
+                ? stockBadge
+                : item.id === "live-orders"
+                  ? liveOrdersBadge
+                  : 0;
           return (
             <button
               key={item.id}
               type="button"
               onClick={() => navigate(item.id)}
-              className={`relative flex flex-col items-center justify-center py-2 min-h-[56px] text-[11px] font-medium cursor-pointer transition ${
+              className={`relative flex-1 flex flex-col items-center justify-center py-2 min-h-[56px] text-[10px] font-medium cursor-pointer transition-colors ${
                 active ? "text-indigo-700" : "text-slate-500"
               }`}
             >
@@ -497,7 +668,7 @@ function AppShell() {
           <button
             type="button"
             onClick={() => setMobileMoreOpen(true)}
-            className={`flex flex-col items-center justify-center py-2 min-h-[56px] text-[11px] font-medium cursor-pointer transition ${
+            className={`flex-1 flex flex-col items-center justify-center py-2 min-h-[56px] text-[10px] font-medium cursor-pointer transition-colors ${
               isAdvanced ? "text-indigo-700" : "text-slate-500"
             }`}
           >

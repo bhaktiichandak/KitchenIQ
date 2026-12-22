@@ -109,6 +109,16 @@ export default function TodayPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [outletId, mode, refreshTick]);
 
+  // Prevent background page double-scrollbar while the printable Prep Sheet overlay is open
+  useEffect(() => {
+    if (!showPrepSheet) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, [showPrepSheet]);
+
   async function handleSeedDemo() {
     setSeeding(true);
     try {

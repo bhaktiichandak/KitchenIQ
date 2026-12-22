@@ -4,8 +4,12 @@ import {
   type CafeMenuResponse,
   type CustomerMenuResponse,
   type CustomerOfferLabel,
+  type CustomerOrderPublicView,
   type MenuAvailability,
   type UserRole,
+  customerGetOrder,
+  customerPlaceOrder,
+  customerSelectItem,
   formatInr,
   formatNum,
   getCafeMenu,
@@ -45,6 +49,45 @@ function AvailabilityBadge({ status }: { status: MenuAvailability["status"] }) {
   return <Badge tone="neutral">Stock not loaded</Badge>;
 }
 
+const TABLE_OPTIONS = [
+  "Walk-in",
+  "Table 1",
+  "Table 2",
+  "Table 3",
+  "Table 4",
+  "Table 5",
+  "Table 6",
+  "Table 7",
+  "Table 8",
+  "Table 9",
+  "Table 10",
+  "Table 11",
+  "Table 12",
+  "Takeaway",
+];
+
+const ORDER_STEPS: { id: CustomerOrderPublicView["status"]; label: string }[] = [
+  { id: "placed", label: "Placed" },
+  { id: "preparing", label: "Preparing" },
+  { id: "ready", label: "Ready" },
+  { id: "served", label: "Served" },
+  { id: "billed", label: "Billed" },
+];
+
+function getCustomerSessionId(): string {
+  const key = "kiq_customer_session_id";
+  try {
+    let val = sessionStorage.getItem(key);
+    if (!val) {
+      val = `sess_${Math.random().toString(36).slice(2, 12)}_${Date.now().toString(36)}`;
+      sessionStorage.setItem(key, val);
+    }
+    return val;
+  } catch {
+    return `sess_mem_${Math.random().toString(36).slice(2, 12)}`;
+  }
+}
+
 export default function MenuPage({
   outletId,
   mode,
@@ -72,6 +115,52 @@ export default function MenuPage({
   const [updatingLabelId, setUpdatingLabelId] = useState<string | null>(null);
   const [isFullscreenOverlay, setIsFullscreenOverlay] = useState(false);
   const boardRef = useRef<HTMLDivElement>(null);
+
+  // Customer ordering state (browser tracks only dish name + qty; server owns all pricing & GST)
+  const [sessionId] = useState<string>(() => getCustomerSessionId());
+  const [tableLabel, setTableLabel] = useState<string>("Table 1");
+  const [customerName, setCustomerName] = useState<string>("");
+  const [cart, setCart] = useState<Record<string, number>>({});
+  const [cartOpen, setCartOpen] = useState(false);
+  const [placingOrder, setPlacingOrder] = useState(false);
+  const [activeOrder, setActiveOrder] = useState<CustomerOrderPublicView | null>(null);
+  const [activeOrderToken, setActiveOrderToken] = useState<string | null>(null);
+  const [showReceipt, setShowReceipt] = useState(false);
+
+  // Restore active customer order for this outlet from sessionStorage
+  useEffect(() => {
+    const key = `kiq_active_order_${outletId}`;
+    try {
+      const raw = sessionStorage.getItem(key);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { order_id: string; order_token: string };
+        if (parsed.order_id && parsed.order_token) {
+          customerGetOrder(parsed.order_id, parsed.order_token)
+            .then((o) => {
+              setActiveOrder(o);
+              setActiveOrderToken(parsed.order_token);
+            })
+            .catch(() => {
+              sessionStorage.removeItem(key);
+            });
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [outletId]);
+
+  // Poll active customer order status every 5s while in Customer view
+  useEffect(() => {
+    if (view !== "customer" || !activeOrder || !activeOrderToken) return;
+    if (activeOrder.status === "billed" || activeOrder.status === "cancelled") return;
+    const timer = window.setInterval(() => {
+      customerGetOrder(activeOrder.order_id, activeOrderToken)
+        .then((o) => setActiveOrder(o))
+        .catch(() => undefined);
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [view, activeOrder, activeOrderToken]);
 
   const load = useCallback(async () => {
     setError(null);
@@ -159,6 +248,97 @@ export default function MenuPage({
   function handlePrint() {
     window.print();
   }
+
+  function adjustCartQty(dishName: string, delta: number) {
+    setCart((prev) => {
+      const current = prev[dishName] ?? 0;
+      const next = Math.max(0, Math.min(20, current + delta));
+      const updated = { ...prev };
+      if (next === 0) {
+        delete updated[dishName];
+      } else {
+        updated[dishName] = next;
+      }
+      // Notify manager live when customer selects/updates a dish
+      void customerSelectItem({
+        outlet_id: outletId,
+        mode,
+        session_id: sessionId,
+        table_label: tableLabel,
+        menu_item_name: dishName,
+        action: next > 0 ? "selected" : "removed",
+        qty: next,
+      }).catch(() => undefined);
+      return updated;
+    });
+  }
+
+  async function handlePlaceOrder() {
+    const items = Object.entries(cart)
+      .filter(([, q]) => q > 0)
+      .map(([menu_item_name, qty]) => ({ menu_item_name, qty }));
+    if (items.length === 0) return;
+    setPlacingOrder(true);
+    try {
+      const placed = await customerPlaceOrder({
+        outlet_id: outletId,
+        mode,
+        table_label: tableLabel,
+        customer_name: customerName.trim(),
+        items,
+      });
+      setActiveOrder(placed);
+      setActiveOrderToken(placed.order_token ?? null);
+      if (placed.order_token) {
+        try {
+          sessionStorage.setItem(
+            `kiq_active_order_${outletId}`,
+            JSON.stringify({ order_id: placed.order_id, order_token: placed.order_token })
+          );
+        } catch {
+          // ignore
+        }
+      }
+      setCart({});
+      setCartOpen(false);
+      showToast(`Order ${placed.order_number} placed!`);
+    } catch (err) {
+      showToast(friendlyError(err), "error");
+    } finally {
+      setPlacingOrder(false);
+    }
+  }
+
+  function startNewOrder() {
+    setActiveOrder(null);
+    setActiveOrderToken(null);
+    setShowReceipt(false);
+    try {
+      sessionStorage.removeItem(`kiq_active_order_${outletId}`);
+    } catch {
+      // ignore
+    }
+  }
+
+  // Price lookup for display-only estimate inside Customer cart drawer (server ALWAYS recomputes on place)
+  const customerPriceMap: Record<string, { unit: number; regular: number }> = {};
+  if (customerData) {
+    for (const c of customerData.categories) {
+      for (const d of c.dishes) {
+        customerPriceMap[d.menu_item_name] = {
+          unit: d.offer ? d.offer.new_price_inr : d.regular_price_inr,
+          regular: d.regular_price_inr,
+        };
+      }
+    }
+  }
+  const cartEntries = Object.entries(cart).filter(([, q]) => q > 0);
+  const cartItemCount = cartEntries.reduce((acc, [, q]) => acc + q, 0);
+  const cartEstSubtotal = cartEntries.reduce(
+    (acc, [name, q]) => acc + (customerPriceMap[name]?.unit ?? 0) * q,
+    0
+  );
+  const cartEstTotalWithGst = cartEstSubtotal * 1.05;
 
   if (error) {
     return (
@@ -447,8 +627,8 @@ export default function MenuPage({
           ref={boardRef}
           className={
             isFullscreenOverlay
-              ? "fixed inset-0 z-50 bg-white overflow-y-auto p-6 sm:p-10"
-              : "bg-white rounded-2xl border border-slate-200 shadow-xs p-5 sm:p-8"
+              ? "fixed inset-0 z-50 bg-white overflow-y-auto p-6 sm:p-10 pb-28"
+              : "bg-white rounded-2xl border border-slate-200 shadow-xs p-5 sm:p-8 pb-24"
           }
         >
           {isFullscreenOverlay && (
@@ -462,7 +642,7 @@ export default function MenuPage({
             </div>
           )}
 
-          <div className="max-w-4xl mx-auto space-y-7">
+          <div className="max-w-4xl mx-auto space-y-6">
             <div className="text-center border-b border-slate-200 pb-4 space-y-1">
               <div className="text-xs font-semibold uppercase tracking-[0.2em] text-indigo-700">
                 {customerData.outlet_name}
@@ -472,6 +652,94 @@ export default function MenuPage({
               </h2>
               <p className="text-xs text-slate-500">{formatShortDate(customerData.today)}</p>
             </div>
+
+            {/* Table & Optional Name Bar */}
+            <div className="no-print flex flex-wrap items-end gap-3 bg-slate-50 border border-slate-200 rounded-xl p-3">
+              <label className="text-xs font-medium text-slate-700 space-y-1">
+                <span>Table / pickup</span>
+                <select
+                  aria-label="Select table"
+                  value={tableLabel}
+                  onChange={(e) => setTableLabel(e.target.value)}
+                  className="block bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-900"
+                >
+                  {TABLE_OPTIONS.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="text-xs font-medium text-slate-700 space-y-1 flex-1 min-w-[160px]">
+                <span>Your name (optional)</span>
+                <input
+                  value={customerName}
+                  onChange={(e) => setCustomerName(e.target.value)}
+                  placeholder="e.g. Rohan"
+                  maxLength={80}
+                  className="block w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs text-slate-900"
+                />
+              </label>
+              <div className="text-[11px] text-slate-500 pb-1">
+                Select dishes to notify the kitchen &amp; place your order.
+              </div>
+            </div>
+
+            {/* Active Customer Order Tracker */}
+            {activeOrder && (
+              <section className="no-print rounded-2xl border border-indigo-200 bg-indigo-50/60 p-4 space-y-3">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-semibold uppercase tracking-wider text-indigo-700">
+                      Order {activeOrder.order_number} · {activeOrder.table_label}
+                    </div>
+                    <div className="text-sm font-bold text-slate-900">
+                      {activeOrder.status === "cancelled"
+                        ? "Order cancelled"
+                        : activeOrder.status === "billed"
+                          ? `Bill ready — ${activeOrder.billing.invoice_number ?? "Paid"}`
+                          : `Status: ${activeOrder.status.charAt(0).toUpperCase() + activeOrder.status.slice(1)}`}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Button size="sm" variant="secondary" onClick={() => setShowReceipt(true)}>
+                      {activeOrder.status === "billed" ? "View / Print Bill" : "Order summary"}
+                    </Button>
+                    {(activeOrder.status === "billed" || activeOrder.status === "cancelled") && (
+                      <Button size="sm" onClick={startNewOrder}>
+                        New order
+                      </Button>
+                    )}
+                  </div>
+                </div>
+
+                {activeOrder.status !== "cancelled" && (
+                  <div className="grid grid-cols-5 gap-1.5">
+                    {ORDER_STEPS.map((st, idx) => {
+                      const activeIdx = ORDER_STEPS.findIndex((s) => s.id === activeOrder.status);
+                      const done = idx <= activeIdx;
+                      return (
+                        <div key={st.id} className="space-y-1 text-center">
+                          <div className={`h-1.5 rounded-full ${done ? "bg-indigo-600" : "bg-indigo-200"}`} />
+                          <div className={`text-[10px] font-medium ${done ? "text-indigo-900" : "text-slate-400"}`}>
+                            {st.label}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap justify-between gap-2 text-xs text-slate-700 pt-1 border-t border-indigo-200/70">
+                  <span>
+                    {activeOrder.items.map((i) => `${i.qty}× ${i.menu_item_name}`).join(", ")}
+                  </span>
+                  <span className="font-bold tabular-nums">
+                    Total {formatInr(activeOrder.billing.grand_total_inr)}
+                  </span>
+                </div>
+              </section>
+            )}
 
             {/* Highlighted Specials Section at the Top */}
             {customerData.specials.length > 0 && (
@@ -485,36 +753,73 @@ export default function MenuPage({
                   <Badge tone="amber">Limited</Badge>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {customerData.specials.map((sp) => (
-                    <div
-                      key={sp.menu_item_name}
-                      className="bg-white rounded-xl border border-emerald-200 p-3.5 flex items-start justify-between gap-3"
-                    >
-                      <div className="space-y-1 min-w-0">
-                        <div className="flex items-center gap-2">
-                          <VegDot dietaryType={sp.dietary_type} />
-                          <span className="text-sm font-semibold text-slate-900">
-                            {sp.menu_item_name}
-                          </span>
+                  {customerData.specials.map((sp) => {
+                    const qty = cart[sp.menu_item_name] ?? 0;
+                    const isUnavail = sp.availability_status === "unavailable";
+                    return (
+                      <div
+                        key={sp.menu_item_name}
+                        className="bg-white rounded-xl border border-emerald-200 p-3.5 flex items-start justify-between gap-3"
+                      >
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex items-center gap-2">
+                            <VegDot dietaryType={sp.dietary_type} />
+                            <span className="text-sm font-semibold text-slate-900">
+                              {sp.menu_item_name}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Badge tone="success">{sp.label}</Badge>
+                            <Badge tone="amber">Limited</Badge>
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            Valid until {formatShortDate(sp.valid_until)}
+                          </div>
                         </div>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <Badge tone="success">{sp.label}</Badge>
-                          <Badge tone="amber">Limited</Badge>
-                        </div>
-                        <div className="text-[11px] text-slate-500">
-                          Valid until {formatShortDate(sp.valid_until)}
+                        <div className="text-right shrink-0 space-y-1.5 tabular-nums">
+                          <div>
+                            <div className="text-xs text-slate-400 line-through">
+                              {formatInr(sp.original_price_inr)}
+                            </div>
+                            <div className="text-base font-bold text-emerald-700">
+                              {formatInr(sp.new_price_inr)}
+                            </div>
+                          </div>
+                          <div className="no-print">
+                            {qty === 0 ? (
+                              <Button
+                                size="sm"
+                                disabled={isUnavail}
+                                onClick={() => adjustCartQty(sp.menu_item_name, 1)}
+                              >
+                                Add
+                              </Button>
+                            ) : (
+                              <div className="inline-flex items-center border border-indigo-300 rounded-lg bg-indigo-50 text-xs font-semibold">
+                                <button
+                                  type="button"
+                                  aria-label={`Remove one ${sp.menu_item_name}`}
+                                  onClick={() => adjustCartQty(sp.menu_item_name, -1)}
+                                  className="px-2 py-1 text-indigo-800 hover:bg-indigo-100 rounded-l-lg cursor-pointer"
+                                >
+                                  −
+                                </button>
+                                <span className="px-2 text-indigo-950">{qty}</span>
+                                <button
+                                  type="button"
+                                  aria-label={`Add one more ${sp.menu_item_name}`}
+                                  onClick={() => adjustCartQty(sp.menu_item_name, 1)}
+                                  className="px-2 py-1 text-indigo-800 hover:bg-indigo-100 rounded-r-lg cursor-pointer"
+                                >
+                                  +
+                                </button>
+                              </div>
+                            )}
+                          </div>
                         </div>
                       </div>
-                      <div className="text-right shrink-0 tabular-nums">
-                        <div className="text-xs text-slate-400 line-through">
-                          {formatInr(sp.original_price_inr)}
-                        </div>
-                        <div className="text-base font-bold text-emerald-700">
-                          {formatInr(sp.new_price_inr)}
-                        </div>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </section>
             )}
@@ -529,6 +834,7 @@ export default function MenuPage({
                     {cat.dishes.map((dish) => {
                       const offer = dish.offer;
                       const isUnavailable = dish.availability_status === "unavailable";
+                      const qty = cart[dish.menu_item_name] ?? 0;
                       return (
                         <li
                           key={dish.menu_item_name}
@@ -562,21 +868,58 @@ export default function MenuPage({
                             </div>
                           </div>
 
-                          <div className="text-right shrink-0 tabular-nums">
+                          <div className="text-right shrink-0 space-y-1.5 tabular-nums">
                             {offer ? (
-                              <>
+                              <div>
                                 <div className="text-xs text-slate-400 line-through">
                                   {formatInr(offer.original_price_inr)}
                                 </div>
                                 <div className="text-sm font-bold text-emerald-700">
                                   {formatInr(offer.new_price_inr)}
                                 </div>
-                              </>
+                              </div>
                             ) : (
                               <div className="text-sm font-semibold text-slate-900">
                                 {formatInr(dish.regular_price_inr)}
                               </div>
                             )}
+
+                            <div className="no-print">
+                              {qty === 0 ? (
+                                <button
+                                  type="button"
+                                  disabled={isUnavailable}
+                                  onClick={() => adjustCartQty(dish.menu_item_name, 1)}
+                                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition ${
+                                    isUnavailable
+                                      ? "border-slate-200 text-slate-400 cursor-not-allowed"
+                                      : "border-indigo-300 text-indigo-700 bg-white hover:bg-indigo-50 cursor-pointer"
+                                  }`}
+                                >
+                                  {isUnavailable ? "Sold out" : "Add"}
+                                </button>
+                              ) : (
+                                <div className="inline-flex items-center border border-indigo-300 rounded-lg bg-indigo-50 text-xs font-semibold">
+                                  <button
+                                    type="button"
+                                    aria-label={`Remove one ${dish.menu_item_name}`}
+                                    onClick={() => adjustCartQty(dish.menu_item_name, -1)}
+                                    className="px-2 py-0.5 text-indigo-800 hover:bg-indigo-100 rounded-l-lg cursor-pointer"
+                                  >
+                                    −
+                                  </button>
+                                  <span className="px-2 text-indigo-950">{qty}</span>
+                                  <button
+                                    type="button"
+                                    aria-label={`Add one more ${dish.menu_item_name}`}
+                                    onClick={() => adjustCartQty(dish.menu_item_name, 1)}
+                                    className="px-2 py-0.5 text-indigo-800 hover:bg-indigo-100 rounded-r-lg cursor-pointer"
+                                  >
+                                    +
+                                  </button>
+                                </div>
+                              )}
+                            </div>
                           </div>
                         </li>
                       );
@@ -586,6 +929,222 @@ export default function MenuPage({
               ))}
             </div>
           </div>
+
+          {/* Sticky Bottom Cart Bar */}
+          {cartItemCount > 0 && (
+            <div className="no-print fixed bottom-16 lg:bottom-4 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-2xl bg-slate-900 text-white rounded-2xl shadow-xl px-4 py-3 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-xs text-slate-300">
+                  {tableLabel} · {cartItemCount} {cartItemCount === 1 ? "item" : "items"} selected
+                </div>
+                <div className="text-sm font-bold tabular-nums">
+                  Est. {formatInr(cartEstTotalWithGst)}{" "}
+                  <span className="text-[11px] font-normal text-slate-400">incl. 5% GST</span>
+                </div>
+              </div>
+              <Button size="sm" onClick={() => setCartOpen(true)}>
+                Review &amp; place order
+              </Button>
+            </div>
+          )}
+
+          {/* Order Review Drawer */}
+          {cartOpen && (
+            <div
+              className="no-print fixed inset-0 z-50 bg-slate-900/50 flex items-end sm:items-center justify-center p-0 sm:p-4"
+              onClick={() => setCartOpen(false)}
+            >
+              <div
+                className="w-full sm:max-w-md bg-white rounded-t-2xl sm:rounded-2xl p-5 shadow-2xl space-y-4 max-h-[85vh] overflow-y-auto"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+                  <div>
+                    <h3 className="text-base font-bold text-slate-900">Your Order</h3>
+                    <p className="text-xs text-slate-500">
+                      {customerData.outlet_name} · {tableLabel}
+                      {customerName.trim() ? ` · ${customerName.trim()}` : ""}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Close order review"
+                    onClick={() => setCartOpen(false)}
+                    className="w-8 h-8 rounded-lg text-slate-500 hover:bg-slate-100 text-lg leading-none cursor-pointer"
+                  >
+                    ×
+                  </button>
+                </div>
+
+                <ul className="divide-y divide-slate-100">
+                  {cartEntries.map(([name, qty]) => {
+                    const pr = customerPriceMap[name]?.unit ?? 0;
+                    return (
+                      <li key={name} className="py-2.5 flex items-center justify-between gap-2 text-sm">
+                        <div className="min-w-0">
+                          <div className="font-medium text-slate-900 truncate">{name}</div>
+                          <div className="text-xs text-slate-500 tabular-nums">
+                            {formatInr(pr)} each
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-3 shrink-0">
+                          <div className="inline-flex items-center border border-slate-300 rounded-lg text-xs font-semibold">
+                            <button
+                              type="button"
+                              onClick={() => adjustCartQty(name, -1)}
+                              className="px-2 py-1 hover:bg-slate-100 cursor-pointer"
+                            >
+                              −
+                            </button>
+                            <span className="px-2 tabular-nums">{qty}</span>
+                            <button
+                              type="button"
+                              onClick={() => adjustCartQty(name, 1)}
+                              className="px-2 py-1 hover:bg-slate-100 cursor-pointer"
+                            >
+                              +
+                            </button>
+                          </div>
+                          <div className="w-20 text-right font-semibold tabular-nums">
+                            {formatInr(pr * qty)}
+                          </div>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+
+                <div className="bg-slate-50 rounded-xl p-3 space-y-1 text-xs border border-slate-200 tabular-nums">
+                  <div className="flex justify-between text-slate-600">
+                    <span>Estimated subtotal</span>
+                    <span>{formatInr(cartEstSubtotal)}</span>
+                  </div>
+                  <div className="flex justify-between text-slate-600">
+                    <span>GST (2.5% CGST + 2.5% SGST)</span>
+                    <span>{formatInr(cartEstSubtotal * 0.05)}</span>
+                  </div>
+                  <div className="flex justify-between text-sm font-bold text-slate-900 pt-1 border-t border-slate-200">
+                    <span>Estimated total</span>
+                    <span>{formatInr(cartEstTotalWithGst)}</span>
+                  </div>
+                  <p className="text-[10px] text-slate-500 pt-1">
+                    Final prices and taxes are confirmed by the cafe server when you place the order.
+                  </p>
+                </div>
+
+                <div className="flex gap-2">
+                  <Button variant="secondary" className="flex-1" onClick={() => setCartOpen(false)}>
+                    Add more
+                  </Button>
+                  <Button
+                    className="flex-1"
+                    disabled={placingOrder || cartEntries.length === 0}
+                    onClick={() => void handlePlaceOrder()}
+                  >
+                    {placingOrder ? "Placing…" : "Place order"}
+                  </Button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Customer Bill / Order Summary Modal (printable, zero internal data) */}
+          {showReceipt && activeOrder && (
+            <div
+              className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4"
+              onClick={() => setShowReceipt(false)}
+            >
+              <div
+                className="w-full max-w-md bg-white rounded-2xl p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="text-center border-b border-dashed border-slate-300 pb-3 space-y-0.5">
+                  <div className="text-xs font-semibold uppercase tracking-widest text-indigo-700">
+                    {activeOrder.outlet_name}
+                  </div>
+                  <h3 className="text-lg font-bold text-slate-900">
+                    {activeOrder.billing.invoice_number
+                      ? `Tax Invoice ${activeOrder.billing.invoice_number}`
+                      : `Order ${activeOrder.order_number}`}
+                  </h3>
+                  <div className="text-xs text-slate-500">
+                    {activeOrder.table_label}
+                    {activeOrder.customer_name ? ` · ${activeOrder.customer_name}` : ""}
+                  </div>
+                </div>
+
+                <table className="w-full text-xs">
+                  <thead className="border-b border-slate-200 text-slate-500">
+                    <tr>
+                      <th className="py-1 text-left">Item</th>
+                      <th className="py-1 text-center">Qty</th>
+                      <th className="py-1 text-right">Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {activeOrder.items.map((item) => (
+                      <tr key={item.menu_item_name}>
+                        <td className="py-1.5">
+                          <div className="font-medium text-slate-900">{item.menu_item_name}</div>
+                          {item.offer_label && (
+                            <div className="text-[10px] text-emerald-700">{item.offer_label}</div>
+                          )}
+                        </td>
+                        <td className="py-1.5 text-center tabular-nums">{item.qty}</td>
+                        <td className="py-1.5 text-right tabular-nums">{formatInr(item.line_total_inr)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+
+                <div className="border-t border-dashed border-slate-300 pt-2 space-y-1 text-xs tabular-nums">
+                  {activeOrder.billing.discount_inr > 0 && (
+                    <div className="flex justify-between text-emerald-700">
+                      <span>Special savings</span>
+                      <span>−{formatInr(activeOrder.billing.discount_inr)}</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between text-slate-700">
+                    <span>Subtotal</span>
+                    <span>{formatInr(activeOrder.billing.subtotal_inr)}</span>
+                  </div>
+                  <div className="flex justify-between text-slate-600">
+                    <span>CGST ({activeOrder.billing.tax_rate_pct / 2}%)</span>
+                    <span>{formatInr(activeOrder.billing.cgst_inr)}</span>
+                  </div>
+                  <div className="flex justify-between text-slate-600">
+                    <span>SGST ({activeOrder.billing.tax_rate_pct / 2}%)</span>
+                    <span>{formatInr(activeOrder.billing.sgst_inr)}</span>
+                  </div>
+                  <div className="flex justify-between text-sm font-bold text-slate-900 pt-1.5 border-t border-slate-200">
+                    <span>Grand Total</span>
+                    <span>{formatInr(activeOrder.billing.grand_total_inr)}</span>
+                  </div>
+                </div>
+
+                <div className="text-center text-[11px] text-slate-500 border-t border-slate-100 pt-2 space-y-0.5">
+                  <div>
+                    Payment:{" "}
+                    <strong className="uppercase">
+                      {activeOrder.billing.payment_status === "paid"
+                        ? `Paid (${activeOrder.billing.payment_method})`
+                        : "Unpaid"}
+                    </strong>
+                  </div>
+                  <div>{activeOrder.billing.payment_note}</div>
+                </div>
+
+                <div className="no-print flex gap-2">
+                  <Button variant="secondary" className="flex-1" onClick={() => setShowReceipt(false)}>
+                    Close
+                  </Button>
+                  <Button className="flex-1" onClick={handlePrint}>
+                    Print bill
+                  </Button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>
