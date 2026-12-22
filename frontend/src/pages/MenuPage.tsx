@@ -5,6 +5,7 @@ import {
   type CustomerMenuResponse,
   type CustomerOfferLabel,
   type MenuAvailability,
+  type UserRole,
   formatInr,
   formatNum,
   getCafeMenu,
@@ -47,16 +48,21 @@ function AvailabilityBadge({ status }: { status: MenuAvailability["status"] }) {
 export default function MenuPage({
   outletId,
   mode,
+  userRole = "manager",
   refreshTick,
   onNavigate,
+  publicCustomerOnly = false,
 }: {
   outletId: string;
   mode: "synthetic" | "uploaded";
+  userRole?: UserRole;
   refreshTick: number;
   onNavigate: (s: Screen) => void;
+  publicCustomerOnly?: boolean;
 }) {
   const { showToast } = useToast();
-  const [view, setView] = useState<"manager" | "customer">("manager");
+  const canManage = !publicCustomerOnly && (userRole === "owner" || userRole === "manager");
+  const [view, setView] = useState<"manager" | "customer">(publicCustomerOnly ? "customer" : "manager");
   const [managerData, setManagerData] = useState<CafeMenuResponse | null>(null);
   const [customerData, setCustomerData] = useState<CustomerMenuResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -121,7 +127,7 @@ export default function MenuPage({
   async function handleLabelChange(offerId: string, label: CustomerOfferLabel) {
     setUpdatingLabelId(offerId);
     try {
-      await updateOfferCustomerLabel(offerId, label, "Cafe Manager");
+      await updateOfferCustomerLabel(offerId, label);
       showToast(`Offer label updated to "${label}".`);
       const res = await getCafeMenu(outletId, mode);
       setManagerData(res);
@@ -198,26 +204,28 @@ export default function MenuPage({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1 bg-slate-100 border border-slate-200 rounded-lg p-0.5 text-xs">
-            <button
-              type="button"
-              onClick={() => setView("manager")}
-              className={`px-3 py-1.5 rounded-md font-medium cursor-pointer transition ${
-                view === "manager" ? "bg-white text-slate-900 shadow-xs" : "text-slate-600 hover:text-slate-900"
-              }`}
-            >
-              Manager view
-            </button>
-            <button
-              type="button"
-              onClick={() => setView("customer")}
-              className={`px-3 py-1.5 rounded-md font-medium cursor-pointer transition ${
-                view === "customer" ? "bg-white text-slate-900 shadow-xs" : "text-slate-600 hover:text-slate-900"
-              }`}
-            >
-              Customer view
-            </button>
-          </div>
+          {!publicCustomerOnly && (
+            <div className="flex items-center gap-1 bg-slate-100 border border-slate-200 rounded-lg p-0.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setView("manager")}
+                className={`px-3 py-1.5 rounded-md font-medium cursor-pointer transition ${
+                  view === "manager" ? "bg-white text-slate-900 shadow-xs" : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                Manager view
+              </button>
+              <button
+                type="button"
+                onClick={() => setView("customer")}
+                className={`px-3 py-1.5 rounded-md font-medium cursor-pointer transition ${
+                  view === "customer" ? "bg-white text-slate-900 shadow-xs" : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                Customer view
+              </button>
+            </div>
+          )}
 
           {view === "customer" && (
             <>
@@ -361,26 +369,28 @@ export default function MenuPage({
                               </div>
                             </div>
 
-                            <div className="flex flex-wrap items-center gap-2">
-                              <label className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-950">
-                                <span>Customer label:</span>
-                                <select
-                                  aria-label={`Customer label for ${dish.menu_item_name}`}
-                                  value={offer.customer_label}
-                                  disabled={updatingLabelId === offer.offer_id}
-                                  onChange={(e) =>
-                                    void handleLabelChange(offer.offer_id, e.target.value as CustomerOfferLabel)
-                                  }
-                                  className="bg-white border border-emerald-300 rounded-md px-2 py-1 text-xs font-medium text-slate-900"
-                                >
-                                  {CUSTOMER_OFFER_LABELS.map((lbl) => (
-                                    <option key={lbl} value={lbl}>
-                                      {lbl}
-                                    </option>
-                                  ))}
-                                </select>
-                              </label>
-                            </div>
+                            {canManage && (
+                              <div className="flex flex-wrap items-center gap-2">
+                                <label className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-950">
+                                  <span>Customer label:</span>
+                                  <select
+                                    aria-label={`Customer label for ${dish.menu_item_name}`}
+                                    value={offer.customer_label}
+                                    disabled={updatingLabelId === offer.offer_id}
+                                    onChange={(e) =>
+                                      void handleLabelChange(offer.offer_id, e.target.value as CustomerOfferLabel)
+                                    }
+                                    className="bg-white border border-emerald-300 rounded-md px-2 py-1 text-xs font-medium text-slate-900"
+                                  >
+                                    {CUSTOMER_OFFER_LABELS.map((lbl) => (
+                                      <option key={lbl} value={lbl}>
+                                        {lbl}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </label>
+                              </div>
+                            )}
 
                             <div className="rounded bg-white border border-emerald-200 p-2 text-[11px] text-slate-700">
                               {offer.customer_message}

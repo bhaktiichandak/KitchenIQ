@@ -11,6 +11,7 @@ from src.agent.assistant import KitchenIQAssistant, MockOfflineLLMClient
 from src.agent.rag import PolicyChunk, PolicyRetriever, load_policy_chunks
 from src.agent.tools import KitchenIQTools
 from src.api.main import create_app
+from tests.auth_helpers import make_authenticated_client
 from src.io_utils import read_csv_safe
 
 
@@ -91,7 +92,7 @@ def test_assistant_cites_supplier_docs_and_blocks_injection(tmp_path: Path) -> N
     assert pr.injection_blocked is True
 
     # API smoke check
-    client = TestClient(create_app(sqlite_path=tmp_path / "api_a.sqlite", ledger_db_path=tmp_path / "api_l.sqlite"))
+    client = make_authenticated_client(tmp_path, sqlite_path=tmp_path / "api_a.sqlite", ledger_db_path=tmp_path / "api_l.sqlite")
     resp = client.post(
         "/api/assistant/ask",
         json={"question": "What are SUP04 Orange City Cold Chain Foods reliability and payment terms?"},

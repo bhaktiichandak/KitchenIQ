@@ -18,13 +18,24 @@ from pathlib import Path
 from typing import Any, Literal
 
 import pandas as pd
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from src import config
 from src.agent.assistant import KitchenIQAssistant, MockOfflineLLMClient
 from src.agent.tools import ApprovalConflictError, KitchenIQTools
+from src.auth.store import (
+    DEFAULT_AUTH_DB,
+    SESSION_COOKIE_NAME,
+    SESSION_TTL_HOURS,
+    AuthError,
+    AuthStore,
+    AuthUser,
+    RateLimitError,
+    Role,
+    cookie_secure_flag,
+)
 from src.forecasting.expiry_offers import (
     OfferDecisionConflictError,
     compute_expiry_offers,
@@ -68,15 +79,27 @@ LIMITATIONS: list[dict[str, str]] = [
 ]
 
 
+class LoginRequest(BaseModel):
+    username: str = Field(..., min_length=1, max_length=60)
+    password: str = Field(..., min_length=1, max_length=200)
+
+
 class OfferLabelRequest(BaseModel):
     model_config = {"extra": "forbid"}
     label: str = Field(..., min_length=1, max_length=60)
-    actor: str = Field(default="manager", min_length=1, max_length=100)
+    actor: str | None = Field(default=None, max_length=100)
 
 
 class ApprovalRequest(BaseModel):
-    actor: str = Field(..., min_length=1, max_length=120)
+    actor: str | None = Field(default=None, max_length=120)
     reason: str = Field(..., min_length=1, max_length=500)
+
+    @field_validator("actor")
+    @classmethod
+    def _reject_blank_actor(cls, v: str | None) -> str | None:
+        if v is not None and not v.strip():
+            raise ValueError("actor cannot be blank when provided.")
+        return v
 
 
 class AssistantQuestion(BaseModel):
@@ -96,7 +119,7 @@ class LedgerEventRequest(BaseModel):
     qty: float = Field(..., ge=0.0)
     expiry_date: str | None = None
     po_id: str | None = None
-    actor: str = Field(default="manager", min_length=1, max_length=120)
+    actor: str | None = Field(default=None, max_length=120)
     note: str = Field(default="", max_length=300)
 
 
@@ -110,7 +133,7 @@ class LedgerPoRequest(BaseModel):
     unit_price: float = Field(..., ge=0.0)
     expected_arrival_date: str
     status: Literal["draft", "approved", "sent"] = "draft"
-    created_by: str = Field(default="manager", min_length=1, max_length=120)
+    created_by: str | None = Field(default=None, max_length=120)
     note: str = Field(default="", max_length=300)
 
 
@@ -124,7 +147,7 @@ class EmailDraftCreateRequest(BaseModel):
     unit: str = Field(..., min_length=1, max_length=20)
     unit_price: float = Field(..., ge=0.0)
     expected_arrival_date: str
-    created_by: str = Field(default="manager", min_length=1, max_length=120)
+    created_by: str | None = Field(default=None, max_length=120)
     is_demo: bool = False
     note: str = Field(default="", max_length=300)
 
@@ -132,12 +155,12 @@ class EmailDraftCreateRequest(BaseModel):
 class EmailDraftEditRequest(BaseModel):
     subject: str = Field(..., min_length=1, max_length=300)
     body: str = Field(..., min_length=1, max_length=6000)
-    actor: str = Field(..., min_length=1, max_length=120)
+    actor: str | None = Field(default=None, max_length=120)
     reason: str = Field(default="Edited email draft wording", max_length=300)
 
 
 class EmailSendRequest(BaseModel):
-    actor: str = Field(..., min_length=1, max_length=120)
+    actor: str | None = Field(default=None, max_length=120)
     reason: str = Field(default="Triggered test-mode send / dry-run preview", max_length=300)
 
 
@@ -145,7 +168,7 @@ class EmailReceiveRequest(BaseModel):
     delivery_date: str
     expiry_date: str
     received_qty: float | None = Field(default=None, gt=0.0)
-    actor: str = Field(default="manager", min_length=1, max_length=120)
+    actor: str | None = Field(default=None, max_length=120)
     reason: str = Field(default="Delivery received", max_length=300)
 
 
@@ -172,24 +195,31 @@ def _read_json(path: Path) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def create_app(*, sqlite_path: Path | None = None, ledger_db_path: Path | None = None) -> FastAPI:
-    """Create the FastAPI application with injectable SQLite approvals & ledger DBs."""
+def create_app(
+    *,
+    sqlite_path: Path | None = None,
+    ledger_db_path: Path | None = None,
+    auth_db_path: Path | None = None,
+) -> FastAPI:
+    """Create the FastAPI application with injectable SQLite approvals, ledger & auth DBs."""
     db_path = Path(sqlite_path) if sqlite_path is not None else DEFAULT_APPROVALS_DB
     l_path = Path(ledger_db_path) if ledger_db_path is not None else DEFAULT_LEDGER_DB
+    a_path = Path(auth_db_path) if auth_db_path is not None else DEFAULT_AUTH_DB
     tools = KitchenIQTools(sqlite_path=db_path, dataset_version="v3_warmup")
     assistant = KitchenIQAssistant(tools=tools, llm_client=MockOfflineLLMClient())
     ledger = StockLedger(sqlite_path=l_path)
     email_wf = SupplierEmailWorkflow(sqlite_path=l_path)
+    auth_store = AuthStore(sqlite_path=a_path)
 
     app = FastAPI(
         title="KitchenIQ Stage 6 API (v3 / v3_fixed)",
-        version="0.6.0",
-        description="Localhost-only read/governance API over synthetic KitchenIQ v3 / v3_fixed outputs.",
+        version="0.7.0",
+        description="Localhost-only authenticated API over synthetic KitchenIQ v3 / v3_fixed outputs.",
     )
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["http://127.0.0.1:5173", "http://localhost:5173"],
-        allow_credentials=False,
+        allow_credentials=True,
         allow_methods=["GET", "POST", "PUT"],
         allow_headers=["Content-Type"],
     )
@@ -197,6 +227,57 @@ def create_app(*, sqlite_path: Path | None = None, ledger_db_path: Path | None =
     app.state.tools = tools
     app.state.assistant = assistant
     app.state.ledger = ledger
+    app.state.auth_store = auth_store
+
+    def get_current_user(request: Request) -> AuthUser:
+        token = request.cookies.get(SESSION_COOKIE_NAME)
+        user = auth_store.get_user_for_token(token)
+        if user is None:
+            raise HTTPException(status_code=401, detail="Authentication required. Please sign in.")
+        return user
+
+    def require_roles(*roles: Role):
+        def _dep(user: AuthUser = Depends(get_current_user)) -> AuthUser:
+            if user.role not in roles:
+                raise HTTPException(status_code=403, detail="You do not have permission for this action.")
+            return user
+
+        return _dep
+
+    def _check_outlet(user: AuthUser, outlet_id: str) -> None:
+        if not user.can_access_outlet(outlet_id):
+            raise HTTPException(status_code=403, detail=f"You do not have access to outlet {outlet_id}.")
+
+    def _check_draft_outlet(user: AuthUser, draft_id: str) -> dict[str, Any]:
+        try:
+            draft = email_wf.get_draft(draft_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        _check_outlet(user, str(draft["outlet_id"]))
+        return draft
+
+    def _check_offer_outlet(user: AuthUser, offer_id: str) -> tuple[str, str]:
+        parts = offer_id.split("_")
+        oid = parts[2] if len(parts) >= 4 else "UNKNOWN"
+        iid = parts[3] if len(parts) >= 4 else "UNKNOWN"
+        if oid != "UNKNOWN":
+            _check_outlet(user, oid)
+        elif user.role != "owner":
+            raise HTTPException(status_code=403, detail="Invalid offer outlet scope.")
+        return oid, iid
+
+    def _check_csv_outlets(user: AuthUser, csv_text: str) -> None:
+        if user.role == "owner":
+            return
+        import io
+
+        try:
+            df = pd.read_csv(io.StringIO(csv_text), usecols=lambda c: c == "outlet_id")
+        except Exception:
+            return
+        if "outlet_id" in df.columns:
+            for oid in df["outlet_id"].dropna().astype(str).unique():
+                _check_outlet(user, oid)
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:
@@ -207,11 +288,54 @@ def create_app(*, sqlite_path: Path | None = None, ledger_db_path: Path | None =
             "is_historical_backtest": True,
             "backtest_window": "2025-12-01 to 2025-12-28 (Dec 29-31 excluded)",
             "default_policy": "baseline_sS",
-            "approval_mode": "simulated_unauthenticated",
+            "approval_mode": "authenticated_sessions",
         }
 
+    @app.post("/api/auth/login")
+    def auth_login(body: LoginRequest, request: Request, response: Response) -> dict[str, Any]:
+        client_ip = request.client.host if request.client else "127.0.0.1"
+        try:
+            user = auth_store.authenticate(
+                username=body.username,
+                password=body.password,
+                client_ip=client_ip,
+            )
+        except RateLimitError as exc:
+            raise HTTPException(
+                status_code=429,
+                detail=str(exc),
+                headers={"Retry-After": str(exc.retry_after_seconds)},
+            ) from exc
+        except AuthError as exc:
+            raise HTTPException(status_code=401, detail=str(exc)) from exc
+
+        raw_token, expires_at = auth_store.create_session(user_id=user.user_id)
+        response.set_cookie(
+            key=SESSION_COOKIE_NAME,
+            value=raw_token,
+            max_age=SESSION_TTL_HOURS * 3600,
+            httponly=True,
+            samesite="lax",
+            secure=cookie_secure_flag(),
+            path="/",
+        )
+        return {"user": user.to_public_dict(), "expires_at_utc": expires_at}
+
+    @app.post("/api/auth/logout")
+    def auth_logout(request: Request, response: Response) -> dict[str, Any]:
+        auth_store.revoke_session(request.cookies.get(SESSION_COOKIE_NAME))
+        response.delete_cookie(key=SESSION_COOKIE_NAME, path="/", samesite="lax", httponly=True)
+        return {"status": "signed_out"}
+
+    @app.get("/api/auth/me")
+    def auth_me(user: AuthUser = Depends(get_current_user)) -> dict[str, Any]:
+        return {"user": user.to_public_dict()}
+
     @app.get("/api/overview")
-    def overview(dataset: Literal["warmup", "stress"] = "warmup") -> dict[str, Any]:
+    def overview(
+        dataset: Literal["warmup", "stress"] = "warmup",
+        user: AuthUser = Depends(require_roles("owner")),
+    ) -> dict[str, Any]:
         opt = _read_json(config.PROCESSED_DATA_DIR / f"optimization_eval_v3_fixed_{dataset}.json")
         risk_all = _read_json(config.PROCESSED_DATA_DIR / "risk_evaluation_v3.json")
         risk_ds = risk_all[dataset]
@@ -248,8 +372,13 @@ def create_app(*, sqlite_path: Path | None = None, ledger_db_path: Path | None =
         search: str | None = None,
         limit: int = Query(default=50, ge=1, le=1000),
         offset: int = Query(default=0, ge=0),
+        user: AuthUser = Depends(require_roles("owner", "manager")),
     ) -> dict[str, Any]:
+        if outlet_id:
+            _check_outlet(user, outlet_id)
         df = read_csv_safe(config.PROCESSED_DATA_DIR / f"stockout_risk_v3_{dataset}.csv")
+        if user.role != "owner":
+            df = df.loc[df["outlet_id"].astype(str).isin(user.outlets)]
         risk_all = _read_json(config.PROCESSED_DATA_DIR / "risk_evaluation_v3.json")
         facets = {
             "origins": sorted(df["origin"].astype(str).unique().tolist()),
@@ -297,9 +426,14 @@ def create_app(*, sqlite_path: Path | None = None, ledger_db_path: Path | None =
         origin: str | None = None,
         outlet_id: str | None = None,
         search: str | None = None,
+        user: AuthUser = Depends(require_roles("owner", "manager")),
     ) -> dict[str, Any]:
+        if outlet_id:
+            _check_outlet(user, outlet_id)
         summary = _read_json(config.PROCESSED_DATA_DIR / "triage_summary_v3_warmup.json")
         triage_df = read_csv_safe(config.PROCESSED_DATA_DIR / "triage_v3_warmup.csv")
+        if user.role != "owner":
+            triage_df = triage_df.loc[triage_df["outlet_id"].astype(str).isin(user.outlets)]
         esc_df = read_csv_safe(config.PROCESSED_DATA_DIR / "triage_escalation_v3_warmup.csv")
         other_df = read_csv_safe(config.PROCESSED_DATA_DIR / "triage_other_review_v3_warmup.csv")
 
@@ -370,9 +504,14 @@ def create_app(*, sqlite_path: Path | None = None, ledger_db_path: Path | None =
         status: str | None = None,
         limit: int = Query(default=50, ge=1, le=500),
         offset: int = Query(default=0, ge=0),
+        user: AuthUser = Depends(require_roles("owner", "manager")),
     ) -> dict[str, Any]:
+        if outlet_id:
+            _check_outlet(user, outlet_id)
         payload = tools.get_recommendations(policy=policy, top_n=None)
         all_rows = payload["rows"]
+        if user.role != "owner":
+            all_rows = [r for r in all_rows if user.can_access_outlet(str(r["outlet_id"]))]
         facets = {
             "origins": sorted({str(r["origin"]) for r in all_rows}),
             "outlets": sorted({str(r["outlet_id"]) for r in all_rows}),
@@ -416,7 +555,7 @@ def create_app(*, sqlite_path: Path | None = None, ledger_db_path: Path | None =
             "policy_label": payload["policy_label"],
             "dataset_version": payload["dataset_version"],
             "scope_note": payload["scope_note"],
-            "auth_warning": "Simulated approval only — typed name is NOT authenticated. No real order is executed.",
+            "auth_warning": "Decisions are recorded under your signed-in account. No real order is executed.",
             "disclaimer": payload["disclaimer"],
             "status_counts_all": status_counts,
             "facets": facets,
@@ -427,11 +566,15 @@ def create_app(*, sqlite_path: Path | None = None, ledger_db_path: Path | None =
         }
 
     @app.post("/api/recommendations/{rec_id}/approve")
-    def approve_rec(rec_id: str, body: ApprovalRequest) -> dict[str, Any]:
+    def approve_rec(
+        rec_id: str,
+        body: ApprovalRequest,
+        user: AuthUser = Depends(require_roles("owner")),
+    ) -> dict[str, Any]:
         try:
             return tools.approve_recommendation(
                 rec_id,
-                actor=body.actor,
+                actor=user.username,
                 reason=body.reason,
                 actor_type="human",
             )
@@ -445,11 +588,15 @@ def create_app(*, sqlite_path: Path | None = None, ledger_db_path: Path | None =
             raise HTTPException(status_code=403, detail=str(exc)) from exc
 
     @app.post("/api/recommendations/{rec_id}/reject")
-    def reject_rec(rec_id: str, body: ApprovalRequest) -> dict[str, Any]:
+    def reject_rec(
+        rec_id: str,
+        body: ApprovalRequest,
+        user: AuthUser = Depends(require_roles("owner")),
+    ) -> dict[str, Any]:
         try:
             return tools.reject_recommendation(
                 rec_id,
-                actor=body.actor,
+                actor=user.username,
                 reason=body.reason,
                 actor_type="human",
             )
@@ -463,10 +610,13 @@ def create_app(*, sqlite_path: Path | None = None, ledger_db_path: Path | None =
             raise HTTPException(status_code=403, detail=str(exc)) from exc
 
     @app.get("/api/audit-log")
-    def audit_log(rec_id: str | None = None) -> dict[str, Any]:
+    def audit_log(
+        rec_id: str | None = None,
+        user: AuthUser = Depends(require_roles("owner", "manager")),
+    ) -> dict[str, Any]:
         rows = tools.get_audit_log(rec_id=rec_id)
         return {
-            "auth_warning": "Simulated approval only — typed name is NOT authenticated.",
+            "auth_warning": "Decisions are recorded under authenticated accounts.",
             "count": len(rows),
             "rows": rows,
         }
@@ -475,8 +625,10 @@ def create_app(*, sqlite_path: Path | None = None, ledger_db_path: Path | None =
     def cafe_live(
         outlet_id: str = "OUT01",
         mode: Literal["synthetic", "uploaded"] = "synthetic",
+        user: AuthUser = Depends(get_current_user),
     ) -> dict[str, Any]:
         """Serve today + next 7 days live forecast for one cafe outlet (synthetic & uploaded strictly separate)."""
+        _check_outlet(user, outlet_id)
         src_dir = EXTENDED_SYNTH_DIR if mode == "synthetic" else EXTENDED_UPLOADED_DIR
         fc_path = src_dir / "live_forecast_today.csv"
         meta_path = src_dir / "live_forecast_metadata.json"
@@ -597,7 +749,11 @@ def create_app(*, sqlite_path: Path | None = None, ledger_db_path: Path | None =
         }
 
     @app.post("/api/cafe/upload-sales")
-    def upload_sales(body: CsvUploadRequest) -> dict[str, Any]:
+    def upload_sales(
+        body: CsvUploadRequest,
+        user: AuthUser = Depends(require_roles("owner", "manager")),
+    ) -> dict[str, Any]:
+        _check_csv_outlets(user, body.csv_text)
         try:
             res = validate_and_save_sales_csv(body.csv_text)
             # Auto-deplete ledger idempotently (ONLY ONCE per date/outlet!)
@@ -611,14 +767,21 @@ def create_app(*, sqlite_path: Path | None = None, ledger_db_path: Path | None =
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/cafe/upload-stock")
-    def upload_stock(body: CsvUploadRequest) -> dict[str, Any]:
+    def upload_stock(
+        body: CsvUploadRequest,
+        user: AuthUser = Depends(require_roles("owner", "manager")),
+    ) -> dict[str, Any]:
+        _check_csv_outlets(user, body.csv_text)
         try:
             return validate_and_save_stock_csv(body.csv_text)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/cafe/upload-calendar")
-    def upload_calendar(body: CsvUploadRequest) -> dict[str, Any]:
+    def upload_calendar(
+        body: CsvUploadRequest,
+        user: AuthUser = Depends(require_roles("owner", "manager")),
+    ) -> dict[str, Any]:
         try:
             return validate_and_save_calendar_csv(body.csv_text)
         except ValueError as exc:
@@ -628,7 +791,9 @@ def create_app(*, sqlite_path: Path | None = None, ledger_db_path: Path | None =
     def get_expiry_offers(
         outlet_id: str = "OUT01",
         mode: Literal["synthetic", "uploaded"] = "synthetic",
+        user: AuthUser = Depends(get_current_user),
     ) -> dict[str, Any]:
+        _check_outlet(user, outlet_id)
         try:
             # Shared source of truth: read from live FEFO ledger if populated for this outlet!
             if ledger.has_stock_data(outlet_id):
@@ -652,8 +817,10 @@ def create_app(*, sqlite_path: Path | None = None, ledger_db_path: Path | None =
     def get_cafe_menu(
         outlet_id: str = "OUT01",
         mode: Literal["synthetic", "uploaded"] = "synthetic",
+        user: AuthUser = Depends(get_current_user),
     ) -> dict[str, Any]:
         """Serve read-only Manager Menu with latest prices, ledger availability, approved-only expiry offers & 'With offer' assumption."""
+        _check_outlet(user, outlet_id)
         return _build_menu_for_outlet(outlet_id=outlet_id, mode=mode)
 
     @app.get("/api/customer/menu")
@@ -721,7 +888,9 @@ def create_app(*, sqlite_path: Path | None = None, ledger_db_path: Path | None =
     def get_ledger(
         outlet_id: str = "OUT01",
         reconcile_ingredient_id: str = "ING017",
+        user: AuthUser = Depends(get_current_user),
     ) -> dict[str, Any]:
+        _check_outlet(user, outlet_id)
         has_data = ledger.has_stock_data(outlet_id)
         reconciliation = None
         if has_data:
@@ -746,7 +915,13 @@ def create_app(*, sqlite_path: Path | None = None, ledger_db_path: Path | None =
         }
 
     @app.post("/api/ledger/event")
-    def post_ledger_event(body: LedgerEventRequest) -> dict[str, Any]:
+    def post_ledger_event(
+        body: LedgerEventRequest,
+        user: AuthUser = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        _check_outlet(user, body.outlet_id)
+        if body.event_type == "opening_count" and user.role == "staff":
+            raise HTTPException(status_code=403, detail="Only managers or owners can record opening counts.")
         try:
             if body.event_type in ("opening_count", "delivery"):
                 if not body.expiry_date:
@@ -759,7 +934,7 @@ def create_app(*, sqlite_path: Path | None = None, ledger_db_path: Path | None =
                     qty=body.qty,
                     expiry_date=body.expiry_date,
                     po_id=body.po_id,
-                    actor=body.actor,
+                    actor=user.username,
                     note=body.note,
                 )
             if body.event_type == "waste":
@@ -768,7 +943,7 @@ def create_app(*, sqlite_path: Path | None = None, ledger_db_path: Path | None =
                     outlet_id=body.outlet_id,
                     ingredient_id=body.ingredient_id,
                     qty=body.qty,
-                    actor=body.actor,
+                    actor=user.username,
                     note=body.note,
                 )
             return ledger.record_physical_count_correction(
@@ -777,20 +952,27 @@ def create_app(*, sqlite_path: Path | None = None, ledger_db_path: Path | None =
                 ingredient_id=body.ingredient_id,
                 counted_qty=body.qty,
                 expiry_date=body.expiry_date,
-                actor=body.actor,
+                actor=user.username,
                 note=body.note,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/ledger/seed-demo")
-    def post_seed_demo_ledger(outlet_id: str = "OUT01") -> dict[str, Any]:
+    def post_seed_demo_ledger(
+        outlet_id: str = "OUT01",
+        user: AuthUser = Depends(require_roles("owner")),
+    ) -> dict[str, Any]:
         if ledger.has_stock_data(outlet_id):
             return {"status": "already_seeded", "outlet_id": outlet_id, "message": "Ledger already has batches for this outlet."}
         return seed_demo_opening_count(ledger, outlet_id=outlet_id)
 
     @app.post("/api/ledger/po-pipeline")
-    def post_ledger_po(body: LedgerPoRequest) -> dict[str, Any]:
+    def post_ledger_po(
+        body: LedgerPoRequest,
+        user: AuthUser = Depends(require_roles("owner", "manager")),
+    ) -> dict[str, Any]:
+        _check_outlet(user, body.outlet_id)
         try:
             return ledger.add_po_to_pipeline(
                 po_id=body.po_id,
@@ -802,7 +984,7 @@ def create_app(*, sqlite_path: Path | None = None, ledger_db_path: Path | None =
                 unit_price=body.unit_price,
                 expected_arrival_date=body.expected_arrival_date,
                 status=body.status,
-                created_by=body.created_by,
+                created_by=user.username,
                 note=body.note,
             )
         except Exception as exc:
@@ -812,7 +994,9 @@ def create_app(*, sqlite_path: Path | None = None, ledger_db_path: Path | None =
     def get_cafe_actions(
         outlet_id: str = "OUT01",
         mode: Literal["synthetic", "uploaded"] = "synthetic",
+        user: AuthUser = Depends(get_current_user),
     ) -> dict[str, Any]:
+        _check_outlet(user, outlet_id)
         return compute_shortage_risk_and_actions(
             outlet_id=outlet_id,
             ledger=ledger,
@@ -821,17 +1005,29 @@ def create_app(*, sqlite_path: Path | None = None, ledger_db_path: Path | None =
         )
 
     @app.get("/api/emails")
-    def get_emails(outlet_id: str | None = None) -> dict[str, Any]:
+    def get_emails(
+        outlet_id: str | None = None,
+        user: AuthUser = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        if outlet_id:
+            _check_outlet(user, outlet_id)
+        drafts = email_wf.list_drafts(outlet_id)
+        if user.role != "owner":
+            drafts = [d for d in drafts if user.can_access_outlet(str(d["outlet_id"]))]
         return {
             "smtp_status": get_smtp_status(),
             "dry_run_notice": DRY_RUN_NOTICE,
             "supplier_replies_notice": SUPPLIER_REPLIES_NOTICE,
-            "drafts": email_wf.list_drafts(outlet_id),
+            "drafts": drafts,
             "audit_log": email_wf.list_audit_log(limit=80),
         }
 
     @app.post("/api/emails/draft")
-    def create_email_draft(body: EmailDraftCreateRequest) -> dict[str, Any]:
+    def create_email_draft(
+        body: EmailDraftCreateRequest,
+        user: AuthUser = Depends(require_roles("owner", "manager")),
+    ) -> dict[str, Any]:
+        _check_outlet(user, body.outlet_id)
         try:
             return email_wf.create_draft_from_action(
                 outlet_id=body.outlet_id,
@@ -843,7 +1039,7 @@ def create_app(*, sqlite_path: Path | None = None, ledger_db_path: Path | None =
                 unit=body.unit,
                 unit_price=body.unit_price,
                 expected_arrival_date=body.expected_arrival_date,
-                created_by=body.created_by,
+                created_by=user.username,
                 is_demo=body.is_demo,
                 note=body.note,
             )
@@ -853,13 +1049,18 @@ def create_app(*, sqlite_path: Path | None = None, ledger_db_path: Path | None =
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.put("/api/emails/{draft_id}")
-    def edit_email_draft(draft_id: str, body: EmailDraftEditRequest) -> dict[str, Any]:
+    def edit_email_draft(
+        draft_id: str,
+        body: EmailDraftEditRequest,
+        user: AuthUser = Depends(require_roles("owner", "manager")),
+    ) -> dict[str, Any]:
+        _check_draft_outlet(user, draft_id)
         try:
             return email_wf.edit_draft(
                 draft_id=draft_id,
                 subject=body.subject,
                 body=body.body,
-                actor=body.actor,
+                actor=user.username,
                 reason=body.reason,
             )
         except KeyError as exc:
@@ -870,12 +1071,17 @@ def create_app(*, sqlite_path: Path | None = None, ledger_db_path: Path | None =
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/emails/{draft_id}/approve")
-    def approve_email_draft(draft_id: str, body: ApprovalRequest) -> dict[str, Any]:
+    def approve_email_draft(
+        draft_id: str,
+        body: ApprovalRequest,
+        user: AuthUser = Depends(require_roles("owner", "manager")),
+    ) -> dict[str, Any]:
+        _check_draft_outlet(user, draft_id)
         try:
             return email_wf.decide_draft(
                 draft_id=draft_id,
                 decision="approved",
-                actor=body.actor,
+                actor=user.username,
                 reason=body.reason,
                 actor_type="human",
             )
@@ -889,12 +1095,17 @@ def create_app(*, sqlite_path: Path | None = None, ledger_db_path: Path | None =
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/emails/{draft_id}/reject")
-    def reject_email_draft(draft_id: str, body: ApprovalRequest) -> dict[str, Any]:
+    def reject_email_draft(
+        draft_id: str,
+        body: ApprovalRequest,
+        user: AuthUser = Depends(require_roles("owner", "manager")),
+    ) -> dict[str, Any]:
+        _check_draft_outlet(user, draft_id)
         try:
             return email_wf.decide_draft(
                 draft_id=draft_id,
                 decision="rejected",
-                actor=body.actor,
+                actor=user.username,
                 reason=body.reason,
                 actor_type="human",
             )
@@ -908,11 +1119,16 @@ def create_app(*, sqlite_path: Path | None = None, ledger_db_path: Path | None =
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/emails/{draft_id}/send")
-    def send_email_draft(draft_id: str, body: EmailSendRequest) -> dict[str, Any]:
+    def send_email_draft(
+        draft_id: str,
+        body: EmailSendRequest,
+        user: AuthUser = Depends(require_roles("owner", "manager")),
+    ) -> dict[str, Any]:
+        _check_draft_outlet(user, draft_id)
         try:
             return email_wf.send_draft(
                 draft_id=draft_id,
-                actor=body.actor,
+                actor=user.username,
                 reason=body.reason,
             )
         except KeyError as exc:
@@ -925,14 +1141,19 @@ def create_app(*, sqlite_path: Path | None = None, ledger_db_path: Path | None =
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/emails/{draft_id}/receive")
-    def receive_email_po(draft_id: str, body: EmailReceiveRequest) -> dict[str, Any]:
+    def receive_email_po(
+        draft_id: str,
+        body: EmailReceiveRequest,
+        user: AuthUser = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        _check_draft_outlet(user, draft_id)
         try:
             return email_wf.mark_po_received(
                 draft_id=draft_id,
                 delivery_date=body.delivery_date,
                 expiry_date=body.expiry_date,
                 received_qty=body.received_qty,
-                actor=body.actor,
+                actor=user.username,
                 reason=body.reason,
             )
         except KeyError as exc:
@@ -947,7 +1168,9 @@ def create_app(*, sqlite_path: Path | None = None, ledger_db_path: Path | None =
         outlet_id: str = "OUT01",
         menu_item_id: str | None = None,
         mode: Literal["synthetic", "uploaded"] = "synthetic",
+        user: AuthUser = Depends(get_current_user),
     ) -> dict[str, Any]:
+        _check_outlet(user, outlet_id)
         try:
             return explain_today_forecast(
                 outlet_id=outlet_id,
@@ -958,7 +1181,11 @@ def create_app(*, sqlite_path: Path | None = None, ledger_db_path: Path | None =
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/cafe/qa")
-    def post_cafe_qa(body: ManagerQaRequest) -> dict[str, Any]:
+    def post_cafe_qa(
+        body: ManagerQaRequest,
+        user: AuthUser = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        _check_outlet(user, body.outlet_id)
         try:
             return answer_manager_qa(
                 body.question,
@@ -969,29 +1196,36 @@ def create_app(*, sqlite_path: Path | None = None, ledger_db_path: Path | None =
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.put("/api/cafe/expiry-offers/{offer_id}/label")
-    def update_offer_label(offer_id: str, body: OfferLabelRequest) -> dict[str, Any]:
+    def update_offer_label(
+        offer_id: str,
+        body: OfferLabelRequest,
+        user: AuthUser = Depends(require_roles("owner", "manager")),
+    ) -> dict[str, Any]:
+        _check_offer_outlet(user, offer_id)
         try:
             return set_offer_customer_label(
                 offer_id=offer_id,
                 label=body.label,
-                actor=body.actor,
+                actor=user.username,
                 sqlite_path=db_path,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/cafe/expiry-offers/{offer_id}/approve")
-    def approve_expiry_offer(offer_id: str, body: ApprovalRequest) -> dict[str, Any]:
-        parts = offer_id.split("_")
-        oid = parts[2] if len(parts) >= 4 else "UNKNOWN"
-        iid = parts[3] if len(parts) >= 4 else "UNKNOWN"
+    def approve_expiry_offer(
+        offer_id: str,
+        body: ApprovalRequest,
+        user: AuthUser = Depends(require_roles("owner", "manager")),
+    ) -> dict[str, Any]:
+        oid, iid = _check_offer_outlet(user, offer_id)
         try:
             return record_offer_decision(
                 offer_id=offer_id,
                 outlet_id=oid,
                 ingredient_id=iid,
                 decision="approved",
-                actor=body.actor,
+                actor=user.username,
                 reason=body.reason,
                 sqlite_path=db_path,
             )
@@ -1001,17 +1235,19 @@ def create_app(*, sqlite_path: Path | None = None, ledger_db_path: Path | None =
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/cafe/expiry-offers/{offer_id}/reject")
-    def reject_expiry_offer(offer_id: str, body: ApprovalRequest) -> dict[str, Any]:
-        parts = offer_id.split("_")
-        oid = parts[2] if len(parts) >= 4 else "UNKNOWN"
-        iid = parts[3] if len(parts) >= 4 else "UNKNOWN"
+    def reject_expiry_offer(
+        offer_id: str,
+        body: ApprovalRequest,
+        user: AuthUser = Depends(require_roles("owner", "manager")),
+    ) -> dict[str, Any]:
+        oid, iid = _check_offer_outlet(user, offer_id)
         try:
             return record_offer_decision(
                 offer_id=offer_id,
                 outlet_id=oid,
                 ingredient_id=iid,
                 decision="rejected",
-                actor=body.actor,
+                actor=user.username,
                 reason=body.reason,
                 sqlite_path=db_path,
             )
@@ -1021,11 +1257,14 @@ def create_app(*, sqlite_path: Path | None = None, ledger_db_path: Path | None =
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/assistant/ask")
-    def _dummy_health_guard() -> None:  # pragma: no cover
+    def _dummy_health_guard(user: AuthUser = Depends(get_current_user)) -> None:  # pragma: no cover
         raise HTTPException(status_code=405, detail="Use POST /api/assistant/ask")
 
     @app.post("/api/assistant/ask")
-    def ask_assistant(body: AssistantQuestion) -> dict[str, Any]:
+    def ask_assistant(
+        body: AssistantQuestion,
+        user: AuthUser = Depends(get_current_user),
+    ) -> dict[str, Any]:
         resp = assistant.answer(body.question)
         return {
             "answer": resp.answer,

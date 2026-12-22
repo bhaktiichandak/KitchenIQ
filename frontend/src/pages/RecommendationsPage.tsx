@@ -3,6 +3,7 @@ import {
   type AuditEntry,
   type RecommendationRow,
   type RecommendationsResponse,
+  type UserRole,
   formatInr,
   formatNum,
   getAuditLog,
@@ -16,7 +17,8 @@ import { EmptyState } from "../components/ui/EmptyState";
 import { useToast } from "../components/ui/Toast";
 import { formatShortDate, friendlyError, orderStatusLabel, policyLabel } from "../lib/labels";
 
-export default function RecommendationsPage() {
+export default function RecommendationsPage({ userRole = "owner" }: { userRole?: UserRole }) {
+  const isOwner = userRole === "owner";
   const { showToast } = useToast();
   const [policy, setPolicy] = useState<"baseline_sS" | "proposed_heuristic">("baseline_sS");
   const [origin, setOrigin] = useState("");
@@ -30,7 +32,6 @@ export default function RecommendationsPage() {
   const [error, setError] = useState<string | null>(null);
 
   const [activeRec, setActiveRec] = useState<{ rec: RecommendationRow; action: "approve" | "reject" } | null>(null);
-  const [actor, setActor] = useState("Cafe Manager");
   const [reason, setReason] = useState("Reviewed in Dec 2025 replay");
   const [submitting, setSubmitting] = useState(false);
 
@@ -60,7 +61,7 @@ export default function RecommendationsPage() {
     if (!activeRec) return;
     setSubmitting(true);
     try {
-      await submitDecision(activeRec.rec.id, activeRec.action, actor.trim() || "Cafe Manager", reason.trim());
+      await submitDecision(activeRec.rec.id, activeRec.action, reason.trim());
       showToast(
         activeRec.action === "approve"
           ? `Recorded approval for ${activeRec.rec.ingredient_name}.`
@@ -138,16 +139,10 @@ export default function RecommendationsPage() {
           <div className="text-sm font-semibold text-slate-900">
             {activeRec.action === "approve" ? "Approve" : "Reject"}: {activeRec.rec.outlet_id} · {activeRec.rec.ingredient_name}
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-            <label className="block">
-              <span className="font-medium text-slate-700">Your name</span>
-              <input required value={actor} onChange={(e) => setActor(e.target.value)} className="mt-1 w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm" />
-            </label>
-            <label className="block">
-              <span className="font-medium text-slate-700">Reason</span>
-              <input required value={reason} onChange={(e) => setReason(e.target.value)} className="mt-1 w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm" />
-            </label>
-          </div>
+          <label className="block text-xs">
+            <span className="font-medium text-slate-700">Reason (recorded under your signed-in account)</span>
+            <input required value={reason} onChange={(e) => setReason(e.target.value)} className="mt-1 w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm" />
+          </label>
           <div className="flex gap-2">
             <Button type="submit" variant={activeRec.action === "approve" ? "success" : "danger"} disabled={submitting}>
               {submitting ? "Saving…" : `Confirm ${activeRec.action}`}
@@ -189,24 +184,28 @@ export default function RecommendationsPage() {
                   <td className="px-3 py-2.5 text-right tabular-nums whitespace-nowrap">{formatInr(r.cost_inr)}</td>
                   <td className="px-3 py-2.5"><Badge tone={st.tone}>{st.label}</Badge></td>
                   <td className="px-3 py-2.5 whitespace-nowrap text-right">
-                    <div className="inline-flex gap-1.5">
-                      <Button
-                        size="sm"
-                        variant="success"
-                        disabled={disabled || Boolean(r.conflict_approved_by)}
-                        onClick={() => setActiveRec({ rec: r, action: "approve" })}
-                      >
-                        Approve
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="danger"
-                        disabled={disabled}
-                        onClick={() => setActiveRec({ rec: r, action: "reject" })}
-                      >
-                        Reject
-                      </Button>
-                    </div>
+                    {isOwner ? (
+                      <div className="inline-flex gap-1.5">
+                        <Button
+                          size="sm"
+                          variant="success"
+                          disabled={disabled || Boolean(r.conflict_approved_by)}
+                          onClick={() => setActiveRec({ rec: r, action: "approve" })}
+                        >
+                          Approve
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          disabled={disabled}
+                          onClick={() => setActiveRec({ rec: r, action: "reject" })}
+                        >
+                          Reject
+                        </Button>
+                      </div>
+                    ) : (
+                      <span className="text-[11px] text-slate-400">Owner only</span>
+                    )}
                   </td>
                 </tr>
               );

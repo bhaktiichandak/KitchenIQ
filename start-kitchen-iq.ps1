@@ -38,7 +38,20 @@ if (Test-Path $VenvPython) {
 }
 Write-Host "  [OK] Python: $PythonExe" -ForegroundColor Green
 
-# 2. Check Node.js & npm
+# 2. First-run check: ensure an owner account exists (no default passwords!)
+& $PythonExe -m src.auth.cli has-owner
+if ($LASTEXITCODE -ne 0) {
+    Write-Host ""
+    Write-Host "  No owner account found yet. Please create one now:" -ForegroundColor Yellow
+    & $PythonExe -m src.auth.cli create-owner
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "  ERROR: Owner setup was not completed. Exiting." -ForegroundColor Red
+        exit 1
+    }
+}
+Write-Host "  [OK] Owner account configured" -ForegroundColor Green
+
+# 3. Check Node.js & npm
 $NodeCmd = Get-Command node -ErrorAction SilentlyContinue
 if (-not $NodeCmd) {
     Write-Host "  ERROR: Node.js was not found on PATH." -ForegroundColor Red
@@ -69,7 +82,7 @@ if (-not (Test-Path $NodeModules)) {
     }
 }
 
-# 3. Start backend if not already running
+# 4. Start backend if not already running
 if (Test-UrlOk "$BackendUrl/api/health") {
     Write-Host "  [OK] Backend already running at $BackendUrl" -ForegroundColor Green
 } else {
@@ -90,20 +103,6 @@ if (Test-UrlOk "$BackendUrl/api/health") {
         exit 1
     }
     Write-Host "  [OK] Backend is ready" -ForegroundColor Green
-}
-
-# 4. Seed demo stock ledger automatically if empty
-try {
-    $ledger = Invoke-RestMethod -Uri "$BackendUrl/api/ledger?outlet_id=$OutletId" -TimeoutSec 10
-    if (-not $ledger.has_stock_data) {
-        Write-Host "  No stock data found for $OutletId — loading demo data..." -ForegroundColor Yellow
-        Invoke-RestMethod -Method Post -Uri "$BackendUrl/api/ledger/seed-demo?outlet_id=$OutletId" -TimeoutSec 20 | Out-Null
-        Write-Host "  [OK] Demo stock loaded for $OutletId" -ForegroundColor Green
-    } else {
-        Write-Host "  [OK] Stock data already present for $OutletId" -ForegroundColor Green
-    }
-} catch {
-    Write-Host "  WARNING: Could not verify/seed demo stock: $_" -ForegroundColor Yellow
 }
 
 # 5. Start frontend if not already running
@@ -138,5 +137,7 @@ Write-Host ""
 Write-Host "KitchenIQ is running!" -ForegroundColor Green
 Write-Host "  Dashboard : $FrontendUrl"
 Write-Host "  API       : $BackendUrl"
+Write-Host "  Tip       : Sign in as owner and click 'Load demo data' if stock is empty."
+Write-Host "  Add users : .\$PythonExe -m src.auth.cli create-user --username <name> --role manager --outlets OUT01"
 Write-Host "  To stop   : close the two minimized PowerShell server windows."
 Write-Host ""

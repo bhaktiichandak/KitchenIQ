@@ -1,15 +1,21 @@
 import { useCallback, useEffect, useState } from "react";
 import {
+  type AuthUser,
   type DatasetName,
+  getAuthMe,
   getCafeActions,
   getCafeLive,
   getExpiryOffers,
   getLedger,
+  logoutUser,
+  setUnauthorizedHandler,
 } from "./api";
 import { Badge } from "./components/ui/Badge";
+import { Button } from "./components/ui/Button";
 import { InfoTooltip } from "./components/ui/InfoTooltip";
-import { ToastProvider } from "./components/ui/Toast";
+import { ToastProvider, useToast } from "./components/ui/Toast";
 import { DATASET_LABELS, OUTLET_NAMES, TOOLTIPS, formatShortDate } from "./lib/labels";
+import LoginPage from "./pages/LoginPage";
 import TodayPage from "./pages/TodayPage";
 import OrdersPage from "./pages/OrdersPage";
 import StockPage from "./pages/StockPage";
@@ -41,8 +47,8 @@ const PRIMARY_NAV: { id: Screen; label: string; shortLabel: string; icon: string
   { id: "ask", label: "Ask", shortLabel: "Ask", icon: "?" },
 ];
 
-const ADVANCED_NAV: { id: Screen; label: string; sub: string }[] = [
-  { id: "replay-overview", label: "Dec 2025 Replay", sub: "Rule comparison" },
+const ADVANCED_NAV: { id: Screen; label: string; sub: string; ownerOnly?: boolean }[] = [
+  { id: "replay-overview", label: "Dec 2025 Replay", sub: "Rule comparison", ownerOnly: true },
   { id: "replay-risk", label: "Risk Log", sub: "7-day shortage risk" },
   { id: "replay-escalations", label: "Urgent Reviews", sub: "Delayed & escalated" },
   { id: "replay-approvals", label: "Past Approvals", sub: "Replay audit log" },
@@ -50,6 +56,11 @@ const ADVANCED_NAV: { id: Screen; label: string; sub: string }[] = [
 ];
 
 function AppShell() {
+  const { showToast } = useToast();
+  const [authLoading, setAuthLoading] = useState(true);
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [publicMenuMode, setPublicMenuMode] = useState(false);
+
   const [screen, setScreen] = useState<Screen>("today");
   const [outletId, setOutletId] = useState("OUT01");
   const [mode, setMode] = useState<"synthetic" | "uploaded">("synthetic");
@@ -58,21 +69,51 @@ function AppShell() {
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
 
-  // Header metadata + nav badge counts
   const [isSynthetic, setIsSynthetic] = useState(true);
   const [lastSalesDate, setLastSalesDate] = useState<string | null>(null);
   const [uploadedAvailable, setUploadedAvailable] = useState(false);
   const [ordersBadge, setOrdersBadge] = useState(0);
   const [stockBadge, setStockBadge] = useState(0);
 
-  const isAdvanced = ADVANCED_NAV.some((item) => item.id === screen);
-  const showScenarioSwitch = screen === "replay-overview" || screen === "replay-risk";
-
   const triggerRefresh = useCallback(() => {
     setRefreshTick((t) => t + 1);
   }, []);
 
+  // Wire global 401 redirect back to Login
   useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setUser(null);
+      setScreen("today");
+    });
+    return () => setUnauthorizedHandler(null);
+  }, []);
+
+  // Check active session on boot
+  useEffect(() => {
+    let cancelled = false;
+    getAuthMe()
+      .then((res) => {
+        if (!cancelled) {
+          setUser(res.user);
+          if (res.user.outlets.length > 0 && !res.user.outlets.includes(outletId)) {
+            setOutletId(res.user.outlets[0]);
+          }
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setUser(null);
+      })
+      .finally(() => {
+        if (!cancelled) setAuthLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
     let cancelled = false;
     Promise.all([
       getCafeLive(outletId, mode).catch(() => null),
@@ -95,16 +136,89 @@ function AppShell() {
     return () => {
       cancelled = true;
     };
-  }, [outletId, mode, refreshTick]);
+  }, [user, outletId, mode, refreshTick]);
+
+  async function handleSignOut() {
+    try {
+      await logoutUser();
+    } catch {
+      // clear local state regardless
+    }
+    setUser(null);
+    setPublicMenuMode(false);
+    setScreen("today");
+    showToast("Signed out.", "info");
+  }
+
+  function handleLoggedIn(u: AuthUser) {
+    setUser(u);
+    setPublicMenuMode(false);
+    setScreen("today");
+    if (u.outlets.length > 0 && !u.outlets.includes(outletId)) {
+      setOutletId(u.outlets[0]);
+    }
+    triggerRefresh();
+  }
+
+  if (authLoading) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center text-sm text-slate-500">
+        Loading KitchenIQ…
+      </div>
+    );
+  }
+
+  // Public read-only Customer Menu accessible without login
+  if (!user && publicMenuMode) {
+    return (
+      <div className="min-h-screen bg-slate-50">
+        <div className="no-print bg-white border-b border-slate-200 px-4 sm:px-6 py-2.5 flex items-center justify-between gap-2">
+          <span className="text-sm font-semibold text-slate-900">KitchenIQ</span>
+          <Button size="sm" variant="secondary" onClick={() => setPublicMenuMode(false)}>
+            ← Back to sign in
+          </Button>
+        </div>
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 py-5">
+          <MenuPage
+            outletId={outletId}
+            mode={mode}
+            refreshTick={refreshTick}
+            onNavigate={() => undefined}
+            publicCustomerOnly
+          />
+        </div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <LoginPage
+        onLoggedIn={handleLoggedIn}
+        onOpenCustomerMenu={() => setPublicMenuMode(true)}
+      />
+    );
+  }
+
+  const visibleAdvanced = ADVANCED_NAV.filter((item) => {
+    if (user.role === "staff") return false;
+    if (item.ownerOnly && user.role !== "owner") return false;
+    return true;
+  });
+
+  const isAdvanced = visibleAdvanced.some((item) => item.id === screen);
+  const showScenarioSwitch = screen === "replay-overview" || screen === "replay-risk";
 
   function navigate(target: Screen) {
     setScreen(target);
-    if (ADVANCED_NAV.some((a) => a.id === target)) {
+    if (visibleAdvanced.some((a) => a.id === target)) {
       setAdvancedOpen(true);
     }
     setMobileMoreOpen(false);
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
+
+  const allowedOutlets = user.outlets;
 
   return (
     <div className="min-h-screen flex bg-slate-50 text-slate-900">
@@ -112,7 +226,7 @@ function AppShell() {
       <aside className="no-print hidden lg:flex w-60 shrink-0 bg-slate-900 text-slate-100 flex-col sticky top-0 h-screen">
         <div className="px-5 py-5 border-b border-slate-800">
           <div className="text-lg font-semibold tracking-tight text-white">KitchenIQ</div>
-          <div className="text-xs text-slate-400 mt-0.5">Cafe Manager</div>
+          <div className="text-xs text-slate-400 mt-0.5 capitalize">{user.role} workspace</div>
         </div>
 
         <nav aria-label="Main navigation" className="flex-1 p-3 space-y-1 overflow-y-auto">
@@ -149,47 +263,49 @@ function AppShell() {
             );
           })}
 
-          <div className="pt-4 mt-4 border-t border-slate-800">
-            <button
-              type="button"
-              aria-expanded={advancedOpen || isAdvanced}
-              onClick={() => setAdvancedOpen((v) => !v)}
-              className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold uppercase tracking-wider transition cursor-pointer ${
-                isAdvanced ? "text-indigo-300" : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/70"
-              }`}
-            >
-              <span>Advanced</span>
-              <span
-                aria-hidden="true"
-                className={`transition-transform ${advancedOpen || isAdvanced ? "rotate-90" : ""}`}
+          {visibleAdvanced.length > 0 && (
+            <div className="pt-4 mt-4 border-t border-slate-800">
+              <button
+                type="button"
+                aria-expanded={advancedOpen || isAdvanced}
+                onClick={() => setAdvancedOpen((v) => !v)}
+                className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold uppercase tracking-wider transition cursor-pointer ${
+                  isAdvanced ? "text-indigo-300" : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/70"
+                }`}
               >
-                ▸
-              </span>
-            </button>
+                <span>Advanced</span>
+                <span
+                  aria-hidden="true"
+                  className={`transition-transform ${advancedOpen || isAdvanced ? "rotate-90" : ""}`}
+                >
+                  ▸
+                </span>
+              </button>
 
-            {(advancedOpen || isAdvanced) && (
-              <div className="mt-1 space-y-0.5 pl-1">
-                {ADVANCED_NAV.map((item) => {
-                  const active = screen === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => navigate(item.id)}
-                      className={`w-full text-left px-3 py-2 rounded-lg transition cursor-pointer ${
-                        active
-                          ? "bg-slate-800 text-white"
-                          : "text-slate-400 hover:bg-slate-800/60 hover:text-slate-200"
-                      }`}
-                    >
-                      <div className="text-xs font-medium">{item.label}</div>
-                      <div className="text-[10px] text-slate-500">{item.sub}</div>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
+              {(advancedOpen || isAdvanced) && (
+                <div className="mt-1 space-y-0.5 pl-1">
+                  {visibleAdvanced.map((item) => {
+                    const active = screen === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => navigate(item.id)}
+                        className={`w-full text-left px-3 py-2 rounded-lg transition cursor-pointer ${
+                          active
+                            ? "bg-slate-800 text-white"
+                            : "text-slate-400 hover:bg-slate-800/60 hover:text-slate-200"
+                        }`}
+                      >
+                        <div className="text-xs font-medium">{item.label}</div>
+                        <div className="text-[10px] text-slate-500">{item.sub}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
         </nav>
 
         <div className="p-4 border-t border-slate-800 text-[11px] text-slate-400 space-y-1">
@@ -209,9 +325,9 @@ function AppShell() {
                 aria-label="Select cafe outlet"
                 value={outletId}
                 onChange={(e) => setOutletId(e.target.value)}
-                className="bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-800 max-w-[170px] sm:max-w-none truncate focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                className="bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-800 max-w-[150px] sm:max-w-none truncate focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
               >
-                {["OUT01", "OUT02", "OUT03", "OUT04", "OUT05"].map((id) => (
+                {allowedOutlets.map((id) => (
                   <option key={id} value={id}>
                     {OUTLET_NAMES[id] ?? id}
                   </option>
@@ -222,7 +338,7 @@ function AppShell() {
               <div className="flex items-center gap-2 min-w-0">
                 <span className="text-xs font-semibold text-slate-500 hidden sm:inline">Advanced ·</span>
                 <span className="text-xs font-semibold text-slate-800 truncate">
-                  {ADVANCED_NAV.find((a) => a.id === screen)?.label}
+                  {visibleAdvanced.find((a) => a.id === screen)?.label}
                 </span>
               </div>
             )}
@@ -263,9 +379,19 @@ function AppShell() {
             )}
 
             <Badge tone={isSynthetic ? "amber" : "success"}>
-              <span>{isSynthetic ? "Demo data" : "Uploaded data"}</span>
+              <span className="hidden sm:inline">{isSynthetic ? "Demo data" : "Uploaded data"}</span>
+              <span className="sm:hidden">{isSynthetic ? "Demo" : "Live"}</span>
               <InfoTooltip text={TOOLTIPS.demoBadge} label="About demo data" align="right" />
             </Badge>
+
+            <span className="hidden md:inline-flex items-center gap-1.5 text-xs text-slate-600 pl-1 border-l border-slate-200">
+              <span className="font-medium text-slate-900">{user.display_name}</span>
+              <Badge tone="neutral">{user.role}</Badge>
+            </span>
+
+            <Button size="sm" variant="ghost" onClick={() => void handleSignOut()}>
+              Sign out
+            </Button>
           </div>
         </header>
 
@@ -275,6 +401,7 @@ function AppShell() {
             <TodayPage
               outletId={outletId}
               mode={mode}
+              userRole={user.role}
               refreshTick={refreshTick}
               onDataChanged={triggerRefresh}
               onModeChange={setMode}
@@ -285,6 +412,7 @@ function AppShell() {
             <OrdersPage
               outletId={outletId}
               mode={mode}
+              userRole={user.role}
               refreshTick={refreshTick}
               onDataChanged={triggerRefresh}
               onNavigate={navigate}
@@ -294,6 +422,7 @@ function AppShell() {
             <StockPage
               outletId={outletId}
               mode={mode}
+              userRole={user.role}
               refreshTick={refreshTick}
               onDataChanged={triggerRefresh}
               onModeChange={setMode}
@@ -303,6 +432,7 @@ function AppShell() {
             <MenuPage
               outletId={outletId}
               mode={mode}
+              userRole={user.role}
               refreshTick={refreshTick}
               onNavigate={navigate}
             />
@@ -310,22 +440,28 @@ function AppShell() {
           {screen === "ask" && (
             <AssistantPage outletId={outletId} mode={mode} />
           )}
-          {screen === "replay-overview" && (
+          {screen === "replay-overview" && user.role === "owner" && (
             <OverviewPage dataset={dataset} onDatasetChange={setDataset} />
           )}
-          {screen === "replay-risk" && (
+          {screen === "replay-risk" && user.role !== "staff" && (
             <RiskPage dataset={dataset} onDatasetChange={setDataset} />
           )}
-          {screen === "replay-escalations" && <EscalationsPage />}
-          {screen === "replay-approvals" && <RecommendationsPage />}
-          {screen === "model-accuracy" && <ModelAccuracyPage outletId={outletId} mode={mode} />}
+          {screen === "replay-escalations" && user.role !== "staff" && <EscalationsPage />}
+          {screen === "replay-approvals" && user.role !== "staff" && (
+            <RecommendationsPage userRole={user.role} />
+          )}
+          {screen === "model-accuracy" && user.role !== "staff" && (
+            <ModelAccuracyPage outletId={outletId} mode={mode} />
+          )}
         </main>
       </div>
 
       {/* Mobile Bottom Navigation */}
       <nav
         aria-label="Mobile navigation"
-        className="no-print lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white border-t border-slate-200 grid grid-cols-6 shadow-md"
+        className={`no-print lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white border-t border-slate-200 ${
+          visibleAdvanced.length > 0 ? "grid-cols-6" : "grid-cols-5"
+        } grid shadow-md`}
       >
         {PRIMARY_NAV.map((item) => {
           const active = screen === item.id;
@@ -351,22 +487,24 @@ function AppShell() {
             </button>
           );
         })}
-        <button
-          type="button"
-          onClick={() => setMobileMoreOpen(true)}
-          className={`flex flex-col items-center justify-center py-2 min-h-[56px] text-[11px] font-medium cursor-pointer transition ${
-            isAdvanced ? "text-indigo-700" : "text-slate-500"
-          }`}
-        >
-          <span aria-hidden="true" className="text-base leading-none mb-1">
-            ⋯
-          </span>
-          <span>More</span>
-        </button>
+        {visibleAdvanced.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setMobileMoreOpen(true)}
+            className={`flex flex-col items-center justify-center py-2 min-h-[56px] text-[11px] font-medium cursor-pointer transition ${
+              isAdvanced ? "text-indigo-700" : "text-slate-500"
+            }`}
+          >
+            <span aria-hidden="true" className="text-base leading-none mb-1">
+              ⋯
+            </span>
+            <span>More</span>
+          </button>
+        )}
       </nav>
 
       {/* Mobile Advanced Slide-up Sheet */}
-      {mobileMoreOpen && (
+      {mobileMoreOpen && visibleAdvanced.length > 0 && (
         <div
           className="lg:hidden fixed inset-0 z-50 bg-slate-900/50 flex items-end"
           onClick={() => setMobileMoreOpen(false)}
@@ -387,7 +525,7 @@ function AppShell() {
               </button>
             </div>
             <div className="space-y-1">
-              {ADVANCED_NAV.map((item) => {
+              {visibleAdvanced.map((item) => {
                 const active = screen === item.id;
                 return (
                   <button
@@ -408,7 +546,7 @@ function AppShell() {
               })}
             </div>
             <div className="pt-2 border-t border-slate-100 text-[11px] text-slate-500">
-              Data through {formatShortDate(lastSalesDate)} · Local preview · No real orders
+              Signed in as {user.display_name} ({user.role}) · Data through {formatShortDate(lastSalesDate)}
             </div>
           </div>
         </div>

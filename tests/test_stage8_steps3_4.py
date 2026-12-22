@@ -11,6 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from src.api.main import create_app
+from tests.auth_helpers import make_authenticated_client
 from src.forecasting.explain_today import answer_manager_qa, explain_today_forecast
 from src.ledger.seed_demo_ledger import seed_demo_opening_count
 from src.ledger.stock_ledger import StockLedger
@@ -159,7 +160,7 @@ def test_email_test_smtp_sends_once_to_own_address_only(tmp_path: Path, monkeypa
 def test_email_api_and_reject_releases_on_order(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     for k in ("KITCHENIQ_SMTP_HOST", "KITCHENIQ_SMTP_USER", "KITCHENIQ_SMTP_PASS", "KITCHENIQ_TEST_EMAIL_TO"):
         monkeypatch.delenv(k, raising=False)
-    client = TestClient(create_app(sqlite_path=tmp_path / "a.sqlite", ledger_db_path=tmp_path / "l.sqlite"))
+    client = make_authenticated_client(tmp_path, sqlite_path=tmp_path / "a.sqlite", ledger_db_path=tmp_path / "l.sqlite")
     client.post("/api/ledger/seed-demo?outlet_id=OUT01")
 
     r_create = client.post("/api/emails/draft", json={
@@ -217,7 +218,7 @@ def test_manager_qa_treeshap_phrasing_and_customer_refusal(tmp_path: Path) -> No
     assert "Butter Chicken" in qa_dish["answer"]
 
     # API test
-    client = TestClient(create_app(sqlite_path=tmp_path / "a.sqlite", ledger_db_path=tmp_path / "l.sqlite"))
+    client = make_authenticated_client(tmp_path, sqlite_path=tmp_path / "a.sqlite", ledger_db_path=tmp_path / "l.sqlite")
     r = client.post("/api/cafe/qa", json={"question": "Why is today higher or lower than usual?", "outlet_id": "OUT01"})
     assert r.status_code == 200
     assert "because the model weighs these inputs" in r.json()["answer"]

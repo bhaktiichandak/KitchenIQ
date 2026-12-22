@@ -513,5 +513,5 @@ def compute_expiry_offers(
         "expired_excluded": expired_excluded,
         "offer_count": sum(1 for x in offers if x["action_type"] == "offer"),
         "offers": offers,
-        "auth_warning": "Simulated approval only — typed name is NOT authenticated. Nothing is published automatically.",
+        "auth_warning": "Approvals are recorded under your logged-in account. Nothing is published automatically.",
     }

@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from src import config
 from src.api.main import create_app
+from tests.auth_helpers import make_authenticated_client
 from src.io_utils import read_csv_safe
 from src.ledger.seed_demo_ledger import seed_demo_opening_count
 from src.ledger.shortage_risk import compute_shortage_risk_and_actions
@@ -107,7 +108,7 @@ def test_po_pipeline_subtracts_on_order_and_adds_stock_only_on_delivery(tmp_path
 
 
 def test_ledger_api_and_demo_seed_endpoints(tmp_path: Path) -> None:
-    client = TestClient(create_app(sqlite_path=tmp_path / "a.sqlite", ledger_db_path=tmp_path / "l.sqlite"))
+    client = make_authenticated_client(tmp_path, sqlite_path=tmp_path / "a.sqlite", ledger_db_path=tmp_path / "l.sqlite")
     assert client.get("/api/ledger?outlet_id=OUT01").json()["has_stock_data"] is False
     r_seed = client.post("/api/ledger/seed-demo?outlet_id=OUT01")
     assert r_seed.status_code == 200

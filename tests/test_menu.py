@@ -9,6 +9,7 @@ import pandas as pd
 from fastapi.testclient import TestClient
 
 from src.api.main import create_app
+from tests.auth_helpers import create_user_and_login
 from src.forecasting.expiry_offers import record_offer_decision
 from src.forecasting.extend_2026 import EXTENDED_SYNTH_DIR
 from src.forecasting.menu import build_cafe_menu, build_customer_menu
@@ -291,11 +292,21 @@ def test_menu_and_customer_endpoints_plus_failure_cases(tmp_path) -> None:
         note="expired milk",
     )
 
-    app = create_app(sqlite_path=approvals_db, ledger_db_path=ledger_db)
-    client = TestClient(app)
+    app = create_app(
+        sqlite_path=approvals_db,
+        ledger_db_path=ledger_db,
+        auth_db_path=tmp_path / "auth.sqlite",
+    )
+    public_client = TestClient(app)
 
-    # Unknown outlet -> 404
-    assert client.get("/api/customer/menu?outlet_id=OUT99").status_code == 404
+    # Unknown outlet -> 404 (customer menu stays public without login!)
+    assert public_client.get("/api/customer/menu?outlet_id=OUT99").status_code == 404
+
+    # Manager endpoint requires login -> 401 when unauthenticated
+    assert public_client.get("/api/cafe/menu?outlet_id=OUT01").status_code == 401
+
+    client = TestClient(app)
+    create_user_and_login(client, app.state.auth_store, username="owner1", role="owner")
     assert client.get("/api/cafe/menu?outlet_id=OUT99").status_code == 404
 
     # Before approval, customer menu MUST have 0 specials (nothing published automatically!)
@@ -305,7 +316,7 @@ def test_menu_and_customer_endpoints_plus_failure_cases(tmp_path) -> None:
     assert len(cream_offers) >= 1
     offer_id = cream_offers[0]["offer_id"]
 
-    cust_before = client.get("/api/customer/menu?outlet_id=OUT01").json()
+    cust_before = public_client.get("/api/customer/menu?outlet_id=OUT01").json()
     assert cust_before["specials"] == []
 
     # Invalid customer label -> 400
@@ -347,7 +358,7 @@ def test_menu_and_customer_endpoints_plus_failure_cases(tmp_path) -> None:
     )
     assert dup.status_code == 409
 
-    cust_after = client.get("/api/customer/menu?outlet_id=OUT01").json()
+    cust_after = public_client.get("/api/customer/menu?outlet_id=OUT01").json()
     assert len(cust_after["specials"]) == 1
     assert cust_after["specials"][0]["label"] == "Reduce Food Waste"
     assert cust_after["specials"][0]["limited_tag"] is True

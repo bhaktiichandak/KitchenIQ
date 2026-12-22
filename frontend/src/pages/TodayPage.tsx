@@ -16,6 +16,7 @@ import {
   type ExpiryOffersResponse,
   type LedgerResponse,
   type ShortageActionRow,
+  type UserRole,
   createEmailDraft,
   formatInr,
   formatNum,
@@ -45,6 +46,7 @@ import type { Screen } from "../App";
 interface TodayPageProps {
   outletId: string;
   mode: "synthetic" | "uploaded";
+  userRole: UserRole;
   refreshTick: number;
   onDataChanged: () => void;
   onModeChange: (m: "synthetic" | "uploaded") => void;
@@ -59,11 +61,14 @@ type TopAction =
 export default function TodayPage({
   outletId,
   mode,
+  userRole,
   refreshTick,
   onDataChanged,
   onModeChange,
   onNavigate,
 }: TodayPageProps) {
+  const canManage = userRole === "owner" || userRole === "manager";
+  const isOwner = userRole === "owner";
   const { showToast } = useToast();
   const [live, setLive] = useState<CafeLiveResponse | null>(null);
   const [actions, setActions] = useState<CafeActionsResponse | null>(null);
@@ -129,7 +134,6 @@ export default function TodayPage({
         unit: row.unit,
         unit_price: row.unit_price_inr,
         expected_arrival_date: row.expected_arrival_date,
-        created_by: "cafe_manager",
         is_demo: true,
         note: "Drafted from Today's top actions",
       });
@@ -412,10 +416,22 @@ export default function TodayPage({
             title="No stock count loaded yet"
             description="Load sample stock to try ordering, expiring stock offers, and stock tracking right away — or upload your own stock CSV."
             action={
-              <>
-                <Button onClick={handleSeedDemo} disabled={seeding}>
-                  {seeding ? "Loading…" : "Load demo data"}
-                </Button>
+              isOwner ? (
+                <>
+                  <Button onClick={handleSeedDemo} disabled={seeding}>
+                    {seeding ? "Loading…" : "Load demo data"}
+                  </Button>
+                  <label className="inline-flex items-center justify-center px-4 py-2 rounded-lg text-sm font-medium bg-white border border-slate-300 text-slate-800 hover:bg-slate-50 min-h-[44px] sm:min-h-[38px] cursor-pointer">
+                    Upload stock CSV
+                    <input
+                      type="file"
+                      accept=".csv"
+                      className="hidden"
+                      onChange={(e) => handleUpload("stock", e.target.files?.[0] ?? null)}
+                    />
+                  </label>
+                </>
+              ) : canManage ? (
                 <label className="inline-flex items-center justify-center px-4 py-2 rounded-lg text-sm font-medium bg-white border border-slate-300 text-slate-800 hover:bg-slate-50 min-h-[44px] sm:min-h-[38px] cursor-pointer">
                   Upload stock CSV
                   <input
@@ -425,7 +441,7 @@ export default function TodayPage({
                     onChange={(e) => handleUpload("stock", e.target.files?.[0] ?? null)}
                   />
                 </label>
-              </>
+              ) : undefined
             }
           />
         ) : topActions.length === 0 ? (
@@ -466,13 +482,17 @@ export default function TodayPage({
                         {formatShortDate(r.expected_arrival_date)})
                       </p>
                     </div>
-                    <Button
-                      onClick={() => handleDraftOrder(r, item.key)}
-                      disabled={busyKey === item.key}
-                      className="sm:shrink-0 w-full sm:w-auto"
-                    >
-                      {busyKey === item.key ? "Drafting…" : "Draft order email"}
-                    </Button>
+                    {canManage ? (
+                      <Button
+                        onClick={() => handleDraftOrder(r, item.key)}
+                        disabled={busyKey === item.key}
+                        className="sm:shrink-0 w-full sm:w-auto"
+                      >
+                        {busyKey === item.key ? "Drafting…" : "Draft order email"}
+                      </Button>
+                    ) : (
+                      <Badge tone="amber">Manager orders</Badge>
+                    )}
                   </div>
                 );
               }

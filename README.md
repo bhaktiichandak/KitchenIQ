@@ -7,7 +7,7 @@ Older historical backtest replay (`2025-12-01`–`2025-12-28`), policy evaluatio
 > **Key Disclaimers**
 > - **Synthetic data only:** All historical sales (`2024-01-01`–`2025-12-31`), 2026 continuation sales (`2026-01-01`–`2026-12-20`), recipes, costs, demo stock counts, and supplier profiles are synthetic.
 > - **Not real-world validated:** Accuracy metrics, uplift assumptions, and Rupee figures are proof-of-concept simulations — never real-world savings or guaranteed demand.
-> - **Human-in-the-loop & dry-run only:** Nothing is ordered, emailed, or published automatically. Approvals are **simulated and unauthenticated** (typed names stored in local gitignored SQLite files). Supplier replies are **not** read automatically.
+> - **Human-in-the-loop & dry-run only:** Nothing is ordered, emailed, or published automatically. Actions require signing in (`owner` / `manager` / `staff`) with Argon2id-hashed passwords and HttpOnly session cookies, and every write is attributed to the logged-in user. Supplier replies are **not** read automatically.
 > - **100% offline assistant (`mock_offline`):** Step 6 (live LLM wording adapter) was skipped; no LLM API key is required or called.
 
 ---
@@ -44,9 +44,37 @@ Older historical backtest replay (`2025-12-01`–`2025-12-28`), policy evaluatio
 - **Today Active Offers & single-counted shortage checks:** `Today` displays an **`Active offers`** panel plus a non-mutating **`With approved offer — assumption`** card beside the unchanged normal forecast. `src/ledger/shortage_risk.py` adds approved, unexpired, in-stock offer extra ingredient use **once** per `(dish_id, date)` (including partner ingredients).
 - **Customer view (`GET /api/customer/menu`):** Strict read-only public whitelist endpoint (full-screen & printable via `@media print`). Highlights active specials at the top with old price crossed out, new price, valid-until date, and **`Limited`** tag. Zero `"expiry"`, ingredient, cost, stock, uplift, or forecast data appears in the JSON or DOM.
 
+### 1.5 Login, Roles & Account CLI (`src/auth/`)
+- **Three roles:**
+  - **`owner`:** Full access across all 5 outlets (`OUT01–OUT05`), demo seeding, Dec 2025 Replay overview, and historical replay approvals.
+  - **`manager`:** Scoped strictly to assigned outlet(s). Can draft/edit/approve/reject/send PO emails, approve/reject expiry offers, choose customer menu labels, and upload CSVs for their outlet(s).
+  - **`staff`:** Scoped strictly to assigned outlet(s). Can view Today/Orders/Stock/Menu/Ask, record waste/counts/deliveries, and mark approved deliveries received. Blocked (`HTTP 403`) from ordering, approvals, uploads, demo seeding, and replay screens.
+- **Public read-only Customer Menu:** `GET /api/customer/menu` stays accessible without login (via `"View Today's Customer Menu →"` on the Sign in screen).
+- **Security implementation:** `argon2-cffi` (Argon2id) password hashing, opaque SHA-256-hashed session tokens stored in SQLite (`data/simulated/auth_v1.sqlite`, gitignored), `HttpOnly` + `SameSite=Lax` cookies (12h expiry), logout revocation, and SQLite-backed login rate limiting (`5` failed attempts / `15` min per IP+username → `HTTP 429`).
+- **No default passwords — manage accounts in the terminal:**
+  ```powershell
+  # First-run interactive owner setup (also invoked automatically by .\start-kitchen-iq.ps1)
+  .\venv\Scripts\python.exe -m src.auth.cli create-owner
+
+  # Add a manager or staff account scoped to specific outlet(s)
+  .\venv\Scripts\python.exe -m src.auth.cli create-user --username alice --role manager --outlets OUT01,OUT02
+
+  # Reset a password (immediately revokes all active sessions for that user)
+  .\venv\Scripts\python.exe -m src.auth.cli reset-password --username alice
+
+  # List accounts (never prints password hashes)
+  .\venv\Scripts\python.exe -m src.auth.cli list-users
+  ```
+
 ---
 
 ### Screenshots
+
+#### Phase 2 — Sign In (with public Customer Menu link)
+![Sign in screen](reports/ui/24_phase2_login_desktop.png)
+
+#### Phase 2 — Public Customer Menu (accessible without logging in)
+![Public Customer Menu](reports/ui/25_phase2_public_customer_menu.png)
 
 #### Phase 1 — Today (`Active offers` & `With approved offer` assumption)
 ![Today Active offers panel](reports/ui/20_phase1_today_active_offers.png)
@@ -176,7 +204,7 @@ flowchart LR
 - **2026 forecast error vs simple baseline:** On `50` weekly origins in the synthetic `2026` continuation (`43,750` rows), **LightGBM `p50` scored `WAPE = 23.68%` (`MAE = 8.40`, `bias = -1.99`)** vs **`WAPE = 29.43%` (`MAE = 10.44`, `bias = -0.01`)** for **"same weekday last week" (`lag_7`)**. `P10–P90` coverage was **`69.08%`** (Dec 2025 replay: `77.12%`).
 - **Assumed `+30%` sales uplift:** Expiry Offers assume `+30%` extra demand at a fixed `15%` discount (break-even uplift `20.6%–21.0%`), and clear very little surplus (`1.9%–11.0%` across demos), triggering `"Reduce next order or check transfer"`.
 - **Dry-run email & no reply ingestion:** Emails do not send unless SMTP env vars are added in `.env`; test mode sends only to `KITCHENIQ_TEST_EMAIL_TO`; **supplier replies are not read automatically**.
-- **Unauthenticated simulated approvals:** Typed names are **not** authenticated; approvals write only to local SQLite (`approvals_v3.sqlite`, `ledger_v1.sqlite`).
+- **Security limits (LOCAL USE ONLY):** Authentication (`argon2-cffi` + HttpOnly cookies) is designed for local localhost (`127.0.0.1`) use only. **HTTPS** (set `KITCHENIQ_COOKIE_SECURE=1`), proper reverse-proxy hosting, a managed database, centralized rate limiting/CSRF hardening, and real SMTP/identity controls are required before any real-world or internet-facing deployment.
 - **Duplicate guard scope:** Cross-policy conflict blocking (`HTTP 409`) covers **`purchase_order` items only** on the Replay Recommendations screen. In the Stage 8 ledger, duplicate open PO drafts per `(outlet_id, ingredient_id)` also return `HTTP 409`.
 - **Other caveats:** Upstream Dec 2025 backtest forecasts use realized weather (`optimistic`); `recipes.csv` contains standardized assumptions; the Assistant runs 100% offline (`mock_offline`, no live LLM API); `baseline_adapter.py` exposes day-0 orders only (`28` rows), while Stage 4 evaluates rolling 7-day `(s, S)`.
 

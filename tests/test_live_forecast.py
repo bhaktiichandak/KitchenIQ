@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from src import config
 from src.api.main import create_app
+from tests.auth_helpers import make_authenticated_client
 from src.forecasting.features import build_feature_row_batch, load_model_feature_metadata
 from src.forecasting.live_engine import _build_history_demand_dict, load_combined_sales_history, run_live_forecast
 from src.forecasting.weather import fetch_nagpur_weather_forecast
@@ -71,7 +72,7 @@ def test_weather_fallback_labelled_clearly() -> None:
 
 
 def test_api_cafe_live_returns_no_stock_prompt_and_backtest_vs_lag7(tmp_path: Path) -> None:
-    client = TestClient(create_app(sqlite_path=tmp_path / "test_live.sqlite"))
+    client = make_authenticated_client(tmp_path, sqlite_path=tmp_path / "test_live.sqlite")
     r = client.get("/api/cafe/live?outlet_id=OUT01&mode=synthetic")
     assert r.status_code == 200
     body = r.json()

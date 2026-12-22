@@ -3,6 +3,7 @@ import {
   type ExpiryOfferRow,
   type ExpiryOffersResponse,
   type LedgerResponse,
+  type UserRole,
   decideExpiryOffer,
   formatInr,
   formatNum,
@@ -29,6 +30,7 @@ import {
 interface StockPageProps {
   outletId: string;
   mode: "synthetic" | "uploaded";
+  userRole: UserRole;
   refreshTick: number;
   onDataChanged: () => void;
   onModeChange: (m: "synthetic" | "uploaded") => void;
@@ -37,10 +39,13 @@ interface StockPageProps {
 export default function StockPage({
   outletId,
   mode,
+  userRole,
   refreshTick,
   onDataChanged,
   onModeChange,
 }: StockPageProps) {
+  const canManage = userRole === "owner" || userRole === "manager";
+  const isOwner = userRole === "owner";
   const { showToast } = useToast();
   const [ledger, setLedger] = useState<LedgerResponse | null>(null);
   const [expiry, setExpiry] = useState<ExpiryOffersResponse | null>(null);
@@ -68,7 +73,6 @@ export default function StockPage({
 
   // Expiry offer decision
   const [activeOffer, setActiveOffer] = useState<{ row: ExpiryOfferRow; action: "approve" | "reject" } | null>(null);
-  const [offerActor, setOfferActor] = useState("Cafe Manager");
   const [offerReason, setOfferReason] = useState("Reviewed expiring batch");
   const [savingOffer, setSavingOffer] = useState(false);
 
@@ -119,7 +123,6 @@ export default function StockPage({
         qty: Number(qty),
         expiry_date: expiryDate || null,
         note,
-        actor: "Cafe Manager",
       });
       showToast(`${eventTypeLabel(eventType)} saved for ${ingName}.`);
       setQty("");
@@ -141,7 +144,6 @@ export default function StockPage({
       await decideExpiryOffer(
         activeOffer.row.offer_id,
         activeOffer.action,
-        offerActor.trim() || "Cafe Manager",
         offerReason.trim() || "Reviewed in Stock"
       );
       showToast(
@@ -227,12 +229,14 @@ export default function StockPage({
               <Button size="sm" onClick={() => { setShowEventForm((v) => !v); setShowUpload(false); }}>
                 + Update stock
               </Button>
-              <Button size="sm" variant="secondary" onClick={() => { setShowUpload((v) => !v); setShowEventForm(false); }}>
-                Upload CSV
-              </Button>
+              {canManage && (
+                <Button size="sm" variant="secondary" onClick={() => { setShowUpload((v) => !v); setShowEventForm(false); }}>
+                  Upload CSV
+                </Button>
+              )}
             </>
           )}
-          {!ledger.has_stock_data && (
+          {!ledger.has_stock_data && isOwner && (
             <Button onClick={handleSeed} disabled={seeding}>
               {seeding ? "Loading…" : "Load demo data"}
             </Button>
@@ -258,7 +262,7 @@ export default function StockPage({
                 <option value="physical_count_correction">Stock count</option>
                 <option value="delivery">Delivery received</option>
                 <option value="waste">Waste / spoiled</option>
-                <option value="opening_count">Starting count</option>
+                {canManage && <option value="opening_count">Starting count</option>}
               </select>
             </label>
             <label className="block">
@@ -361,14 +365,20 @@ export default function StockPage({
           title="No stock count recorded yet"
           description="Load sample stock to see 3 days of automatic sales usage, low-stock alerts, expiring items, and a pre-expired batch excluded from use."
           action={
-            <>
-              <Button onClick={handleSeed} disabled={seeding}>
-                {seeding ? "Loading…" : "Load demo data"}
-              </Button>
+            isOwner ? (
+              <>
+                <Button onClick={handleSeed} disabled={seeding}>
+                  {seeding ? "Loading…" : "Load demo data"}
+                </Button>
+                <Button variant="secondary" onClick={() => setShowUpload(true)}>
+                  Upload stock CSV
+                </Button>
+              </>
+            ) : canManage ? (
               <Button variant="secondary" onClick={() => setShowUpload(true)}>
                 Upload stock CSV
               </Button>
-            </>
+            ) : undefined
           }
         />
       ) : (
@@ -396,26 +406,15 @@ export default function StockPage({
                   <div className="text-sm font-semibold text-slate-900">
                     {activeOffer.action === "approve" ? "Approve offer" : "Reject offer"}: {activeOffer.row.ingredient_name}
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                    <label className="block">
-                      <span className="font-medium text-slate-700">Your name</span>
-                      <input
-                        required
-                        value={offerActor}
-                        onChange={(e) => setOfferActor(e.target.value)}
-                        className="mt-1 w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                      />
-                    </label>
-                    <label className="block">
-                      <span className="font-medium text-slate-700">Short reason</span>
-                      <input
-                        required
-                        value={offerReason}
-                        onChange={(e) => setOfferReason(e.target.value)}
-                        className="mt-1 w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                      />
-                    </label>
-                  </div>
+                  <label className="block text-xs">
+                    <span className="font-medium text-slate-700">Short reason (recorded under your signed-in account)</span>
+                    <input
+                      required
+                      value={offerReason}
+                      onChange={(e) => setOfferReason(e.target.value)}
+                      className="mt-1 w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                    />
+                  </label>
                   <div className="flex gap-2">
                     <Button
                       type="submit"
@@ -462,22 +461,26 @@ export default function StockPage({
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
                           {o.status === "proposed" ? (
-                            <>
-                              <Button
-                                size="sm"
-                                variant="success"
-                                onClick={() => setActiveOffer({ row: o, action: "approve" })}
-                              >
-                                Approve
-                              </Button>
-                              <Button
-                                size="sm"
-                                variant="danger"
-                                onClick={() => setActiveOffer({ row: o, action: "reject" })}
-                              >
-                                Reject
-                              </Button>
-                            </>
+                            canManage ? (
+                              <>
+                                <Button
+                                  size="sm"
+                                  variant="success"
+                                  onClick={() => setActiveOffer({ row: o, action: "approve" })}
+                                >
+                                  Approve
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="danger"
+                                  onClick={() => setActiveOffer({ row: o, action: "reject" })}
+                                >
+                                  Reject
+                                </Button>
+                              </>
+                            ) : (
+                              <Badge tone="amber">Waiting manager approval</Badge>
+                            )
                           ) : (
                             <Badge tone={o.status === "approved" ? "success" : "danger"}>
                               {o.status === "approved" ? "Approved" : "Rejected"}

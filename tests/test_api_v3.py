@@ -12,11 +12,12 @@ from src import config
 from src.agent.assistant import KitchenIQAssistant, MockOfflineLLMClient
 from src.agent.tools import KitchenIQTools
 from src.api.main import create_app
+from tests.auth_helpers import make_authenticated_client
 
 
 def _make_client(tmp_path: Path) -> TestClient:
     db_path = tmp_path / "test_approvals_v3.sqlite"
-    return TestClient(create_app(sqlite_path=db_path))
+    return make_authenticated_client(tmp_path, sqlite_path=db_path)
 
 
 def test_tools_and_assistant_default_to_v3_warmup(tmp_path: Path) -> None:

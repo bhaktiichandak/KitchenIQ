@@ -4,6 +4,7 @@ import {
   type LedgerResponse,
   type ShortageActionRow,
   type SupplierEmailDraft,
+  type UserRole,
   createEmailDraft,
   decideEmailDraft,
   editEmailDraft,
@@ -35,6 +36,7 @@ type OrderFilter = "all" | "to_draft" | "draft" | "approved" | "sent" | "done";
 interface OrdersPageProps {
   outletId: string;
   mode: "synthetic" | "uploaded";
+  userRole: UserRole;
   refreshTick: number;
   onDataChanged: () => void;
   onNavigate: (s: Screen) => void;
@@ -43,9 +45,12 @@ interface OrdersPageProps {
 export default function OrdersPage({
   outletId,
   mode,
+  userRole,
   refreshTick,
   onDataChanged,
 }: OrdersPageProps) {
+  const canManage = userRole === "owner" || userRole === "manager";
+  const isOwner = userRole === "owner";
   const { showToast } = useToast();
   const [ledger, setLedger] = useState<LedgerResponse | null>(null);
   const [actions, setActions] = useState<CafeActionsResponse | null>(null);
@@ -61,7 +66,6 @@ export default function OrdersPage({
 
   // Approve / reject inline confirmation
   const [deciding, setDeciding] = useState<{ draft: SupplierEmailDraft; action: "approve" | "reject" } | null>(null);
-  const [actorName, setActorName] = useState("Cafe Manager");
   const [reasonText, setReasonText] = useState("Reviewed and confirmed");
 
   // Receive delivery
@@ -122,7 +126,6 @@ export default function OrdersPage({
         unit: row.unit,
         unit_price: row.unit_price_inr,
         expected_arrival_date: row.expected_arrival_date,
-        created_by: actorName || "Cafe Manager",
         is_demo: true,
         note: "Drafted from Orders screen",
       });
@@ -146,7 +149,6 @@ export default function OrdersPage({
       await editEmailDraft(draftId, {
         subject: editSubject,
         body: editBody,
-        actor: actorName || "Cafe Manager",
         reason: "Updated email wording",
       });
       setEditingId(null);
@@ -167,7 +169,6 @@ export default function OrdersPage({
       await decideEmailDraft(
         deciding.draft.draft_id,
         deciding.action,
-        actorName.trim() || "Cafe Manager",
         reasonText.trim() || `${deciding.action === "approve" ? "Approved" : "Rejected"} by manager`
       );
       showToast(
@@ -187,7 +188,7 @@ export default function OrdersPage({
   async function handleSend(draft: SupplierEmailDraft) {
     setBusyKey(`send-${draft.draft_id}`);
     try {
-      const res = await sendEmailDraft(draft.draft_id, actorName || "Cafe Manager", "Preview / send from Orders");
+      const res = await sendEmailDraft(draft.draft_id, "Preview / send from Orders");
       if (Boolean(res.dry_run)) {
         showToast(`Email preview ready for ${draft.supplier_name} — no real email was sent.`, "info");
       } else {
@@ -207,7 +208,6 @@ export default function OrdersPage({
       await receiveEmailPo(draft.draft_id, {
         delivery_date: new Date().toISOString().slice(0, 10),
         expiry_date: recvExpiry,
-        actor: actorName || "Cafe Manager",
         reason: "Delivery received and added to stock",
       });
       setReceivingId(null);
@@ -276,7 +276,7 @@ export default function OrdersPage({
             </Badge>
           </p>
         </div>
-        {!ledger.has_stock_data && (
+        {!ledger.has_stock_data && isOwner && (
           <Button onClick={handleSeed} disabled={seeding}>
             {seeding ? "Loading…" : "Load demo data"}
           </Button>
@@ -287,11 +287,17 @@ export default function OrdersPage({
         <EmptyState
           tone="amber"
           title="Load stock data to see what needs ordering"
-          description="Once stock is loaded, low-stock ingredients will appear here with suggested order quantities and draft emails."
+          description={
+            isOwner
+              ? "Once stock is loaded, low-stock ingredients will appear here with suggested order quantities and draft emails."
+              : "Ask the owner to load opening stock data for this outlet."
+          }
           action={
-            <Button onClick={handleSeed} disabled={seeding}>
-              {seeding ? "Loading…" : "Load demo data"}
-            </Button>
+            isOwner ? (
+              <Button onClick={handleSeed} disabled={seeding}>
+                {seeding ? "Loading…" : "Load demo data"}
+              </Button>
+            ) : undefined
           }
         />
       ) : (
@@ -330,26 +336,15 @@ export default function OrdersPage({
                 {deciding.action === "approve" ? "Approve order" : "Reject order"}: {deciding.draft.ingredient_name} (
                 {formatNum(deciding.draft.quantity)} {deciding.draft.unit} · {formatInr(deciding.draft.total_cost)})
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                <label className="block">
-                  <span className="font-medium text-slate-700">Your name (saved locally)</span>
-                  <input
-                    required
-                    value={actorName}
-                    onChange={(e) => setActorName(e.target.value)}
-                    className="mt-1 w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                  />
-                </label>
-                <label className="block">
-                  <span className="font-medium text-slate-700">Short reason</span>
-                  <input
-                    required
-                    value={reasonText}
-                    onChange={(e) => setReasonText(e.target.value)}
-                    className="mt-1 w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                  />
-                </label>
-              </div>
+              <label className="block text-xs">
+                <span className="font-medium text-slate-700">Short reason (recorded under your signed-in account)</span>
+                <input
+                  required
+                  value={reasonText}
+                  onChange={(e) => setReasonText(e.target.value)}
+                  className="mt-1 w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                />
+              </label>
               <div className="flex flex-wrap gap-2">
                 <Button
                   type="submit"
@@ -398,13 +393,15 @@ export default function OrdersPage({
                           from {row.supplier_name}, arrives {formatShortDate(row.expected_arrival_date)}
                         </p>
                       </div>
-                      <Button
-                        onClick={() => handleDraft(row)}
-                        disabled={busyKey === `draft-${row.ingredient_id}`}
-                        className="sm:shrink-0 w-full sm:w-auto"
-                      >
-                        {busyKey === `draft-${row.ingredient_id}` ? "Drafting…" : "Draft email"}
-                      </Button>
+                      {canManage && (
+                        <Button
+                          onClick={() => handleDraft(row)}
+                          disabled={busyKey === `draft-${row.ingredient_id}`}
+                          className="sm:shrink-0 w-full sm:w-auto"
+                        >
+                          {busyKey === `draft-${row.ingredient_id}` ? "Drafting…" : "Draft email"}
+                        </Button>
+                      )}
                     </div>
                   );
                 })}
@@ -501,7 +498,7 @@ export default function OrdersPage({
                       )}
 
                       <div className="flex flex-wrap items-center gap-2 pt-1">
-                        {d.status === "draft" && !isEditing && (
+                        {d.status === "draft" && !isEditing && canManage && (
                           <>
                             <Button
                               size="sm"
@@ -537,7 +534,7 @@ export default function OrdersPage({
                           </>
                         )}
 
-                        {d.status === "approved" && (
+                        {d.status === "approved" && canManage && (
                           <Button
                             size="sm"
                             onClick={() => handleSend(d)}

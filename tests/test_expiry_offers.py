@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from src.api.main import create_app
+from tests.auth_helpers import make_authenticated_client
 from src.forecasting.expiry_offers import (
     FIXED_OFFER_DISCOUNT_PCT,
     OfferDecisionConflictError,
@@ -136,7 +137,7 @@ def test_offer_decision_conflict_blocked_and_api_works(tmp_path: Path) -> None:
     with pytest.raises(OfferDecisionConflictError):
         record_offer_decision(offer_id="EXPOFF_1_OUT01_ING017_20261222", outlet_id="OUT01", ingredient_id="ING017", decision="rejected", actor="Mgr", reason="changed", sqlite_path=db)
 
-    client = TestClient(create_app(sqlite_path=db))
+    client = make_authenticated_client(tmp_path, sqlite_path=db)
     r_get = client.get("/api/cafe/expiry-offers?outlet_id=OUT01&mode=synthetic")
     assert r_get.status_code == 200
     assert r_get.json()["discount_policy_pct"] == 15.0

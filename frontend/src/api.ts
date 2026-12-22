@@ -224,8 +224,31 @@ export interface AssistantResponse {
   dataset_version: string;
 }
 
+export type UserRole = "owner" | "manager" | "staff";
+
+export interface AuthUser {
+  user_id: number;
+  username: string;
+  display_name: string;
+  role: UserRole;
+  outlets: string[];
+}
+
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+let unauthorizedHandler: (() => void) | null = null;
+export function setUnauthorizedHandler(fn: (() => void) | null) {
+  unauthorizedHandler = fn;
+}
+
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, init);
+  const res = await fetch(url, { credentials: "include", ...init });
   if (!res.ok) {
     let detail = `HTTP ${res.status}`;
     try {
@@ -234,9 +257,28 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
     } catch {
       // keep status text
     }
-    throw new Error(detail);
+    if (res.status === 401 && unauthorizedHandler && !url.startsWith("/api/auth/")) {
+      unauthorizedHandler();
+    }
+    throw new ApiError(res.status, detail);
   }
   return (await res.json()) as T;
+}
+
+export function getAuthMe(): Promise<{ user: AuthUser }> {
+  return fetchJson("/api/auth/me");
+}
+
+export function loginUser(username: string, password: string): Promise<{ user: AuthUser; expires_at_utc: string }> {
+  return fetchJson("/api/auth/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username, password }),
+  });
+}
+
+export function logoutUser(): Promise<{ status: string }> {
+  return fetchJson("/api/auth/logout", { method: "POST" });
 }
 
 export function getOverview(dataset: DatasetName): Promise<OverviewResponse> {
@@ -270,13 +312,12 @@ export function getRecommendations(params: Record<string, string | number>): Pro
 export function submitDecision(
   recId: string,
   action: "approve" | "reject",
-  actor: string,
   reason: string
 ): Promise<AuditEntry> {
   return fetchJson(`/api/recommendations/${encodeURIComponent(recId)}/${action}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ actor, reason }),
+    body: JSON.stringify({ reason }),
   });
 }
 
@@ -548,7 +589,7 @@ export function createEmailDraft(payload: Record<string, unknown>): Promise<Supp
   });
 }
 
-export function editEmailDraft(draftId: string, payload: { subject: string; body: string; actor: string; reason?: string }): Promise<SupplierEmailDraft> {
+export function editEmailDraft(draftId: string, payload: { subject: string; body: string; reason?: string }): Promise<SupplierEmailDraft> {
   return fetchJson(`/api/emails/${encodeURIComponent(draftId)}`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
@@ -556,25 +597,25 @@ export function editEmailDraft(draftId: string, payload: { subject: string; body
   });
 }
 
-export function decideEmailDraft(draftId: string, action: "approve" | "reject", actor: string, reason: string): Promise<SupplierEmailDraft> {
+export function decideEmailDraft(draftId: string, action: "approve" | "reject", reason: string): Promise<SupplierEmailDraft> {
   return fetchJson(`/api/emails/${encodeURIComponent(draftId)}/${action}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ actor, reason }),
+    body: JSON.stringify({ reason }),
   });
 }
 
-export function sendEmailDraft(draftId: string, actor: string, reason = "Manager preview / test send"): Promise<Record<string, unknown>> {
+export function sendEmailDraft(draftId: string, reason = "Manager preview / test send"): Promise<Record<string, unknown>> {
   return fetchJson(`/api/emails/${encodeURIComponent(draftId)}/send`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ actor, reason }),
+    body: JSON.stringify({ reason }),
   });
 }
 
 export function receiveEmailPo(
   draftId: string,
-  payload: { delivery_date: string; expiry_date: string; received_qty?: number; actor?: string; reason?: string }
+  payload: { delivery_date: string; expiry_date: string; received_qty?: number; reason?: string }
 ): Promise<Record<string, unknown>> {
   return fetchJson(`/api/emails/${encodeURIComponent(draftId)}/receive`, {
     method: "POST",
@@ -781,11 +822,11 @@ export function getCustomerMenu(outletId: string, mode: "synthetic" | "uploaded"
   return fetchJson(`/api/customer/menu?outlet_id=${encodeURIComponent(outletId)}&mode=${encodeURIComponent(mode)}`);
 }
 
-export function updateOfferCustomerLabel(offerId: string, label: CustomerOfferLabel, actor = "Cafe Manager"): Promise<Record<string, unknown>> {
+export function updateOfferCustomerLabel(offerId: string, label: CustomerOfferLabel): Promise<Record<string, unknown>> {
   return fetchJson(`/api/cafe/expiry-offers/${encodeURIComponent(offerId)}/label`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ label, actor }),
+    body: JSON.stringify({ label }),
   });
 }
 
@@ -800,13 +841,12 @@ export function getExpiryOffers(outletId: string, mode: "synthetic" | "uploaded"
 export function decideExpiryOffer(
   offerId: string,
   action: "approve" | "reject",
-  actor: string,
   reason: string
 ): Promise<Record<string, unknown>> {
   return fetchJson(`/api/cafe/expiry-offers/${encodeURIComponent(offerId)}/${action}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ actor, reason }),
+    body: JSON.stringify({ reason }),
   });
 }
 

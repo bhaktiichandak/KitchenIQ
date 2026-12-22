@@ -94,7 +94,7 @@ export function friendlyError(err: unknown): string {
 
 export const TOOLTIPS = {
   demoBadge:
-    "Local demo using sample sales, stock, and supplier data. No real orders or emails are sent, and approvals are saved locally without login.",
+    "Local demo using sample sales, stock, and supplier data. No real orders or emails are sent. Actions are recorded under your signed-in account.",
   demandRange:
     "Low to high expected range based on past sales patterns and weather (10th to 90th percentile).",
   oldestFirst:
