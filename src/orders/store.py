@@ -15,6 +15,7 @@ SECURITY & INVARIANTS:
 
 from __future__ import annotations
 
+import hashlib
 import secrets
 import sqlite3
 from datetime import datetime, timedelta, timezone
@@ -26,6 +27,21 @@ from src import config
 DEFAULT_ORDERS_DB: Path = config.SIMULATED_DATA_DIR / "customer_orders_v1.sqlite"
 DEFAULT_GST_RATE_PCT: float = 5.0  # 2.5% CGST + 2.5% SGST
 SELECTION_DEBOUNCE_SECONDS: int = 10
+
+# Abuse-prevention limits for public customer ordering endpoints
+MAX_CUSTOMER_BODY_BYTES: int = 16 * 1024  # 16 KB
+MAX_ORDER_ITEMS: int = 15
+MAX_ITEM_QTY: int = 10
+MAX_ORDER_TOTAL_QTY: int = 25
+MAX_OPEN_ORDERS_PER_TABLE: int = 3
+DUP_ORDER_WINDOW_SECONDS: int = 15
+
+RATE_MENU_PER_IP_MIN: int = 60
+RATE_ORDER_GET_PER_IP_MIN: int = 60
+RATE_SELECT_PER_IP_MIN: int = 30
+RATE_SELECT_PER_TABLE_MIN: int = 20
+RATE_ORDER_POST_PER_IP_MIN: int = 10
+RATE_ORDER_POST_PER_TABLE_10MIN: int = 5
 
 OrderStatus = Literal["placed", "preparing", "ready", "served", "billed", "cancelled"]
 PaymentMethod = Literal["cash", "upi", "card"]
@@ -71,6 +87,8 @@ ORDERS_DDL: tuple[str, ...] = (
         grand_total_inr REAL NOT NULL,
         stock_depleted INTEGER NOT NULL DEFAULT 0,
         stock_depleted_qty REAL NOT NULL DEFAULT 0.0,
+        idempotency_key TEXT,
+        items_fingerprint TEXT NOT NULL DEFAULT '',
         handled_by TEXT NOT NULL DEFAULT '',
         created_at_utc TEXT NOT NULL,
         updated_at_utc TEXT NOT NULL
@@ -123,14 +141,30 @@ ORDERS_DDL: tuple[str, ...] = (
         val INTEGER NOT NULL
     );
     """,
+    """
+    CREATE TABLE IF NOT EXISTS customer_rate_limits (
+        hit_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        bucket_key TEXT NOT NULL,
+        hit_at_utc TEXT NOT NULL
+    );
+    """,
     "CREATE INDEX IF NOT EXISTS idx_cust_orders_outlet ON customer_orders (outlet_id, created_at_utc DESC);",
     "CREATE INDEX IF NOT EXISTS idx_mgr_notif_outlet ON manager_notifications (outlet_id, is_read, created_at_utc DESC);",
     "CREATE INDEX IF NOT EXISTS idx_sel_events_debounce ON customer_selection_events (outlet_id, session_id, menu_item_id, created_at_utc DESC);",
+    "CREATE INDEX IF NOT EXISTS idx_cust_rl_bucket_time ON customer_rate_limits (bucket_key, hit_at_utc DESC);",
 )
 
 
 class OrderConflictError(Exception):
-    """Raised on invalid status transition or double-billing (HTTP 409)."""
+    """Raised on invalid status transition, duplicate submit, table cap, or double-billing (HTTP 409)."""
+
+
+class OrderRateLimitError(Exception):
+    """Raised when a public customer rate limit is exceeded (HTTP 429)."""
+
+    def __init__(self, message: str, retry_after_seconds: int = 60) -> None:
+        super().__init__(message)
+        self.retry_after_seconds = max(1, int(retry_after_seconds))
 
 
 class OrderNotFoundError(Exception):
@@ -173,6 +207,55 @@ class CustomerOrderStore:
             conn.execute("PRAGMA foreign_keys = ON;")
             for stmt in ORDERS_DDL:
                 conn.execute(stmt)
+            # Safe idempotent migration for pre-hardening DBs
+            cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(customer_orders)").fetchall()}
+            if "idempotency_key" not in cols:
+                conn.execute("ALTER TABLE customer_orders ADD COLUMN idempotency_key TEXT;")
+            if "items_fingerprint" not in cols:
+                conn.execute("ALTER TABLE customer_orders ADD COLUMN items_fingerprint TEXT NOT NULL DEFAULT '';")
+            conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_cust_orders_idem "
+                "ON customer_orders (outlet_id, idempotency_key) WHERE idempotency_key IS NOT NULL;"
+            )
+
+    def check_rate_limit(
+        self,
+        *,
+        bucket_key: str,
+        max_hits: int,
+        window_seconds: int,
+        label: str = "Too many requests",
+    ) -> None:
+        """Record a hit and raise OrderRateLimitError if bucket exceeds max_hits in window_seconds."""
+        now = _now_utc()
+        cutoff = (now - timedelta(seconds=window_seconds)).isoformat()
+        prune_before = (now - timedelta(hours=1)).isoformat()
+        with sqlite3.connect(self.sqlite_path) as conn:
+            conn.execute("DELETE FROM customer_rate_limits WHERE hit_at_utc < ?", (prune_before,))
+            row = conn.execute(
+                """
+                SELECT COUNT(*), MIN(hit_at_utc)
+                FROM customer_rate_limits
+                WHERE bucket_key = ? AND hit_at_utc >= ?
+                """,
+                (bucket_key, cutoff),
+            ).fetchone()
+            cnt = int(row[0] or 0)
+            oldest_iso = row[1]
+            if cnt >= max_hits:
+                retry = window_seconds
+                if oldest_iso:
+                    try:
+                        oldest = datetime.fromisoformat(str(oldest_iso))
+                        retry = max(1, int((oldest + timedelta(seconds=window_seconds) - now).total_seconds()))
+                    except ValueError:
+                        retry = window_seconds
+                raise OrderRateLimitError(f"{label}. Please wait and try again.", retry_after_seconds=retry)
+            conn.execute(
+                "INSERT INTO customer_rate_limits (bucket_key, hit_at_utc) VALUES (?, ?)",
+                (bucket_key, now.isoformat()),
+            )
+            conn.commit()
 
     def record_item_selection(
         self,
@@ -252,15 +335,32 @@ class CustomerOrderStore:
         customer_name: str,
         priced_items: list[dict[str, Any]],
         tax_rate_pct: float = DEFAULT_GST_RATE_PCT,
+        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        """Persist a new customer order using server-computed line prices & GST."""
+        """Persist a new customer order using server-computed line prices, GST & abuse caps."""
         if not priced_items:
             raise ValueError("Order must contain at least one item.")
-        now_str = _now_iso()
+        if len(priced_items) > MAX_ORDER_ITEMS:
+            raise ValueError(f"Order cannot exceed {MAX_ORDER_ITEMS} distinct items.")
+        total_qty = sum(int(i["qty"]) for i in priced_items)
+        if total_qty > MAX_ORDER_TOTAL_QTY:
+            raise ValueError(f"Order cannot exceed {MAX_ORDER_TOTAL_QTY} total servings.")
+        for item in priced_items:
+            if int(item["qty"]) > MAX_ITEM_QTY:
+                raise ValueError(f"Maximum {MAX_ITEM_QTY} servings per dish ({item['menu_item_name']}).")
+
+        now = _now_utc()
+        now_str = now.isoformat()
         order_id = f"ord_{secrets.token_hex(8)}"
         order_token = secrets.token_urlsafe(18)
         clean_table = table_label.strip()[:40] or "Walk-in"
         clean_name = customer_name.strip()[:80]
+        clean_idem = (idempotency_key or "").strip()[:80] or None
+
+        fp_src = "|".join(
+            sorted(f"{i['menu_item_id']}:{int(i['qty'])}" for i in priced_items)
+        )
+        items_fp = hashlib.sha256(fp_src.encode("utf-8")).hexdigest()[:24]
 
         regular_sum = round(
             sum(float(i["unit_regular_price_inr"]) * int(i["qty"]) for i in priced_items),
@@ -275,10 +375,51 @@ class CustomerOrderStore:
         cgst_inr = round(subtotal_after_offers * (half_rate / 100.0), 2)
         sgst_inr = round(subtotal_after_offers * (half_rate / 100.0), 2)
         grand_total_inr = round(subtotal_after_offers + cgst_inr + sgst_inr, 2)
-        total_qty = sum(int(i["qty"]) for i in priced_items)
 
         with sqlite3.connect(self.sqlite_path) as conn:
             conn.execute("PRAGMA foreign_keys = ON;")
+
+            # 1. Duplicate idempotency key check
+            if clean_idem is not None:
+                dup_idem = conn.execute(
+                    "SELECT order_number FROM customer_orders WHERE outlet_id = ? AND idempotency_key = ? LIMIT 1",
+                    (outlet_id, clean_idem),
+                ).fetchone()
+                if dup_idem is not None:
+                    raise OrderConflictError(f"Duplicate order submission ignored (already created {dup_idem[0]}).")
+
+            # 2. Rapid identical-order fingerprint check (15s window per table)
+            dup_cutoff = (now - timedelta(seconds=DUP_ORDER_WINDOW_SECONDS)).isoformat()
+            dup_fp = conn.execute(
+                """
+                SELECT order_number FROM customer_orders
+                WHERE outlet_id = ? AND LOWER(table_label) = LOWER(?)
+                  AND items_fingerprint = ? AND created_at_utc >= ?
+                LIMIT 1
+                """,
+                (outlet_id, clean_table, items_fp, dup_cutoff),
+            ).fetchone()
+            if dup_fp is not None:
+                raise OrderConflictError(
+                    f"Identical order just submitted for {clean_table} ({dup_fp[0]}). Wait {DUP_ORDER_WINDOW_SECONDS}s before reordering."
+                )
+
+            # 3. Open-orders-per-table cap
+            open_cnt = int(
+                conn.execute(
+                    """
+                    SELECT COUNT(*) FROM customer_orders
+                    WHERE outlet_id = ? AND LOWER(table_label) = LOWER(?)
+                      AND status IN ('placed', 'preparing', 'ready', 'served')
+                    """,
+                    (outlet_id, clean_table),
+                ).fetchone()[0]
+            )
+            if open_cnt >= MAX_OPEN_ORDERS_PER_TABLE:
+                raise OrderConflictError(
+                    f"{clean_table} already has {open_cnt} open orders (limit {MAX_OPEN_ORDERS_PER_TABLE}). Complete or bill one first."
+                )
+
             order_number = _next_counter(conn, "order_number", "ORD")
             conn.execute(
                 """
@@ -286,8 +427,8 @@ class CustomerOrderStore:
                     (order_id, order_number, order_token, outlet_id, outlet_name, table_label,
                      customer_name, status, subtotal_inr, discount_inr, tax_rate_pct,
                      cgst_inr, sgst_inr, grand_total_inr, stock_depleted, stock_depleted_qty,
-                     handled_by, created_at_utc, updated_at_utc)
-                VALUES (?, ?, ?, ?, ?, ?, ?, 'placed', ?, ?, ?, ?, ?, ?, 0, 0.0, '', ?, ?)
+                     idempotency_key, items_fingerprint, handled_by, created_at_utc, updated_at_utc)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'placed', ?, ?, ?, ?, ?, ?, 0, 0.0, ?, ?, '', ?, ?)
                 """,
                 (
                     order_id,
@@ -303,6 +444,8 @@ class CustomerOrderStore:
                     cgst_inr,
                     sgst_inr,
                     grand_total_inr,
+                    clean_idem,
+                    items_fp,
                     now_str,
                     now_str,
                 ),

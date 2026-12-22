@@ -328,13 +328,43 @@ class SupplierEmailWorkflow:
             out.append(d)
         return out
 
-    def list_audit_log(self, draft_id: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
+    def list_audit_log(
+        self,
+        draft_id: str | None = None,
+        limit: int = 100,
+        *,
+        outlet_id: str | None = None,
+        allowed_outlets: list[str] | tuple[str, ...] | None = None,
+    ) -> list[dict[str, Any]]:
         with sqlite3.connect(self.sqlite_path) as conn:
             conn.row_factory = sqlite3.Row
             if draft_id:
                 rows = conn.execute(
                     "SELECT * FROM supplier_email_audit_log WHERE draft_id = ? ORDER BY audit_id DESC LIMIT ?",
                     (draft_id, limit),
+                ).fetchall()
+            elif outlet_id:
+                rows = conn.execute(
+                    """
+                    SELECT a.* FROM supplier_email_audit_log a
+                    JOIN supplier_email_drafts d ON d.draft_id = a.draft_id
+                    WHERE d.outlet_id = ?
+                    ORDER BY a.audit_id DESC LIMIT ?
+                    """,
+                    (str(outlet_id), limit),
+                ).fetchall()
+            elif allowed_outlets is not None:
+                if not allowed_outlets:
+                    return []
+                ph = ",".join("?" for _ in allowed_outlets)
+                rows = conn.execute(
+                    f"""
+                    SELECT a.* FROM supplier_email_audit_log a
+                    JOIN supplier_email_drafts d ON d.draft_id = a.draft_id
+                    WHERE d.outlet_id IN ({ph})
+                    ORDER BY a.audit_id DESC LIMIT ?
+                    """,
+                    (*[str(o) for o in allowed_outlets], limit),
                 ).fetchall()
             else:
                 rows = conn.execute(

@@ -750,10 +750,12 @@ export default function StockPage({
               Current stock CSV (offers only)
               <input type="file" accept=".csv" className="hidden" onChange={(e) => handleUpload("stock", e.target.files?.[0] ?? null)} />
             </label>
-            <label className="inline-flex items-center px-3 py-2 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-medium cursor-pointer">
-              Events / promos CSV
-              <input type="file" accept=".csv" className="hidden" onChange={(e) => handleUpload("calendar", e.target.files?.[0] ?? null)} />
-            </label>
+            {isOwner && (
+              <label className="inline-flex items-center px-3 py-2 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-medium cursor-pointer">
+                Events / promos CSV
+                <input type="file" accept=".csv" className="hidden" onChange={(e) => handleUpload("calendar", e.target.files?.[0] ?? null)} />
+              </label>
+            )}
           </div>
         </div>
       )}

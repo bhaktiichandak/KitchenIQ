@@ -14,12 +14,15 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlparse
 
 import pandas as pd
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
 
 from src import config
@@ -66,10 +69,20 @@ from src.ledger.supplier_emails import (
 )
 from src.orders.store import (
     DEFAULT_ORDERS_DB,
+    MAX_CUSTOMER_BODY_BYTES,
+    MAX_ITEM_QTY,
+    MAX_ORDER_ITEMS,
+    RATE_MENU_PER_IP_MIN,
+    RATE_ORDER_GET_PER_IP_MIN,
+    RATE_ORDER_POST_PER_IP_MIN,
+    RATE_ORDER_POST_PER_TABLE_10MIN,
+    RATE_SELECT_PER_IP_MIN,
+    RATE_SELECT_PER_TABLE_MIN,
     CustomerOrderStore,
     OrderAuthError,
     OrderConflictError,
     OrderNotFoundError,
+    OrderRateLimitError,
 )
 
 DEFAULT_APPROVALS_DB: Path = config.SIMULATED_DATA_DIR / "approvals_v3.sqlite"
@@ -221,13 +234,13 @@ class CustomerSelectItemRequest(BaseModel):
     table_label: str = Field(default="Walk-in", max_length=40)
     menu_item_name: str = Field(..., min_length=1, max_length=120)
     action: Literal["selected", "removed"] = "selected"
-    qty: int = Field(default=1, ge=0, le=20)
+    qty: int = Field(default=1, ge=0, le=MAX_ITEM_QTY)
 
 
 class CustomerOrderItemInput(BaseModel):
     model_config = {"extra": "forbid"}
     menu_item_name: str = Field(..., min_length=1, max_length=120)
-    qty: int = Field(..., ge=1, le=20)
+    qty: int = Field(..., ge=1, le=MAX_ITEM_QTY)
 
 
 class CustomerOrderPlaceRequest(BaseModel):
@@ -236,7 +249,8 @@ class CustomerOrderPlaceRequest(BaseModel):
     mode: Literal["synthetic", "uploaded"] = "synthetic"
     table_label: str = Field(default="Walk-in", max_length=40)
     customer_name: str = Field(default="", max_length=80)
-    items: list[CustomerOrderItemInput] = Field(..., min_length=1, max_length=30)
+    idempotency_key: str | None = Field(default=None, min_length=4, max_length=80)
+    items: list[CustomerOrderItemInput] = Field(..., min_length=1, max_length=MAX_ORDER_ITEMS)
 
 
 class CustomerOrderStatusRequest(BaseModel):
@@ -296,13 +310,83 @@ def create_app(
         version="0.7.0",
         description="Localhost-only authenticated API over synthetic KitchenIQ v3 / v3_fixed outputs.",
     )
+    extra_origins = [
+        o.strip().rstrip("/")
+        for o in os.environ.get("KITCHENIQ_ALLOWED_ORIGINS", "").split(",")
+        if o.strip()
+    ]
+    allowed_origins = sorted(
+        set(
+            [
+                "http://127.0.0.1:5173",
+                "http://localhost:5173",
+                "http://127.0.0.1:8000",
+                "http://localhost:8000",
+                *extra_origins,
+            ]
+        )
+    )
+    allowed_origins_set = {o.lower() for o in allowed_origins}
+
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["http://127.0.0.1:5173", "http://localhost:5173"],
+        allow_origins=allowed_origins,
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT"],
         allow_headers=["Content-Type"],
     )
+
+    def _origin_of_url(raw: str) -> str:
+        parsed = urlparse(raw)
+        if not parsed.scheme or not parsed.netloc:
+            return ""
+        return f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
+
+    @app.middleware("http")
+    async def security_hardening_middleware(request: Request, call_next):
+        path = request.url.path
+
+        # 1. Cross-site request protection (Origin / Referer / Sec-Fetch-Site) on state-changing requests
+        if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+            host_origin = f"{request.url.scheme.lower()}://{request.headers.get('host', '').lower()}"
+            valid_origins = allowed_origins_set | ({host_origin} if request.headers.get("host") else set())
+
+            sec_fetch_site = request.headers.get("sec-fetch-site", "").strip().lower()
+            if sec_fetch_site == "cross-site":
+                return JSONResponse(status_code=403, content={"detail": "Cross-site request blocked."})
+
+            origin = request.headers.get("origin")
+            if origin is not None:
+                norm = origin.strip().rstrip("/").lower()
+                if not norm or norm == "null" or norm not in valid_origins:
+                    return JSONResponse(status_code=403, content={"detail": "Cross-site request blocked."})
+            else:
+                referer = request.headers.get("referer")
+                if referer is not None:
+                    ref_origin = _origin_of_url(referer.strip())
+                    if not ref_origin or ref_origin not in valid_origins:
+                        return JSONResponse(status_code=403, content={"detail": "Cross-site request blocked."})
+
+        # 2. Strict body-size limit on all public /api/customer/* endpoints (checks header + actual bytes)
+        if path.startswith("/api/customer/") and request.method in ("POST", "PUT", "PATCH"):
+            cl_raw = request.headers.get("content-length")
+            if cl_raw is not None:
+                try:
+                    if int(cl_raw) > MAX_CUSTOMER_BODY_BYTES:
+                        return JSONResponse(
+                            status_code=413,
+                            content={"detail": f"Request body exceeds {MAX_CUSTOMER_BODY_BYTES // 1024} KB limit."},
+                        )
+                except ValueError:
+                    return JSONResponse(status_code=400, content={"detail": "Invalid Content-Length header."})
+            body_bytes = await request.body()
+            if len(body_bytes) > MAX_CUSTOMER_BODY_BYTES:
+                return JSONResponse(
+                    status_code=413,
+                    content={"detail": f"Request body exceeds {MAX_CUSTOMER_BODY_BYTES // 1024} KB limit."},
+                )
+
+        return await call_next(request)
 
     app.state.tools = tools
     app.state.assistant = assistant
@@ -692,7 +776,7 @@ def create_app(
     @app.get("/api/audit-log")
     def audit_log(
         rec_id: str | None = None,
-        user: AuthUser = Depends(require_roles("owner", "manager")),
+        user: AuthUser = Depends(require_roles("owner")),
     ) -> dict[str, Any]:
         rows = tools.get_audit_log(rec_id=rec_id)
         return {
@@ -860,7 +944,7 @@ def create_app(
     @app.post("/api/cafe/upload-calendar")
     def upload_calendar(
         body: CsvUploadRequest,
-        user: AuthUser = Depends(require_roles("owner", "manager")),
+        user: AuthUser = Depends(require_roles("owner")),
     ) -> dict[str, Any]:
         try:
             return validate_and_save_calendar_csv(body.csv_text)
@@ -903,12 +987,32 @@ def create_app(
         _check_outlet(user, outlet_id)
         return _build_menu_for_outlet(outlet_id=outlet_id, mode=mode)
 
+    def _client_ip(request: Request) -> str:
+        return request.client.host if request.client else "127.0.0.1"
+
+    def _apply_customer_rl(bucket_key: str, max_hits: int, window_seconds: int, label: str) -> None:
+        try:
+            order_store.check_rate_limit(
+                bucket_key=bucket_key,
+                max_hits=max_hits,
+                window_seconds=window_seconds,
+                label=label,
+            )
+        except OrderRateLimitError as exc:
+            raise HTTPException(
+                status_code=429,
+                detail=str(exc),
+                headers={"Retry-After": str(exc.retry_after_seconds)},
+            ) from exc
+
     @app.get("/api/customer/menu")
     def get_customer_menu(
+        request: Request,
         outlet_id: str = "OUT01",
         mode: Literal["synthetic", "uploaded"] = "synthetic",
     ) -> dict[str, Any]:
         """Strict customer-safe Menu endpoint: ZERO manager, cost, stock, ingredient, forecast, or expiry data."""
+        _apply_customer_rl(f"menu:ip:{_client_ip(request)}", RATE_MENU_PER_IP_MIN, 60, "Too many menu requests")
         manager_menu = _build_menu_for_outlet(outlet_id=outlet_id, mode=mode)
         return build_customer_menu(manager_menu)
 
@@ -920,8 +1024,17 @@ def create_app(
         return index
 
     @app.post("/api/customer/select-item")
-    def customer_select_item(body: CustomerSelectItemRequest) -> dict[str, Any]:
-        """Public endpoint logging customer menu selection & notifying the outlet manager (debounced 10s)."""
+    def customer_select_item(body: CustomerSelectItemRequest, request: Request) -> dict[str, Any]:
+        """Public endpoint logging customer menu selection & notifying the outlet manager (rate-limited + debounced)."""
+        ip = _client_ip(request)
+        norm_table = (body.table_label.strip().lower() or "walk-in")[:40]
+        _apply_customer_rl(f"sel:ip:{ip}", RATE_SELECT_PER_IP_MIN, 60, "Too many selection updates")
+        _apply_customer_rl(
+            f"sel:tbl:{body.outlet_id}:{norm_table}",
+            RATE_SELECT_PER_TABLE_MIN,
+            60,
+            "Too many selection updates for this table",
+        )
         manager_menu = _build_menu_for_outlet(outlet_id=body.outlet_id, mode=body.mode)
         dish = _index_menu_dishes_by_name(manager_menu).get(body.menu_item_name.strip().lower())
         if dish is None:
@@ -939,24 +1052,36 @@ def create_app(
         )
 
     @app.post("/api/customer/orders")
-    def customer_place_order(body: CustomerOrderPlaceRequest) -> dict[str, Any]:
-        """Public endpoint placing a customer order with 100% server-computed prices, offers & GST."""
+    def customer_place_order(body: CustomerOrderPlaceRequest, request: Request) -> dict[str, Any]:
+        """Public endpoint placing a customer order with 100% server-computed prices, offers, GST & abuse caps."""
+        ip = _client_ip(request)
+        norm_table = (body.table_label.strip().lower() or "walk-in")[:40]
+        _apply_customer_rl(f"ord:ip:{ip}", RATE_ORDER_POST_PER_IP_MIN, 60, "Too many order submissions")
+        _apply_customer_rl(
+            f"ord:tbl:{body.outlet_id}:{norm_table}",
+            RATE_ORDER_POST_PER_TABLE_10MIN,
+            600,
+            "Too many orders for this table in the last 10 minutes",
+        )
         manager_menu = _build_menu_for_outlet(outlet_id=body.outlet_id, mode=body.mode)
         dish_index = _index_menu_dishes_by_name(manager_menu)
 
-        # Merge duplicate dish names so availability checks use total requested qty
+        # Merge duplicate dish names so availability & qty caps use total requested qty
         merged_qty: dict[str, int] = {}
         for item in body.items:
             key = item.menu_item_name.strip().lower()
             merged_qty[key] = merged_qty.get(key, 0) + int(item.qty)
+
+        if len(merged_qty) > MAX_ORDER_ITEMS:
+            raise HTTPException(status_code=400, detail=f"Order cannot exceed {MAX_ORDER_ITEMS} distinct items.")
 
         priced_items: list[dict[str, Any]] = []
         for key, qty in merged_qty.items():
             dish = dish_index.get(key)
             if dish is None:
                 raise HTTPException(status_code=404, detail=f"Unknown dish '{key}'.")
-            if qty > 20:
-                raise HTTPException(status_code=400, detail=f"Max 20 servings per dish ({dish['menu_item_name']}).")
+            if qty > MAX_ITEM_QTY:
+                raise HTTPException(status_code=400, detail=f"Max {MAX_ITEM_QTY} servings per dish ({dish['menu_item_name']}).")
             avail_status = dish["availability"]["status"]
             if avail_status == "unavailable":
                 raise HTTPException(status_code=409, detail=f"{dish['menu_item_name']} is currently unavailable.")
@@ -982,17 +1107,29 @@ def create_app(
                 }
             )
 
-        return order_store.place_order(
-            outlet_id=body.outlet_id,
-            outlet_name=str(manager_menu["outlet_name"]),
-            table_label=body.table_label,
-            customer_name=body.customer_name,
-            priced_items=priced_items,
-        )
+        try:
+            return order_store.place_order(
+                outlet_id=body.outlet_id,
+                outlet_name=str(manager_menu["outlet_name"]),
+                table_label=body.table_label,
+                customer_name=body.customer_name,
+                priced_items=priced_items,
+                idempotency_key=body.idempotency_key,
+            )
+        except OrderConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/customer/orders/{order_id}")
-    def customer_get_order(order_id: str, token: str = Query(..., min_length=1)) -> dict[str, Any]:
+    def customer_get_order(request: Request, order_id: str, token: str = Query(..., min_length=1)) -> dict[str, Any]:
         """Token-gated public customer order tracker & printable bill (strict public whitelist)."""
+        _apply_customer_rl(
+            f"ordget:ip:{_client_ip(request)}",
+            RATE_ORDER_GET_PER_IP_MIN,
+            60,
+            "Too many order status requests",
+        )
         try:
             return order_store.get_customer_order(order_id, token)
         except OrderNotFoundError as exc:
@@ -1185,7 +1322,7 @@ def create_app(
             "smtp_status": get_smtp_status(),
             "supplier_replies_notice": SUPPLIER_REPLIES_NOTICE,
             "email_drafts": email_wf.list_drafts(outlet_id),
-            "email_audit_log": email_wf.list_audit_log(limit=50),
+            "email_audit_log": email_wf.list_audit_log(limit=50, outlet_id=outlet_id),
         }
 
     @app.post("/api/ledger/event")
@@ -1405,7 +1542,14 @@ def create_app(
             "dry_run_notice": DRY_RUN_NOTICE,
             "supplier_replies_notice": SUPPLIER_REPLIES_NOTICE,
             "drafts": drafts,
-            "audit_log": email_wf.list_audit_log(limit=80),
+            "audit_log": (
+                email_wf.list_audit_log(limit=80, outlet_id=outlet_id)
+                if outlet_id
+                else email_wf.list_audit_log(
+                    limit=80,
+                    allowed_outlets=None if user.role == "owner" else list(user.outlets),
+                )
+            ),
         }
 
     @app.post("/api/emails/draft")

@@ -1109,6 +1109,7 @@ export function customerPlaceOrder(payload: {
   mode?: "synthetic" | "uploaded";
   table_label: string;
   customer_name?: string;
+  idempotency_key?: string;
   items: { menu_item_name: string; qty: number }[];
 }): Promise<CustomerOrderPublicView> {
   return fetchJson("/api/customer/orders", {

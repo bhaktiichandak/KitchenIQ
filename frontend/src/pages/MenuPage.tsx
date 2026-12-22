@@ -252,7 +252,7 @@ export default function MenuPage({
   function adjustCartQty(dishName: string, delta: number) {
     setCart((prev) => {
       const current = prev[dishName] ?? 0;
-      const next = Math.max(0, Math.min(20, current + delta));
+      const next = Math.max(0, Math.min(10, current + delta));
       const updated = { ...prev };
       if (next === 0) {
         delete updated[dishName];
@@ -280,11 +280,16 @@ export default function MenuPage({
     if (items.length === 0) return;
     setPlacingOrder(true);
     try {
+      const idempotencyKey =
+        typeof crypto !== "undefined" && crypto.randomUUID
+          ? crypto.randomUUID()
+          : `ord_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
       const placed = await customerPlaceOrder({
         outlet_id: outletId,
         mode,
         table_label: tableLabel,
         customer_name: customerName.trim(),
+        idempotency_key: idempotencyKey,
         items,
       });
       setActiveOrder(placed);
