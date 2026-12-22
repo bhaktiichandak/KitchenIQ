@@ -38,6 +38,8 @@ def load_local_env(env_path: Path | None = None, *, force: bool = False) -> list
             continue
         if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
             val = val[1:-1]
+        elif " #" in val:
+            val = val.split(" #", 1)[0].strip()
         if key not in os.environ:
             os.environ[key] = val
             loaded_keys.append(key)
