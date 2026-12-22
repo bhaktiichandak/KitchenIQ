@@ -27,7 +27,11 @@ from pydantic import BaseModel, Field, field_validator
 
 from src import config
 from src.agent.assistant import KitchenIQAssistant, MockOfflineLLMClient
+from src.agent.po_email_agent import get_llm_status
 from src.agent.tools import ApprovalConflictError, KitchenIQTools
+from src.env_loader import load_local_env
+
+load_local_env()
 from src.auth.store import (
     DEFAULT_AUTH_DB,
     SESSION_COOKIE_NAME,
@@ -210,6 +214,11 @@ class EmailDraftQuantityRequest(BaseModel):
 class EmailSendRequest(BaseModel):
     actor: str | None = Field(default=None, max_length=120)
     reason: str = Field(default="Triggered test-mode send / dry-run preview", max_length=300)
+    to_email: str | None = Field(default=None, max_length=160)
+
+
+class EmailAgentDraftRequest(EmailDraftCreateRequest):
+    mode: Literal["synthetic", "uploaded"] = "synthetic"
 
 
 class EmailReceiveRequest(BaseModel):
@@ -1539,6 +1548,7 @@ def create_app(
             drafts = [d for d in drafts if user.can_access_outlet(str(d["outlet_id"]))]
         return {
             "smtp_status": get_smtp_status(),
+            "llm_status": get_llm_status(),
             "dry_run_notice": DRY_RUN_NOTICE,
             "supplier_replies_notice": SUPPLIER_REPLIES_NOTICE,
             "drafts": drafts,
@@ -1577,6 +1587,76 @@ def create_app(
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/emails/draft-agent")
+    def create_email_draft_agent(
+        body: EmailAgentDraftRequest,
+        user: AuthUser = Depends(require_roles("owner", "manager")),
+    ) -> dict[str, Any]:
+        """Run the 4-step tool-using Agentic AI PO email drafter (never approves or sends)."""
+        _check_outlet(user, body.outlet_id)
+        try:
+            return email_wf.create_draft_from_action(
+                outlet_id=body.outlet_id,
+                ingredient_id=body.ingredient_id,
+                ingredient_name=body.ingredient_name,
+                supplier_id=body.supplier_id,
+                supplier_name=body.supplier_name,
+                quantity=body.quantity,
+                unit=body.unit,
+                unit_price=body.unit_price,
+                expected_arrival_date=body.expected_arrival_date,
+                created_by=user.username,
+                is_demo=body.is_demo,
+                note=body.note,
+                use_agent=True,
+                agent_mode=body.mode,
+                approvals_db_path=db_path,
+            )
+        except EmailConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/emails/test-smtp-check")
+    def test_smtp_check(
+        user: AuthUser = Depends(require_roles("owner")),
+    ) -> dict[str, Any]:
+        """Owner-only diagnostic: verifies SMTP env config and login handshake without sending email."""
+        import smtplib as _smtplib
+        import ssl as _ssl
+
+        status = get_smtp_status()
+        if not status["smtp_configured"]:
+            return {
+                "ok": False,
+                "smtp_status": status,
+                "message": f"Missing .env variables: {', '.join(status['missing_env_vars'])}",
+            }
+        host = os.environ["KITCHENIQ_SMTP_HOST"].strip()
+        port = int(status["smtp_port"])
+        smtp_user = os.environ["KITCHENIQ_SMTP_USER"].strip()
+        smtp_pass = os.environ["KITCHENIQ_SMTP_PASS"].strip()
+        ctx = _ssl.create_default_context()
+        try:
+            if port == 465:
+                with _smtplib.SMTP_SSL(host, port, context=ctx, timeout=12) as srv:
+                    srv.login(smtp_user, smtp_pass)
+            else:
+                with _smtplib.SMTP(host, port, timeout=12) as srv:
+                    srv.starttls(context=ctx)
+                    srv.login(smtp_user, smtp_pass)
+            return {
+                "ok": True,
+                "smtp_status": status,
+                "message": f"SMTP login verified for {host}:{port}. Ready to send test emails to {status['test_recipient']}.",
+            }
+        except Exception as exc:
+            return {
+                "ok": False,
+                "smtp_status": status,
+                "message": f"SMTP handshake failed ({type(exc).__name__}): {exc}",
+            }
 
     @app.put("/api/emails/{draft_id}/quantity")
     def edit_email_draft_quantity(
@@ -1681,6 +1761,7 @@ def create_app(
                 draft_id=draft_id,
                 actor=user.username,
                 reason=body.reason,
+                to_email_override=body.to_email,
             )
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -1688,6 +1769,8 @@ def create_app(
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except EmailApprovalRequiredError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 

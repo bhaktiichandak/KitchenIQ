@@ -5,7 +5,9 @@ import {
   type ShortageActionRow,
   type SupplierEmailDraft,
   type UserRole,
+  checkSmtpConfig,
   createEmailDraft,
+  createEmailDraftAgent,
   decideEmailDraft,
   editEmailDraft,
   formatInr,
@@ -84,6 +86,10 @@ export default function OrdersPage({
 
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [expandedEmailId, setExpandedEmailId] = useState<string | null>(null);
+  const [expandedTraceId, setExpandedTraceId] = useState<string | null>(null);
+  const [testRecipientMap, setTestRecipientMap] = useState<Record<string, string>>({});
+  const [smtpCheckMsg, setSmtpCheckMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [checkingSmtp, setCheckingSmtp] = useState(false);
 
   const load = useCallback(async () => {
     setError(null);
@@ -208,14 +214,65 @@ export default function OrdersPage({
     }
   }
 
+  async function handleDraftAgent(row: ShortageActionRow) {
+    setBusyKey(`agent-${row.ingredient_id}`);
+    try {
+      const created = await createEmailDraftAgent({
+        outlet_id: outletId,
+        mode,
+        ingredient_id: row.ingredient_id,
+        ingredient_name: row.ingredient_name,
+        supplier_id: row.supplier_id,
+        supplier_name: row.supplier_name,
+        quantity: row.suggested_order_qty,
+        unit: row.unit,
+        unit_price: row.unit_price_inr,
+        expected_arrival_date: row.expected_arrival_date,
+        is_demo: true,
+        note: `AI-agent draft (${row.risk_class})`,
+      });
+      setExpandedTraceId(created.draft_id);
+      setExpandedEmailId(created.draft_id);
+      showToast(`AI agent drafted order email for ${row.ingredient_name} — please review & approve.`);
+      onDataChanged();
+    } catch (err) {
+      showToast(friendlyError(err), "error");
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function handleVerifySmtp() {
+    setCheckingSmtp(true);
+    setSmtpCheckMsg(null);
+    try {
+      const res = await checkSmtpConfig();
+      setSmtpCheckMsg({ ok: res.ok, text: res.message });
+    } catch (err) {
+      setSmtpCheckMsg({ ok: false, text: friendlyError(err) });
+    } finally {
+      setCheckingSmtp(false);
+    }
+  }
+
   async function handleSend(draft: SupplierEmailDraft) {
     setBusyKey(`send-${draft.draft_id}`);
     try {
-      const res = await sendEmailDraft(draft.draft_id, "Preview / send from Orders");
+      const overrideEmail = (
+        testRecipientMap[draft.draft_id] ?? ledger?.smtp_status?.test_recipient ?? ""
+      ).trim();
+      const res = await sendEmailDraft(
+        draft.draft_id,
+        "Preview / send from Orders",
+        overrideEmail || undefined
+      );
       if (Boolean(res.dry_run)) {
-        showToast(`Email preview ready for ${draft.supplier_name} — no real email was sent.`, "info");
+        showToast(
+          `Email preview ready${overrideEmail ? ` for ${overrideEmail}` : ""} — configure .env SMTP to send live.`,
+          "info"
+        );
       } else {
-        showToast(`Test email sent for ${draft.ingredient_name}.`);
+        showToast(`Test email sent to ${String(res.to ?? overrideEmail)}!`);
       }
       onDataChanged();
     } catch (err) {
@@ -292,19 +349,56 @@ export default function OrdersPage({
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">Orders</h1>
           <p className="text-sm text-slate-600 mt-0.5 flex flex-wrap items-center gap-1.5">
-            <span>Draft, approve, and receive supplier orders.</span>
+            <span>Draft with Agentic AI, approve, send to your test email, and receive deliveries.</span>
             <Badge tone={smtpConfigured ? "success" : "amber"}>
-              <span>{smtpConfigured ? "Test email mode" : "Preview mode"}</span>
+              <span>
+                {smtpConfigured
+                  ? `Live test mode → ${ledger.smtp_status.test_recipient}`
+                  : "Preview mode (.env SMTP not set)"}
+              </span>
               <InfoTooltip text={TOOLTIPS.previewMode} label="About email sending" />
             </Badge>
           </p>
         </div>
-        {!ledger.has_stock_data && isOwner && (
-          <Button onClick={handleSeed} disabled={seeding}>
-            {seeding ? "Loading…" : "Load demo data"}
-          </Button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {isOwner && (
+            <Button size="sm" variant="secondary" onClick={() => void handleVerifySmtp()} disabled={checkingSmtp}>
+              {checkingSmtp ? "Checking SMTP…" : "Check SMTP login"}
+            </Button>
+          )}
+          {!ledger.has_stock_data && isOwner && (
+            <Button onClick={handleSeed} disabled={seeding}>
+              {seeding ? "Loading…" : "Load demo data"}
+            </Button>
+          )}
+        </div>
       </header>
+
+      {smtpCheckMsg && (
+        <div
+          className={`rounded-xl border px-3.5 py-2.5 text-xs ${
+            smtpCheckMsg.ok
+              ? "bg-emerald-50 border-emerald-200 text-emerald-900"
+              : "bg-amber-50 border-amber-200 text-amber-950"
+          }`}
+        >
+          {smtpCheckMsg.text}
+        </div>
+      )}
+
+      {!smtpConfigured && (
+        <Collapsible
+          title="How to send real test emails to your own inbox (.env setup)"
+          subtitle="Never paste your password in chat or the browser"
+        >
+          <ol className="list-decimal pl-5 mt-2 space-y-1 text-xs text-slate-700">
+            <li>Copy <code className="font-mono">.env.example</code> to <code className="font-mono">.env</code> in the project root (already gitignored).</li>
+            <li>For Gmail, enable 2-Step Verification and create a 16-char <strong>App Password</strong>.</li>
+            <li>Fill <code className="font-mono">KITCHENIQ_SMTP_HOST=smtp.gmail.com</code>, <code className="font-mono">KITCHENIQ_SMTP_USER</code>, <code className="font-mono">KITCHENIQ_SMTP_PASS</code>, and <code className="font-mono">KITCHENIQ_TEST_EMAIL_TO</code>, then restart the backend.</li>
+            <li>Optional live LLM wording: set <code className="font-mono">KITCHENIQ_LLM_PROVIDER=gemini</code> (or <code className="font-mono">openai</code>) and <code className="font-mono">KITCHENIQ_LLM_API_KEY</code>.</li>
+          </ol>
+        </Collapsible>
+      )}
 
       {!ledger.has_stock_data ? (
         <EmptyState
@@ -417,13 +511,23 @@ export default function OrdersPage({
                         </p>
                       </div>
                       {canManage && (
-                        <Button
-                          onClick={() => handleDraft(row)}
-                          disabled={busyKey === `draft-${row.ingredient_id}`}
-                          className="sm:shrink-0 w-full sm:w-auto"
-                        >
-                          {busyKey === `draft-${row.ingredient_id}` ? "Drafting…" : "Draft email"}
-                        </Button>
+                        <div className="flex flex-wrap gap-2 sm:shrink-0 w-full sm:w-auto">
+                          <Button
+                            onClick={() => void handleDraftAgent(row)}
+                            disabled={busyKey === `agent-${row.ingredient_id}` || busyKey === `draft-${row.ingredient_id}`}
+                            className="flex-1 sm:flex-initial"
+                          >
+                            {busyKey === `agent-${row.ingredient_id}` ? "Agent drafting…" : "AI Draft Email"}
+                          </Button>
+                          <Button
+                            variant="secondary"
+                            onClick={() => handleDraft(row)}
+                            disabled={busyKey === `draft-${row.ingredient_id}` || busyKey === `agent-${row.ingredient_id}`}
+                            className="flex-1 sm:flex-initial"
+                          >
+                            {busyKey === `draft-${row.ingredient_id}` ? "Drafting…" : "Quick draft"}
+                          </Button>
+                        </div>
                       )}
                     </div>
                   );
@@ -500,16 +604,45 @@ export default function OrdersPage({
                           </div>
                         </div>
                       ) : (
-                        <div>
-                          <button
-                            type="button"
-                            onClick={() => setExpandedEmailId(isExpanded ? null : d.draft_id)}
-                            className="text-xs font-medium text-indigo-700 hover:underline cursor-pointer"
-                          >
-                            {isExpanded ? "Hide email text ▾" : "View email text ▸"}
-                          </button>
+                        <div className="space-y-2">
+                          <div className="flex flex-wrap items-center gap-3">
+                            <button
+                              type="button"
+                              onClick={() => setExpandedEmailId(isExpanded ? null : d.draft_id)}
+                              className="text-xs font-medium text-indigo-700 hover:underline cursor-pointer"
+                            >
+                              {isExpanded ? "Hide email text ▾" : "View email text ▸"}
+                            </button>
+                            {d.agent_trace && d.agent_trace.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setExpandedTraceId(expandedTraceId === d.draft_id ? null : d.draft_id)}
+                                className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 hover:underline cursor-pointer"
+                              >
+                                <Badge tone="success">AI Agent · {d.agent_trace.length} steps</Badge>
+                                <span>{expandedTraceId === d.draft_id ? "Hide trace ▾" : "View trace ▸"}</span>
+                              </button>
+                            )}
+                          </div>
+                          {expandedTraceId === d.draft_id && d.agent_trace && (
+                            <div className="rounded-lg border border-emerald-200 bg-emerald-50/60 p-3 space-y-1.5 text-xs">
+                              <div className="font-semibold text-emerald-950">
+                                Agentic AI Reasoning Trace (draft-only — human approval required)
+                              </div>
+                              <ol className="space-y-1">
+                                {d.agent_trace.map((st) => (
+                                  <li key={st.step} className="flex flex-wrap items-start gap-1.5 text-emerald-950">
+                                    <Badge tone={st.status === "ok" ? "success" : "amber"}>
+                                      {st.step}. {st.tool}
+                                    </Badge>
+                                    <span className="text-[11px] text-slate-700">{st.summary}</span>
+                                  </li>
+                                ))}
+                              </ol>
+                            </div>
+                          )}
                           {isExpanded && (
-                            <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-1.5 text-xs">
+                            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-1.5 text-xs">
                               <div className="text-slate-500">To: {d.to_email}</div>
                               <div className="font-semibold text-slate-900">{d.subject}</div>
                               <pre className="whitespace-pre-wrap font-sans text-slate-700 leading-relaxed max-h-48 overflow-y-auto">
@@ -607,13 +740,29 @@ export default function OrdersPage({
                         )}
 
                         {d.status === "approved" && canManage && (
-                          <Button
-                            size="sm"
-                            onClick={() => handleSend(d)}
-                            disabled={busyKey === `send-${d.draft_id}`}
-                          >
-                            {smtpConfigured ? "Send test email" : "Preview email"}
-                          </Button>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <input
+                              type="email"
+                              aria-label="Test recipient email"
+                              placeholder={ledger.smtp_status.test_recipient || "your-email@example.com"}
+                              value={testRecipientMap[d.draft_id] ?? ledger.smtp_status.test_recipient ?? ""}
+                              onChange={(e) =>
+                                setTestRecipientMap((prev) => ({ ...prev, [d.draft_id]: e.target.value }))
+                              }
+                              className="w-56 bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs"
+                            />
+                            <Button
+                              size="sm"
+                              onClick={() => handleSend(d)}
+                              disabled={busyKey === `send-${d.draft_id}`}
+                            >
+                              {busyKey === `send-${d.draft_id}`
+                                ? "Sending…"
+                                : smtpConfigured
+                                  ? "Send test email"
+                                  : "Preview email"}
+                            </Button>
+                          </div>
                         )}
 
                         {(d.status === "approved" || d.status === "sent") &&

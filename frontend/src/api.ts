@@ -517,6 +517,15 @@ export interface SmtpStatus {
   notice: string;
 }
 
+export interface AgentTraceStep {
+  step: number;
+  tool: string;
+  status: "ok" | "fallback";
+  summary: string;
+  writer_mode?: string;
+  grounding_passed?: boolean;
+}
+
 export interface SupplierEmailDraft {
   draft_id: string;
   po_id: string;
@@ -539,6 +548,7 @@ export interface SupplierEmailDraft {
   decided_by: string | null;
   decided_reason: string | null;
   sent_at_utc: string | null;
+  agent_trace?: AgentTraceStep[] | null;
   last_preview: { from: string; to: string; subject: string; body: string; real_supplier_emailed: boolean; supplier_replies_notice: string } | null;
 }
 
@@ -612,6 +622,20 @@ export function createEmailDraft(payload: Record<string, unknown>): Promise<Supp
   });
 }
 
+export function createEmailDraftAgent(payload: Record<string, unknown>): Promise<SupplierEmailDraft> {
+  return fetchJson("/api/emails/draft-agent", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function checkSmtpConfig(): Promise<{ ok: boolean; message: string; smtp_status: SmtpStatus }> {
+  return fetchJson("/api/emails/test-smtp-check", {
+    method: "POST",
+  });
+}
+
 export function editEmailDraft(draftId: string, payload: { subject: string; body: string; reason?: string }): Promise<SupplierEmailDraft> {
   return fetchJson(`/api/emails/${encodeURIComponent(draftId)}`, {
     method: "PUT",
@@ -639,11 +663,19 @@ export function decideEmailDraft(draftId: string, action: "approve" | "reject", 
   });
 }
 
-export function sendEmailDraft(draftId: string, reason = "Manager preview / test send"): Promise<Record<string, unknown>> {
+export function sendEmailDraft(
+  draftId: string,
+  reason = "Manager preview / test send",
+  toEmail?: string
+): Promise<Record<string, unknown>> {
+  const payload: Record<string, unknown> = { reason };
+  if (toEmail && toEmail.trim()) {
+    payload.to_email = toEmail.trim();
+  }
   return fetchJson(`/api/emails/${encodeURIComponent(draftId)}/send`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ reason }),
+    body: JSON.stringify(payload),
   });
 }
 

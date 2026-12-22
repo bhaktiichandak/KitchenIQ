@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import smtplib
 import sqlite3
 import ssl
@@ -26,6 +27,8 @@ from datetime import datetime, timezone
 from email.message import EmailMessage
 from pathlib import Path
 from typing import Any
+
+_EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$")
 
 from src import config
 from src.io_utils import read_csv_safe
@@ -63,6 +66,7 @@ EMAIL_DDL: tuple[str, ...] = (
         send_count INTEGER NOT NULL DEFAULT 0,
         smtp_configured_at_send INTEGER NOT NULL DEFAULT 0,
         last_preview_json TEXT,
+        agent_trace_json TEXT,
         created_by TEXT NOT NULL,
         decided_by TEXT,
         decided_reason TEXT,
@@ -179,6 +183,9 @@ class SupplierEmailWorkflow:
         with sqlite3.connect(self.sqlite_path) as conn:
             for stmt in EMAIL_DDL:
                 conn.execute(stmt)
+            cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(supplier_email_drafts)").fetchall()}
+            if "agent_trace_json" not in cols:
+                conn.execute("ALTER TABLE supplier_email_drafts ADD COLUMN agent_trace_json TEXT;")
             conn.commit()
 
     def _audit(
@@ -217,6 +224,10 @@ class SupplierEmailWorkflow:
         created_by: str = "agent_draft",
         is_demo: bool = False,
         note: str = "",
+        use_agent: bool = False,
+        agent_mode: str = "synthetic",
+        approvals_db_path=None,
+        llm_caller=None,
     ) -> dict[str, Any]:
         if quantity <= 0.0:
             raise ValueError("quantity must be > 0 to draft a purchase order email.")
@@ -251,20 +262,58 @@ class SupplierEmailWorkflow:
             ).fetchone()[0] + 1
             po_id = f"PO8_{outlet_id}_{ingredient_id}_{date_tag}_{seq:03d}"
             draft_id = f"EML_{po_id}"
+            agent_trace_json: str | None = None
+            audit_action = "created"
+            audit_actor_type = "system"
+            audit_reason = "Drafted from baseline_sS shortage action"
+            audit_detail: dict[str, Any] = {"quantity": float(quantity), "unit": unit, "total_cost": total_cost}
 
-            subject, body = _render_default_email(
-                po_id=po_id,
-                outlet_id=outlet_id,
-                supplier_name=supplier_name,
-                ingredient_name=ingredient_name,
-                ingredient_id=ingredient_id,
-                quantity=float(quantity),
-                unit=unit,
-                unit_price=float(unit_price),
-                total_cost=total_cost,
-                expected_arrival_date=expected_arrival_date,
-                rule_label="baseline_sS (reused verbatim from policy_parameters.csv + warmup_config.py)",
-            )
+            if use_agent:
+                from src.agent.po_email_agent import run_po_email_agent
+
+                ag = run_po_email_agent(
+                    po_id=po_id,
+                    outlet_id=outlet_id,
+                    ingredient_id=ingredient_id,
+                    ingredient_name=ingredient_name,
+                    supplier_id=supplier_id,
+                    supplier_name=supplier_name,
+                    quantity=float(quantity),
+                    unit=unit,
+                    unit_price=float(unit_price),
+                    total_cost=total_cost,
+                    expected_arrival_date=expected_arrival_date,
+                    ledger=self.ledger,
+                    mode=agent_mode,
+                    approvals_db_path=approvals_db_path,
+                    llm_caller=llm_caller,
+                )
+                subject = ag["subject"]
+                body = ag["body"]
+                agent_trace_json = json.dumps(ag["agent_trace"])
+                audit_action = "agent_draft_created"
+                audit_actor_type = "agent_draft"
+                audit_reason = f"Agentic PO email draft ({ag['writer_mode']}, grounding_passed={ag['grounding_passed']})"
+                audit_detail = {
+                    **audit_detail,
+                    "writer_mode": ag["writer_mode"],
+                    "grounding_passed": ag["grounding_passed"],
+                    "steps": len(ag["agent_trace"]),
+                }
+            else:
+                subject, body = _render_default_email(
+                    po_id=po_id,
+                    outlet_id=outlet_id,
+                    supplier_name=supplier_name,
+                    ingredient_name=ingredient_name,
+                    ingredient_id=ingredient_id,
+                    quantity=float(quantity),
+                    unit=unit,
+                    unit_price=float(unit_price),
+                    total_cost=total_cost,
+                    expected_arrival_date=expected_arrival_date,
+                    rule_label="baseline_sS (reused verbatim from policy_parameters.csv + warmup_config.py)",
+                )
 
             conn.execute(
                 """
@@ -281,22 +330,23 @@ class SupplierEmailWorkflow:
                 INSERT INTO supplier_email_drafts
                     (draft_id, po_id, outlet_id, ingredient_id, ingredient_name, supplier_id, supplier_name,
                      quantity, unit, unit_price, total_cost, expected_arrival_date, to_email, subject, body,
-                     status, send_mode, send_count, smtp_configured_at_send, created_by, created_at_utc, updated_at_utc)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', 'dry_run_preview', 0, 0, ?, ?, ?)
+                     status, send_mode, send_count, smtp_configured_at_send, agent_trace_json,
+                     created_by, created_at_utc, updated_at_utc)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', 'dry_run_preview', 0, 0, ?, ?, ?, ?)
                 """,
                 (draft_id, po_id, outlet_id, ingredient_id, ingredient_name, supplier_id, supplier_name,
                  float(quantity), unit, float(unit_price), total_cost, expected_arrival_date, to_email, subject, body,
-                 created_by.strip(), ts, ts),
+                 agent_trace_json, created_by.strip(), ts, ts),
             )
             self._audit(
                 conn,
                 draft_id=draft_id,
                 po_id=po_id,
-                action="created",
+                action=audit_action,
                 actor=created_by.strip(),
-                actor_type="system",
-                reason="Drafted from baseline_sS shortage action",
-                detail={"quantity": float(quantity), "unit": unit, "total_cost": total_cost},
+                actor_type=audit_actor_type,
+                reason=audit_reason,
+                detail=audit_detail,
             )
             conn.commit()
         return self.get_draft(draft_id)
@@ -309,6 +359,7 @@ class SupplierEmailWorkflow:
             raise KeyError(f"Draft not found: {draft_id}")
         d = dict(row)
         d["last_preview"] = json.loads(d["last_preview_json"]) if d.get("last_preview_json") else None
+        d["agent_trace"] = json.loads(d["agent_trace_json"]) if d.get("agent_trace_json") else None
         return d
 
     def list_drafts(self, outlet_id: str | None = None) -> list[dict[str, Any]]:
@@ -325,6 +376,7 @@ class SupplierEmailWorkflow:
         for r in rows:
             d = dict(r)
             d["last_preview"] = json.loads(d["last_preview_json"]) if d.get("last_preview_json") else None
+            d["agent_trace"] = json.loads(d["agent_trace_json"]) if d.get("agent_trace_json") else None
             out.append(d)
         return out
 
@@ -586,9 +638,13 @@ class SupplierEmailWorkflow:
         draft_id: str,
         actor: str,
         reason: str = "Manager triggered test email / dry-run preview",
+        to_email_override: str | None = None,
     ) -> dict[str, Any]:
         if not actor.strip():
             raise ValueError("actor is required.")
+        clean_override = (to_email_override or "").strip() or None
+        if clean_override is not None and not _EMAIL_RE.match(clean_override):
+            raise ValueError(f"Invalid recipient email address: '{clean_override}'.")
         smtp = get_smtp_status()
         ts = _now_utc()
 
@@ -613,11 +669,13 @@ class SupplierEmailWorkflow:
                     f"Draft {draft_id} cannot be sent from status='{status}'. Explicit human approval is required first."
                 )
 
-            recipient = smtp["test_recipient"] or "dry-run-preview@localhost"
+            recipient = clean_override or smtp["test_recipient"] or "dry-run-preview@localhost"
+            raw_subject = str(d["subject"])
+            safe_subject = raw_subject if "[KitchenIQ TEST" in raw_subject else f"[KitchenIQ TEST] {raw_subject}"
             preview_payload = {
                 "from": smtp["smtp_from"] or "dry-run-sender@localhost",
                 "to": recipient,
-                "subject": d["subject"],
+                "subject": safe_subject,
                 "body": d["body"],
                 "real_supplier_emailed": False,
                 "supplier_replies_notice": SUPPLIER_REPLIES_NOTICE,
@@ -658,11 +716,11 @@ class SupplierEmailWorkflow:
                     "notice": DRY_RUN_NOTICE,
                 }
 
-            # Test-mode real SMTP send — strictly to KITCHENIQ_TEST_EMAIL_TO ONLY!
+            # Test-mode real SMTP send — sends to test recipient ONLY (never marks sent if SMTP fails!)
             msg = EmailMessage()
             msg["From"] = smtp["smtp_from"]
             msg["To"] = recipient
-            msg["Subject"] = d["subject"]
+            msg["Subject"] = safe_subject
             msg.set_content(d["body"])
 
             host = os.environ["KITCHENIQ_SMTP_HOST"].strip()
@@ -671,15 +729,31 @@ class SupplierEmailWorkflow:
             password = os.environ["KITCHENIQ_SMTP_PASS"].strip()
 
             context = ssl.create_default_context()
-            if port == 465:
-                with smtplib.SMTP_SSL(host, port, context=context, timeout=15) as server:
-                    server.login(user, password)
-                    server.send_message(msg)
-            else:
-                with smtplib.SMTP(host, port, timeout=15) as server:
-                    server.starttls(context=context)
-                    server.login(user, password)
-                    server.send_message(msg)
+            try:
+                if port == 465:
+                    with smtplib.SMTP_SSL(host, port, context=context, timeout=15) as server:
+                        server.login(user, password)
+                        server.send_message(msg)
+                else:
+                    with smtplib.SMTP(host, port, timeout=15) as server:
+                        server.starttls(context=context)
+                        server.login(user, password)
+                        server.send_message(msg)
+            except Exception as exc:
+                self._audit(
+                    conn,
+                    draft_id=draft_id,
+                    po_id=po_id,
+                    action="smtp_send_failed",
+                    actor=actor.strip(),
+                    actor_type="human",
+                    reason=f"SMTP failed ({type(exc).__name__}); draft left approved",
+                    detail={"to": recipient, "error_type": type(exc).__name__},
+                )
+                conn.commit()
+                raise RuntimeError(
+                    f"SMTP send failed ({type(exc).__name__}): {exc}. Draft remains 'approved' and was not marked sent."
+                ) from exc
 
             conn.execute(
                 """

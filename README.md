@@ -32,7 +32,9 @@ Older historical backtest replay (`2025-12-01`–`2025-12-28`), policy evaluatio
   - **`Print prep sheet`** on `Today` produces a print-ready Morning Kitchen Prep & Fridge Pull Sheet combining dish counts, ingredient prep quantities, **`Use first` batch IDs** (excluding expired), and expected deliveries due today.
   - **`Advanced → Waste & Margins`** (`GET /api/cafe/insights`, `owner`/`manager` only) reports total `₹` lost to waste, expired stock value excluded, top wasted ingredients, and per-dish food-cost `%` / gross margin.
   - Human-only approve/reject (`HTTP 409` on duplicate open PO, double decision, or double send; `HTTP 403` on unapproved send).
-  - **Dry-run preview by default:** No email leaves the machine until ALL SMTP env vars (`KITCHENIQ_SMTP_HOST`, `KITCHENIQ_SMTP_USER`, `KITCHENIQ_SMTP_PASS`, `KITCHENIQ_TEST_EMAIL_TO`) are configured in `.env`. Test mode sends **only** to `KITCHENIQ_TEST_EMAIL_TO` (your own address).
+  - **Agentic AI PO Email Drafter (`src/agent/po_email_agent.py`):** Clicking **`AI Draft Email`** runs a 4-step logged tool loop (`check_shortage_state` → `lookup_supplier_policy` → `check_urgent_context` → `compose_and_verify`), saves the `agent_trace` on the draft card, supports optional **Gemini / OpenAI** wording via `.env` (using already-installed `httpx`; default is offline grounded agent), and enforces a **verbatim numeric grounding guard** that blocks hallucinated prices/quantities. The agent can **only** create a `draft` — never approve or send.
+  - **Zero-dependency `.env` loader (`src/env_loader.py`):** Automatically reads local `.env` (gitignored) on startup without overriding existing env vars or exposing secrets.
+  - **Dry-run preview & real test-mode SMTP:** No email leaves the machine until ALL SMTP env vars (`KITCHENIQ_SMTP_HOST`, `KITCHENIQ_SMTP_USER`, `KITCHENIQ_SMTP_PASS`, `KITCHENIQ_TEST_EMAIL_TO`) are configured in `.env`. In test mode, `owner`/`manager` can verify SMTP login (`Check SMTP login`), enter their own test recipient email before clicking **`Send test email`**, and receive the `[KitchenIQ TEST]` email over `STARTTLS`/`SSL`. Failed SMTP sends return `HTTP 502` and leave the draft `approved`.
   - **Physical stock is added only when delivery is recorded** (`Mark Delivery Received`).
   - Rejecting a draft releases `on_order_qty`.
   - Explicit UI notice everywhere: **`"Supplier replies are not read automatically."`**
@@ -123,7 +125,7 @@ No admin rights or global installs are required. Run commands inside `<project-r
 python -m venv venv
 .\venv\Scripts\python.exe -m pip install -r requirements-stage6.txt
 
-# Automated test suite (108 tests: parity, anti-leakage, causality, ledger, batches, emails, PO qty edit, CSV import, insights, TreeSHAP Q&A, supplier RAG, Menu, customer ordering/notifications/GST billing/privacy, security hardening/CSRF/rate limits/RBAC, single-counted shortage demand, auth, API)
+# Automated test suite (111 tests: parity, anti-leakage, causality, ledger, batches, emails, agentic PO email & grounding guard, PO qty edit, CSV import, insights, TreeSHAP Q&A, supplier RAG, Menu, customer ordering/notifications/GST billing/privacy, security hardening/CSRF/rate limits/RBAC, single-counted shortage demand, auth, API)
 .\venv\Scripts\python.exe -m pytest -q tests/
 ```
 
