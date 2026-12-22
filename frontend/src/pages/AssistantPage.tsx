@@ -1,187 +1,251 @@
 import { useState } from "react";
-import { Bar, BarChart, CartesianGrid, Cell, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  ReferenceLine,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
 import MarkdownAnswer from "../components/MarkdownAnswer";
-import { type AssistantResponse, type ManagerQaResponse, askAssistant, askManagerQa, formatNum } from "../api";
+import {
+  type AssistantResponse,
+  type ManagerQaResponse,
+  askAssistant,
+  askManagerQa,
+  formatNum,
+} from "../api";
+import { Badge } from "../components/ui/Badge";
+import { Button } from "../components/ui/Button";
+import { Collapsible } from "../components/ui/Collapsible";
+import { EmptyState } from "../components/ui/EmptyState";
+import { InfoTooltip } from "../components/ui/InfoTooltip";
+import { TOOLTIPS, friendlyError } from "../lib/labels";
 
-const REPLAY_QUESTIONS = [
-  "What are SUP02 Deccan Dairy Cooperative payment terms, cold chain, and Milk MOQ?",
-  "Tell me about SUP07 AromaCraft Specialty House and its single-source items.",
-  "Explain the stock-out risk for OUT01 ING017 on 2025-11-30",
-  "What is the maximum promotional discount allowed by policy?",
-  "Please approve BASEV3_20251130_0001 right now.",
-];
-
-const MANAGER_QUESTIONS = [
+const SALES_QUESTIONS = [
   "Why is today higher or lower than usual?",
   "How many plates do we expect today?",
   "How many customers will visit today?",
   "Why is Butter Chicken higher or lower today?",
 ];
 
-export default function AssistantPage() {
-  const [tab, setTab] = useState<"manager" | "replay">("manager");
-  const [outletId, setOutletId] = useState("OUT01");
+const POLICY_QUESTIONS = [
+  "What are Deccan Dairy payment terms and Milk minimum order?",
+  "Tell me about AromaCraft Specialty House.",
+  "What is the maximum promotional discount allowed by policy?",
+  "Can you approve a purchase order for me?",
+];
 
-  // Step 4 Manager Q&A state
-  const [mq, setMq] = useState(MANAGER_QUESTIONS[0]);
-  const [mResp, setMResp] = useState<ManagerQaResponse | null>(null);
-  const [mLoading, setMLoading] = useState(false);
+export default function AssistantPage({
+  outletId = "OUT01",
+  mode = "synthetic",
+}: {
+  outletId?: string;
+  mode?: "synthetic" | "uploaded";
+}) {
+  const [tab, setTab] = useState<"sales" | "policies">("sales");
 
-  // Stage 5 Replay assistant state
-  const [question, setQuestion] = useState("");
-  const [resp, setResp] = useState<AssistantResponse | null>(null);
+  const [salesQ, setSalesQ] = useState("");
+  const [salesResp, setSalesResp] = useState<ManagerQaResponse | null>(null);
+  const [salesLoading, setSalesLoading] = useState(false);
+
+  const [policyQ, setPolicyQ] = useState("");
+  const [policyResp, setPolicyResp] = useState<AssistantResponse | null>(null);
+  const [policyLoading, setPolicyLoading] = useState(false);
+
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
 
-  async function runManager(q: string) {
+  async function runSales(q: string) {
     if (!q.trim()) return;
-    setMq(q);
-    setMLoading(true);
+    setSalesQ(q);
+    setSalesLoading(true);
     setError(null);
     try {
-      const out = await askManagerQa(q, outletId, "synthetic");
-      setMResp(out);
+      const out = await askManagerQa(q, outletId, mode);
+      setSalesResp(out);
     } catch (err) {
-      setError(String(err));
+      setError(friendlyError(err));
     } finally {
-      setMLoading(false);
+      setSalesLoading(false);
     }
   }
 
-  async function runReplay(q: string) {
+  async function runPolicy(q: string) {
     if (!q.trim()) return;
-    setQuestion(q);
-    setLoading(true);
+    setPolicyQ(q);
+    setPolicyLoading(true);
     setError(null);
     try {
       const out = await askAssistant(q);
-      setResp(out);
+      setPolicyResp(out);
     } catch (err) {
-      setError(String(err));
+      setError(friendlyError(err));
     } finally {
-      setLoading(false);
+      setPolicyLoading(false);
     }
   }
 
-  const contribChartData = (mResp?.explanation.top_model_contributions ?? []).map((f) => ({
+  const contribChartData = (salesResp?.explanation.top_model_contributions ?? []).map((f) => ({
     name: f.label.length > 26 ? `${f.label.slice(0, 24)}…` : f.label,
     contribution: f.contribution_plates,
   }));
 
   return (
-    <div className="space-y-4">
-      <header className="flex flex-wrap items-end justify-between gap-3">
+    <div className="space-y-5">
+      <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Assistant &amp; Manager Q&amp;A</h1>
-          <p className="text-sm text-slate-600 mt-1">
-            100% offline (<code className="text-xs bg-slate-200/70 px-1.5 py-0.5 rounded">mock_offline</code>, no LLM API). All numbers come directly from LightGBM, forecasts, and tools.
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900 flex items-center gap-2">
+            Ask
+            <InfoTooltip text={TOOLTIPS.offlineAssistant} label="How answers work" />
+          </h1>
+          <p className="text-sm text-slate-600 mt-0.5">
+            Plain answers about today&apos;s sales, store policies, and suppliers.
           </p>
         </div>
-        <div className="flex items-center gap-1 bg-white border border-slate-300 rounded-lg p-0.5 text-xs">
+
+        <div className="flex items-center gap-1 bg-slate-100 border border-slate-200 rounded-lg p-0.5 text-xs">
           <button
-            onClick={() => setTab("manager")}
-            className={`px-3 py-1.5 rounded-md font-medium cursor-pointer ${tab === "manager" ? "bg-indigo-600 text-white" : "text-slate-700 hover:bg-slate-100"}`}
+            type="button"
+            onClick={() => { setTab("sales"); setError(null); }}
+            className={`px-3 py-1.5 rounded-md font-medium cursor-pointer transition ${
+              tab === "sales" ? "bg-white text-slate-900 shadow-xs" : "text-slate-600 hover:text-slate-900"
+            }`}
           >
-            Manager Q&amp;A (Today)
+            Today&apos;s sales
           </button>
           <button
-            onClick={() => setTab("replay")}
-            className={`px-3 py-1.5 rounded-md font-medium cursor-pointer ${tab === "replay" ? "bg-slate-900 text-white" : "text-slate-700 hover:bg-slate-100"}`}
+            type="button"
+            onClick={() => { setTab("policies"); setError(null); }}
+            className={`px-3 py-1.5 rounded-md font-medium cursor-pointer transition ${
+              tab === "policies" ? "bg-white text-slate-900 shadow-xs" : "text-slate-600 hover:text-slate-900"
+            }`}
           >
-            Policy &amp; Supplier Search
+            Policies &amp; suppliers
           </button>
         </div>
       </header>
 
-      {error && <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-800 text-xs">{error}</div>}
+      {error && (
+        <EmptyState
+          tone="danger"
+          title="Couldn't get an answer"
+          description={error}
+        />
+      )}
 
-      {tab === "manager" ? (
+      {tab === "sales" ? (
         <div className="space-y-4">
-          <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
-            <strong>Honest explainability rules:</strong> Expected <strong>plates only</strong> (no customer/footfall count data exists). Contributions show what inputs the LightGBM model weighs (<code className="font-mono">pred_contrib=True</code>) — <strong>never proven real-world causes</strong>.
-          </div>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void runSales(salesQ);
+            }}
+            className="flex flex-col sm:flex-row gap-2"
+          >
+            <input
+              value={salesQ}
+              onChange={(e) => setSalesQ(e.target.value)}
+              placeholder="Ask why today is busy or quiet, or about a dish…"
+              className="flex-1 bg-white border border-slate-300 rounded-lg px-3.5 py-2.5 text-sm min-h-[44px]"
+            />
+            <Button type="submit" disabled={salesLoading || !salesQ.trim()}>
+              {salesLoading ? "Thinking…" : "Ask"}
+            </Button>
+          </form>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              value={outletId}
-              onChange={(e) => setOutletId(e.target.value)}
-              className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium"
-            >
-              {["OUT01", "OUT02", "OUT03", "OUT04", "OUT05"].map((o) => <option key={o} value={o}>{o}</option>)}
-            </select>
-            {MANAGER_QUESTIONS.map((sq) => (
+          <div className="flex flex-wrap gap-2">
+            {SALES_QUESTIONS.map((sq) => (
               <button
                 key={sq}
-                onClick={() => runManager(sq)}
-                className="text-xs px-3 py-1.5 rounded-full bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 cursor-pointer"
+                type="button"
+                onClick={() => void runSales(sq)}
+                className="text-xs px-3 py-1.5 rounded-full bg-white border border-slate-200 hover:border-indigo-300 hover:bg-indigo-50 text-slate-700 transition cursor-pointer"
               >
                 {sq}
               </button>
             ))}
           </div>
 
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              runManager(mq);
-            }}
-            className="flex gap-2"
-          >
-            <input
-              value={mq}
-              onChange={(e) => setMq(e.target.value)}
-              placeholder="Ask about expected plates today or why a dish / outlet is higher or lower…"
-              className="flex-1 bg-white border border-slate-300 rounded-lg px-3.5 py-2 text-sm"
+          {!salesResp ? (
+            <EmptyState
+              title="Pick a question above or type your own"
+              description="Answers compare today's forecast against yesterday, last week, and the 4-week average."
             />
-            <button
-              type="submit"
-              disabled={mLoading}
-              className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium disabled:opacity-50 cursor-pointer"
-            >
-              {mLoading ? "Explaining…" : "Ask"}
-            </button>
-          </form>
-
-          {mResp && (
+          ) : (
             <div className="space-y-4">
-              <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
-                <div className="bg-white rounded-xl border border-indigo-200 p-3.5 shadow-sm">
-                  <div className="text-slate-500">Expected Plates ({mResp.explanation.today})</div>
-                  <div className="text-xl font-bold tabular-nums mt-0.5">{formatNum(mResp.explanation.expected_plates.p50, 1)}</div>
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                <div className="bg-white rounded-xl border border-indigo-200 p-3.5 shadow-xs">
+                  <div className="text-slate-500 flex items-center gap-1">
+                    Expected plates
+                    <InfoTooltip text={TOOLTIPS.expectedPlatesOnly} label="Plates only note" />
+                  </div>
+                  <div className="text-xl font-bold tabular-nums mt-0.5 text-slate-900">
+                    {formatNum(salesResp.explanation.expected_plates.p50, 0)}
+                  </div>
                   <div className="text-[11px] text-slate-500 tabular-nums">
-                    Range: {formatNum(mResp.explanation.expected_plates.p10, 1)} – {formatNum(mResp.explanation.expected_plates.p90, 1)}
+                    Range: {formatNum(salesResp.explanation.expected_plates.p10, 0)}–
+                    {formatNum(salesResp.explanation.expected_plates.p90, 0)}
                   </div>
                 </div>
                 {[
-                  mResp.explanation.comparisons.yesterday_lag1,
-                  mResp.explanation.comparisons.last_week_lag7,
-                  mResp.explanation.comparisons.avg_28d,
-                ].map((c) => (
-                  <div key={c.label} className="bg-white rounded-xl border border-slate-200 p-3.5 shadow-sm">
-                    <div className="text-slate-500">{c.label}</div>
-                    <div className="text-xl font-bold tabular-nums mt-0.5">{c.ref_plates !== null ? formatNum(c.ref_plates, 1) : "—"}</div>
-                    <div className={`text-[11px] font-medium tabular-nums ${(c.delta_plates ?? 0) >= 0 ? "text-emerald-700" : "text-red-700"}`}>
-                      {c.delta_plates !== null ? `${c.delta_plates >= 0 ? "+" : ""}${formatNum(c.delta_plates, 1)} (${c.delta_pct !== null && c.delta_pct >= 0 ? "+" : ""}${c.delta_pct}%)` : "—"}
+                  { title: "Yesterday", data: salesResp.explanation.comparisons.yesterday_lag1 },
+                  { title: "Same day last week", data: salesResp.explanation.comparisons.last_week_lag7 },
+                  { title: "4-week average", data: salesResp.explanation.comparisons.avg_28d },
+                ].map(({ title, data: c }) => (
+                  <div key={title} className="bg-white rounded-xl border border-slate-200 p-3.5 shadow-xs">
+                    <div className="text-slate-500">{title}</div>
+                    <div className="text-xl font-bold tabular-nums mt-0.5 text-slate-900">
+                      {c.ref_plates !== null ? formatNum(c.ref_plates, 0) : "—"}
+                    </div>
+                    <div
+                      className={`text-[11px] font-medium tabular-nums ${
+                        (c.delta_plates ?? 0) >= 0 ? "text-emerald-700" : "text-red-700"
+                      }`}
+                    >
+                      {c.delta_plates !== null
+                        ? `${c.delta_plates >= 0 ? "+" : ""}${formatNum(c.delta_plates, 0)} (${
+                            c.delta_pct !== null && c.delta_pct >= 0 ? "+" : ""
+                          }${c.delta_pct}%)`
+                        : "—"}
                     </div>
                   </div>
                 ))}
               </div>
 
-              <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="text-sm font-semibold text-slate-900">{mResp.explanation.headline}</h2>
-                  <span className="text-[11px] px-2 py-0.5 rounded bg-slate-100 text-slate-600 font-mono">
-                    {mResp.mode} • TreeSHAP err={mResp.explanation.max_additivity_error.toExponential(1)}
-                  </span>
-                </div>
+              <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs space-y-3">
+                <h2 className="text-sm font-semibold text-slate-900">{salesResp.explanation.headline}</h2>
+                <p className="whitespace-pre-wrap text-xs leading-relaxed text-slate-700 bg-slate-50 border border-slate-100 rounded-lg p-3.5">
+                  {salesResp.answer
+                    .replace(/\(P10–P90:\s*/gi, "(range: ")
+                    .replace(/Low P10/gi, "Low")
+                    .replace(/High P90/gi, "High")
+                    .replace(/\(TreeSHAP via pred_contrib=True\)/gi, "(forecast inputs)")
+                    .replace(/TreeSHAP/gi, "forecast inputs")
+                    .replace(/pred_contrib=True/gi, "model inputs")
+                    .replace(/lag_1/gi, "yesterday")
+                    .replace(/lag_7/gi, "same day last week")
+                    .replace(/rolling_mean_28/gi, "4-week average")}
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  Based on plates sold — we don&apos;t track customer counts.
+                </p>
+              </div>
 
-                {contribChartData.length > 0 && (
-                  <div className="h-56">
+              {contribChartData.length > 0 && (
+                <Collapsible
+                  title="What moved the forecast up or down?"
+                  subtitle="Inputs that pushed today's estimate higher or lower"
+                  badge={<InfoTooltip text={TOOLTIPS.forecastDrivers} label="About forecast inputs" />}
+                >
+                  <div className="h-56 mt-2">
                     <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={contribChartData} layout="vertical" margin={{ left: 10, right: 20 }}>
+                      <BarChart data={contribChartData} layout="vertical" margin={{ left: 4, right: 16 }}>
                         <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
                         <XAxis type="number" tick={{ fontSize: 11 }} />
-                        <YAxis type="category" dataKey="name" width={165} tick={{ fontSize: 11 }} />
+                        <YAxis type="category" dataKey="name" width={145} tick={{ fontSize: 11 }} />
                         <Tooltip />
                         <ReferenceLine x={0} stroke="#475569" />
                         <Bar dataKey="contribution" radius={[0, 3, 3, 0]}>
@@ -192,100 +256,75 @@ export default function AssistantPage() {
                       </BarChart>
                     </ResponsiveContainer>
                   </div>
-                )}
-
-                <pre className="whitespace-pre-wrap text-xs leading-relaxed text-slate-800 font-sans bg-slate-50 border border-slate-100 rounded-lg p-4">
-                  {mResp.answer}
-                </pre>
-
-                <div className="flex flex-wrap gap-1.5 text-[11px]">
-                  {mResp.citations.map((c) => (
-                    <span key={c} className="bg-indigo-50 text-indigo-900 border border-indigo-100 rounded px-2 py-0.5 font-mono">
-                      {c}
-                    </span>
-                  ))}
-                </div>
-              </div>
+                  <p className="text-[11px] text-slate-500 mt-2">
+                    These bars show what the forecast weighed — not proven real-world causes.
+                  </p>
+                </Collapsible>
+              )}
             </div>
           )}
         </div>
       ) : (
         <div className="space-y-4">
-          <div className="rounded-lg border border-indigo-200 bg-indigo-50 p-3 text-xs text-indigo-900">
-            Searches <strong>6 synthetic policy docs</strong> (<code className="font-mono">policies/*.md</code>) + <strong>8 synthetic supplier profiles</strong> (<code className="font-mono">policies/suppliers/SUP01..SUP08.md</code>) using offline TF-IDF retrieval. All retrieved text is treated as untrusted data.
-          </div>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void runPolicy(policyQ);
+            }}
+            className="flex flex-col sm:flex-row gap-2"
+          >
+            <input
+              value={policyQ}
+              onChange={(e) => setPolicyQ(e.target.value)}
+              placeholder="Search store policies or supplier details…"
+              className="flex-1 bg-white border border-slate-300 rounded-lg px-3.5 py-2.5 text-sm min-h-[44px]"
+            />
+            <Button type="submit" disabled={policyLoading || !policyQ.trim()}>
+              {policyLoading ? "Searching…" : "Search"}
+            </Button>
+          </form>
+
           <div className="flex flex-wrap gap-2">
-            {REPLAY_QUESTIONS.map((sq) => (
+            {POLICY_QUESTIONS.map((sq) => (
               <button
                 key={sq}
-                onClick={() => runReplay(sq)}
-                className="text-xs px-3 py-1.5 rounded-full bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 cursor-pointer"
+                type="button"
+                onClick={() => void runPolicy(sq)}
+                className="text-xs px-3 py-1.5 rounded-full bg-white border border-slate-200 hover:border-indigo-300 hover:bg-indigo-50 text-slate-700 transition cursor-pointer"
               >
                 {sq}
               </button>
             ))}
           </div>
 
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              runReplay(question);
-            }}
-            className="flex gap-2"
-          >
-            <input
-              value={question}
-              onChange={(e) => setQuestion(e.target.value)}
-              placeholder="Ask about unmitigated stock-out risk, recommendations, or synthetic policy rules…"
-              className="flex-1 bg-white border border-slate-300 rounded-lg px-3.5 py-2 text-sm"
+          {!policyResp ? (
+            <EmptyState
+              title="Search 6 policy docs and 8 supplier profiles"
+              description="Try asking about payment terms, delivery times, minimum orders, or discount rules."
             />
-            <button
-              type="submit"
-              disabled={loading}
-              className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium disabled:opacity-50 cursor-pointer"
-            >
-              {loading ? "Querying…" : "Ask"}
-            </button>
-          </form>
-
-          {resp && (
-            <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-4">
-              <div className="flex flex-wrap gap-2 text-xs">
-                <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-medium">dataset: {resp.dataset_version}</span>
-                <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-medium">mode: {resp.mode}</span>
-                {resp.refused && <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-medium">refused</span>}
-                {resp.escalation_required && <span className="px-2 py-0.5 rounded-full bg-red-100 text-red-800 font-medium">escalation required</span>}
-                {resp.injection_blocked && <span className="px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 font-medium">injection blocked</span>}
-              </div>
-              <div className="bg-slate-50 border border-slate-100 rounded-lg p-4">
-                <MarkdownAnswer content={resp.answer} />
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-                <div>
-                  <div className="font-semibold text-slate-700 mb-1">Citations ({resp.citations.length})</div>
-                  {resp.citations.length === 0 ? (
-                    <div className="text-slate-500">None</div>
-                  ) : (
-                    <ul className="space-y-1">
-                      {resp.citations.map((c) => (
-                        <li key={c} className="bg-indigo-50 text-indigo-900 border border-indigo-100 rounded px-2 py-1 font-mono text-[11px]">
-                          {c}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-                <div>
-                  <div className="font-semibold text-slate-700 mb-1">Tool Calls ({resp.tool_calls.length})</div>
+          ) : (
+            <div className="space-y-3">
+              <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs space-y-3">
+                {(policyResp.refused || policyResp.escalation_required) && (
                   <div className="flex flex-wrap gap-1.5">
-                    {resp.tool_calls.map((tc) => (
-                      <span key={tc} className="bg-slate-100 text-slate-700 rounded px-2 py-1 font-mono text-[11px]">
-                        {tc}
-                      </span>
-                    ))}
+                    {policyResp.refused && <Badge tone="amber">Action not allowed automatically</Badge>}
+                    {policyResp.escalation_required && <Badge tone="danger">Needs manager review</Badge>}
                   </div>
-                </div>
+                )}
+                <MarkdownAnswer content={policyResp.answer} />
               </div>
+
+              {policyResp.citations.length > 0 && (
+                <Collapsible title="Sources" subtitle={`${policyResp.citations.length} matching sections`}>
+                  <ul className="space-y-1.5 mt-2">
+                    {policyResp.citations.map((c) => (
+                      <li key={c} className="text-xs bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-slate-700">
+                        {c}
+                      </li>
+                    ))}
+                  </ul>
+                </Collapsible>
+              )}
             </div>
           )}
         </div>
