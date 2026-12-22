@@ -415,6 +415,9 @@ export interface ExpiryOfferRow {
   unit: string;
   expiry_date: string;
   days_left: number;
+  batch_id?: number | null;
+  batch_label?: string;
+  batch_qty?: number;
   leftover_qty: number;
   action_type: "offer" | "use_first" | "review";
   dish_id: string;
@@ -452,6 +455,22 @@ export interface ExpiryOffersResponse {
   auth_warning?: string;
 }
 
+export interface StockBatchRow {
+  batch_id: number;
+  batch_label: string;
+  batch_code: string | null;
+  outlet_id: string;
+  ingredient_id: string;
+  unit: string;
+  opening_qty: number;
+  remaining_qty: number;
+  received_date: string;
+  expiry_date: string;
+  days_left: number;
+  status: "ok" | "use_first" | "expired";
+  note: string;
+}
+
 export interface LedgerBalanceRow {
   outlet_id: string;
   ingredient_id: string;
@@ -464,6 +483,10 @@ export interface LedgerBalanceRow {
   inventory_position_qty: number;
   last_physical_count_date: string | null;
   last_physical_variance_qty: number | null;
+  batch_count?: number;
+  active_batch_count?: number;
+  status?: "ok" | "use_first" | "expired" | "empty";
+  batches?: StockBatchRow[];
   label: string;
 }
 
@@ -677,6 +700,43 @@ export function postLedgerEvent(payload: Record<string, unknown>): Promise<Recor
   });
 }
 
+export function addLedgerBatch(payload: {
+  outlet_id: string;
+  ingredient_id: string;
+  qty: number;
+  expiry_date: string;
+  batch_id?: string;
+  note?: string;
+}): Promise<Record<string, unknown>> {
+  return fetchJson("/api/ledger/batches", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateLedgerBatchQty(
+  batchId: number,
+  payload: { new_qty: number; reason?: string }
+): Promise<Record<string, unknown>> {
+  return fetchJson(`/api/ledger/batches/${encodeURIComponent(batchId)}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function wasteLedgerBatch(
+  batchId: number,
+  payload: { qty: number; note?: string }
+): Promise<Record<string, unknown>> {
+  return fetchJson(`/api/ledger/batches/${encodeURIComponent(batchId)}/waste`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
 export interface MenuAvailability {
   status: "available" | "limited" | "unavailable" | "unknown";
   max_servings: number | null;
@@ -709,6 +769,8 @@ export interface MenuActiveOffer {
   assumed_uplift_pct: number;
   estimated_net_benefit_inr: number;
   today_extra_plates_assumed: number;
+  batch_label?: string;
+  batch_qty?: number;
 }
 
 export interface MenuActiveOfferSummary {
@@ -723,6 +785,8 @@ export interface MenuActiveOfferSummary {
   customer_message: string;
   availability_status: MenuAvailability["status"];
   reason_ingredient: string;
+  batch_label?: string;
+  batch_qty?: number;
   days_left: number;
   assumed_uplift_pct: number;
 }

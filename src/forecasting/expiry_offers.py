@@ -206,7 +206,18 @@ def _fefo_allocate_ingredient_leftovers(
     for idx, row in enumerate(valid.itertuples(index=False)):
         days_left = int(row.days_left)
         if 0 <= days_left <= EXPIRY_WINDOW_DAYS and rem_qtys[idx] > 1e-6:
+            bid_val = getattr(row, "batch_id", None)
+            blabel_val = getattr(row, "batch_label", None)
+            bid_str = str(bid_val).strip() if bid_val is not None else ""
+            batch_id_clean = int(bid_val) if bid_str.isdigit() else None
+            batch_label_clean = (
+                str(blabel_val).strip()
+                if blabel_val is not None and str(blabel_val).strip() not in ("", "nan", "None")
+                else (bid_str if bid_str and bid_str not in ("nan", "None") else f"EXP-{str(row.expiry_date)}")
+            )
             out.append({
+                "batch_id": batch_id_clean,
+                "batch_label": batch_label_clean,
                 "expiry_date": str(row.expiry_date),
                 "days_left": days_left,
                 "opening_batch_qty": round(float(row.available_qty), 3),
@@ -331,15 +342,19 @@ def compute_expiry_offers(
         iname = str(im.get("ingredient_name", iid))
         unit = str(im.get("unit", ""))
 
-        # Group leftover rows by expiry_date (earliest expiring first)
+        # Group leftover rows by expiry_date (earliest expiring first), keeping batch id(s) & total batch qty
         by_exp: dict[str, dict[str, Any]] = {}
         for lb in leftover_batches:
             ed = lb["expiry_date"]
             if ed not in by_exp:
-                by_exp[ed] = dict(lb)
+                entry = dict(lb)
+                entry["batch_labels"] = [lb["batch_label"]]
+                by_exp[ed] = entry
             else:
                 by_exp[ed]["opening_batch_qty"] = round(by_exp[ed]["opening_batch_qty"] + lb["opening_batch_qty"], 3)
                 by_exp[ed]["leftover_qty"] = round(by_exp[ed]["leftover_qty"] + lb["leftover_qty"], 3)
+                if lb["batch_label"] not in by_exp[ed]["batch_labels"]:
+                    by_exp[ed]["batch_labels"].append(lb["batch_label"])
 
         for exp_date_str, lb in sorted(by_exp.items()):
             days_left = int(lb["days_left"])
@@ -472,6 +487,9 @@ def compute_expiry_offers(
                 "unit": unit,
                 "expiry_date": exp_date_str,
                 "days_left": days_left,
+                "batch_id": lb.get("batch_id"),
+                "batch_label": ", ".join(lb.get("batch_labels") or [str(lb.get("batch_label", ""))]),
+                "batch_qty": round(float(lb.get("opening_batch_qty", leftover_qty)), 3),
                 "leftover_qty": round(leftover_qty, 3),
                 "action_type": action_type,
                 "dish_id": best_eval["menu_item_id"] if best_eval else "",

@@ -23,7 +23,8 @@ Older historical backtest replay (`2025-12-01`–`2025-12-28`), policy evaluatio
 - **CSV Uploads (`src/forecasting/uploads.py`):** Upload `Sales CSV` (auto-depletes the stock ledger **idempotently**, once per `(sale_date, outlet_id)`, and keeps uploaded history separate in `data/extended/uploaded/`), `Current Stock CSV`, and `Optional Events/Promos CSV`.
 
 ### 1.2 Stock Ledger & Supplier Email Drafts (`src/ledger/`)
-- **FEFO batch ledger (`stock_ledger.py`):** Tracks `opening_count`, `delivery`, `sales_depletion` (automatic, strictly once per date/outlet), `waste`, and `physical_count_correction` (logs exact variance against estimated stock) inside gitignored `data/simulated/ledger_v1.sqlite`.
+- **FEFO batch ledger (`stock_ledger.py`):** Tracks `opening_count`, `delivery`, `sales_depletion` (automatic, strictly once per date/outlet), `waste` (FEFO or single-batch discard), and `physical_count_correction` (including single-batch quantity edits with exact variance) inside gitignored `data/simulated/ledger_v1.sqlite`. Optional `batch_id` (`batch_code`) supported per batch; **expired batches (`days_left < 0`) never count as usable stock**.
+- **Stock screen & multi-batch CSVs:** One row per ingredient with total usable quantity, batch count, soonest expiry, and status (`OK` / `Use first` / `Expired`). Clicking a row expands its batches (`Batch ID`, `Qty`, `Expiry`, `Days left`, `OK`/`Use first`/`Expired`) with **`Edit qty`** (`manager`/`owner`) and **`Discard`** (`staff`/`manager`/`owner`). Stock CSV uploads accept multiple rows per ingredient/outlet with optional `batch_id`, rejecting duplicate `batch_id`s, exact duplicate rows, negative quantities, invalid dates, and unknown IDs. Three multi-batch demo CSVs live in `data/examples/`: `sample_current_stock_demo.csv`, `sample_surplus_stock_demo.csv`, and `sample_multibatch_stock_demo.csv`. Offer and `use_first` cards display exact `batch_label`, `batch_qty`, and expiry date.
 - **Worked Reconciliation:** Exact identity breakdown per ingredient (`Opening + Deliveries − Sales × recipe − Waste ± Count adj = Current estimated stock`, showing each auto-depleted sales day and `identity diff: 0.0000`).
 - **Supplier PO Email Drafts (`supplier_emails.py`):** Full lifecycle **`draft → approved → sent (dry-run preview until SMTP configured) → received`** (or `rejected`).
   - Edit wording while `draft`.
@@ -113,7 +114,7 @@ No admin rights or global installs are required. Run commands inside `<project-r
 python -m venv venv
 .\venv\Scripts\python.exe -m pip install -r requirements-stage6.txt
 
-# Automated test suite (84 tests: parity, anti-leakage, causality, ledger, emails, TreeSHAP Q&A, supplier RAG, Menu, customer privacy, single-counted shortage demand, API)
+# Automated test suite (97 tests: parity, anti-leakage, causality, ledger, batches, emails, TreeSHAP Q&A, supplier RAG, Menu, customer privacy, single-counted shortage demand, auth/RBAC, API)
 .\venv\Scripts\python.exe -m pytest -q tests/
 ```
 

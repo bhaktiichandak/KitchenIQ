@@ -140,9 +140,11 @@ def validate_and_save_stock_csv(
 
     qty = pd.to_numeric(df["available_qty"], errors="coerce")
     if qty.isna().any():
-        raise ValueError("available_qty contains non-numeric or missing values.")
+        bad_rows = [int(i) + 2 for i in df.index[qty.isna()].tolist()[:5]]
+        raise ValueError(f"available_qty contains non-numeric or missing values on CSV line(s) {bad_rows}.")
     if (qty < 0).any():
-        raise ValueError("available_qty cannot be negative.")
+        bad_rows = [int(i) + 2 for i in df.index[qty < 0].tolist()[:5]]
+        raise ValueError(f"available_qty cannot be negative (CSV line(s) {bad_rows}).")
     df["available_qty"] = qty.astype(float)
 
     try:
@@ -150,14 +152,36 @@ def validate_and_save_stock_csv(
     except Exception as exc:
         raise ValueError(f"Invalid expiry_date values: {exc}") from exc
 
+    has_batch_col = "batch_id" in df.columns
+    if has_batch_col:
+        df["batch_id"] = df["batch_id"].fillna("").astype(str).str.strip()
+        non_empty = df.loc[df["batch_id"] != ""]
+        dup_codes = non_empty.duplicated(subset=["outlet_id", "ingredient_id", "batch_id"], keep=False)
+        if dup_codes.any():
+            sample = non_empty.loc[dup_codes, ["outlet_id", "ingredient_id", "batch_id"]].drop_duplicates().head(3).to_dict("records")
+            raise ValueError(f"Duplicate batch_id detected: {sample}.")
+        empty_codes = df.loc[df["batch_id"] == ""]
+        if not empty_codes.empty:
+            dup_exact = empty_codes.duplicated(subset=["outlet_id", "ingredient_id", "available_qty", "expiry_date"], keep=False)
+            if dup_exact.any():
+                sample = empty_codes.loc[dup_exact, ["outlet_id", "ingredient_id", "available_qty", "expiry_date"]].drop_duplicates().head(3).to_dict("records")
+                raise ValueError(f"Exact duplicate batch row detected (add a distinct batch_id or merge rows): {sample}.")
+    else:
+        dup_exact = df.duplicated(subset=["outlet_id", "ingredient_id", "available_qty", "expiry_date"], keep=False)
+        if dup_exact.any():
+            sample = df.loc[dup_exact, ["outlet_id", "ingredient_id", "available_qty", "expiry_date"]].drop_duplicates().head(3).to_dict("records")
+            raise ValueError(f"Exact duplicate batch row detected (add a distinct batch_id or merge rows): {sample}.")
+
+    out_cols = ["outlet_id", "ingredient_id", "available_qty", "expiry_date"] + (["batch_id"] if has_batch_col else [])
     out_path = Path(stock_out_path) if stock_out_path is not None else UPLOADED_STOCK_CSV
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    df[["outlet_id", "ingredient_id", "available_qty", "expiry_date"]].to_csv(out_path, index=False)
+    df[out_cols].to_csv(out_path, index=False)
     return {
         "status": "ok",
         "rows_saved": int(len(df)),
         "outlets_covered": int(df["outlet_id"].nunique()),
         "ingredients_covered": int(df["ingredient_id"].nunique()),
+        "multi_batch_ingredients": int((df.groupby(["outlet_id", "ingredient_id"]).size() > 1).sum()),
         "saved_to": out_path.name,
     }
 

@@ -345,7 +345,9 @@ export default function TodayPage({
                           </span>
                         </div>
                         <div className="text-[11px] text-emerald-900/80">
-                          {off.reason_ingredient} ({off.days_left}d left) · assumed +{off.assumed_uplift_pct}% uplift
+                          {off.batch_label ? `Batch ${off.batch_label} · ` : ""}
+                          {off.reason_ingredient}
+                          {off.batch_qty ? ` (${formatNum(off.batch_qty, 1)})` : ""} ({off.days_left}d left) · assumed +{off.assumed_uplift_pct}% uplift
                         </div>
                       </div>
                       <Button

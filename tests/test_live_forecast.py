@@ -71,7 +71,8 @@ def test_weather_fallback_labelled_clearly() -> None:
     assert w_meta["is_live_weather"] is False
 
 
-def test_api_cafe_live_returns_no_stock_prompt_and_backtest_vs_lag7(tmp_path: Path) -> None:
+def test_api_cafe_live_returns_no_stock_prompt_and_backtest_vs_lag7(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("src.api.main.UPLOADED_STOCK_CSV", tmp_path / "nonexistent_uploaded_stock.csv")
     client = make_authenticated_client(tmp_path, sqlite_path=tmp_path / "test_live.sqlite")
     r = client.get("/api/cafe/live?outlet_id=OUT01&mode=synthetic")
     assert r.status_code == 200

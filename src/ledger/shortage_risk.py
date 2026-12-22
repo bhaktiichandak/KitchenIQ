@@ -304,8 +304,9 @@ def compute_expiry_offers_from_df(
             "uplift_assumption_pct": 30.0,
             "setup_cost_inr": 250.0,
         }
+    keep_cols = [c for c in ("outlet_id", "ingredient_id", "available_qty", "expiry_date", "batch_id", "batch_label") if c in batches_df.columns]
     with tempfile.NamedTemporaryFile("w", suffix=".csv", delete=False, encoding="utf-8") as tmp:
-        batches_df[["outlet_id", "ingredient_id", "available_qty", "expiry_date"]].to_csv(tmp, index=False)
+        batches_df[keep_cols].to_csv(tmp, index=False)
         tmp_path = Path(tmp.name)
     try:
         res = compute_expiry_offers(

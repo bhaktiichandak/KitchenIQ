@@ -2,8 +2,11 @@ import { Fragment, useCallback, useEffect, useState } from "react";
 import {
   type ExpiryOfferRow,
   type ExpiryOffersResponse,
+  type LedgerBalanceRow,
   type LedgerResponse,
+  type StockBatchRow,
   type UserRole,
+  addLedgerBatch,
   decideExpiryOffer,
   formatInr,
   formatNum,
@@ -11,7 +14,9 @@ import {
   getLedger,
   postLedgerEvent,
   seedDemoLedger,
+  updateLedgerBatchQty,
   uploadCafeCsv,
+  wasteLedgerBatch,
 } from "../api";
 import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
@@ -36,6 +41,20 @@ interface StockPageProps {
   onModeChange: (m: "synthetic" | "uploaded") => void;
 }
 
+function BatchStatusBadge({ status }: { status: StockBatchRow["status"] }) {
+  if (status === "expired") return <Badge tone="danger">Expired</Badge>;
+  if (status === "use_first") return <Badge tone="amber">Use first</Badge>;
+  return <Badge tone="success">OK</Badge>;
+}
+
+function IngredientStatusBadge({ row }: { row: LedgerBalanceRow }) {
+  if (row.status === "expired") return <Badge tone="danger">Expired</Badge>;
+  if (row.status === "use_first") return <Badge tone="amber">Use first</Badge>;
+  if (row.status === "empty") return <Badge tone="neutral">Empty</Badge>;
+  if (row.expired_qty_excluded > 0) return <Badge tone="danger">Expired excl.</Badge>;
+  return <Badge tone="success">OK</Badge>;
+}
+
 export default function StockPage({
   outletId,
   mode,
@@ -47,6 +66,7 @@ export default function StockPage({
   const canManage = userRole === "owner" || userRole === "manager";
   const isOwner = userRole === "owner";
   const { showToast } = useToast();
+
   const [ledger, setLedger] = useState<LedgerResponse | null>(null);
   const [expiry, setExpiry] = useState<ExpiryOffersResponse | null>(null);
   const [selectedIng, setSelectedIng] = useState("ING017");
@@ -57,12 +77,30 @@ export default function StockPage({
   const [seeding, setSeeding] = useState(false);
 
   // Panels
+  const [showAddBatch, setShowAddBatch] = useState(false);
   const [showEventForm, setShowEventForm] = useState(false);
   const [showUpload, setShowUpload] = useState(false);
   const [expandedIng, setExpandedIng] = useState<string | null>(null);
   const [expandedOfferMath, setExpandedOfferMath] = useState<string | null>(null);
 
-  // Stock update form
+  // Add Batch form
+  const [batchIngId, setBatchIngId] = useState("ING017");
+  const [batchCode, setBatchCode] = useState("");
+  const [batchQty, setBatchQty] = useState("");
+  const [batchExpiry, setBatchExpiry] = useState(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 5);
+    return d.toISOString().slice(0, 10);
+  });
+  const [batchNote, setBatchNote] = useState("");
+  const [savingBatch, setSavingBatch] = useState(false);
+
+  // Inline Batch Edit / Discard state
+  const [editingBatch, setEditingBatch] = useState<{ batch: StockBatchRow; qty: string; reason: string } | null>(null);
+  const [wastingBatch, setWastingBatch] = useState<{ batch: StockBatchRow; qty: string; note: string } | null>(null);
+  const [batchActionBusy, setBatchActionBusy] = useState(false);
+
+  // Generic Stock event form (counts / waste / deliveries)
   const [eventType, setEventType] = useState<"physical_count_correction" | "opening_count" | "delivery" | "waste">("physical_count_correction");
   const [eventDate, setEventDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [ingId, setIngId] = useState("ING017");
@@ -101,12 +139,76 @@ export default function StockPage({
     setSeeding(true);
     try {
       await seedDemoLedger(outletId);
-      showToast("Demo stock loaded (3 days of sample sales applied).");
+      showToast("Demo stock loaded (with multiple batches per key ingredient).");
       onDataChanged();
     } catch (err) {
       showToast(friendlyError(err), "error");
     } finally {
       setSeeding(false);
+    }
+  }
+
+  async function handleAddBatch(e: React.FormEvent) {
+    e.preventDefault();
+    setSavingBatch(true);
+    try {
+      const res = await addLedgerBatch({
+        outlet_id: outletId,
+        ingredient_id: batchIngId,
+        qty: Number(batchQty),
+        expiry_date: batchExpiry,
+        batch_id: batchCode.trim() || undefined,
+        note: batchNote.trim() || undefined,
+      });
+      showToast(`Added batch ${String(res.batch_label ?? "")} (${batchQty}).`);
+      setBatchCode("");
+      setBatchQty("");
+      setBatchNote("");
+      setShowAddBatch(false);
+      setExpandedIng(batchIngId);
+      onDataChanged();
+    } catch (err) {
+      showToast(friendlyError(err), "error");
+    } finally {
+      setSavingBatch(false);
+    }
+  }
+
+  async function handleSaveBatchEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingBatch) return;
+    setBatchActionBusy(true);
+    try {
+      await updateLedgerBatchQty(editingBatch.batch.batch_id, {
+        new_qty: Number(editingBatch.qty),
+        reason: editingBatch.reason.trim() || "Manual batch count update",
+      });
+      showToast(`Updated batch ${editingBatch.batch.batch_label} to ${editingBatch.qty} ${editingBatch.batch.unit}.`);
+      setEditingBatch(null);
+      onDataChanged();
+    } catch (err) {
+      showToast(friendlyError(err), "error");
+    } finally {
+      setBatchActionBusy(false);
+    }
+  }
+
+  async function handleConfirmBatchWaste(e: React.FormEvent) {
+    e.preventDefault();
+    if (!wastingBatch) return;
+    setBatchActionBusy(true);
+    try {
+      await wasteLedgerBatch(wastingBatch.batch.batch_id, {
+        qty: Number(wastingBatch.qty),
+        note: wastingBatch.note.trim() || "Discarded from Stock",
+      });
+      showToast(`Discarded ${wastingBatch.qty} ${wastingBatch.batch.unit} from batch ${wastingBatch.batch.batch_label}.`);
+      setWastingBatch(null);
+      onDataChanged();
+    } catch (err) {
+      showToast(friendlyError(err), "error");
+    } finally {
+      setBatchActionBusy(false);
     }
   }
 
@@ -204,12 +306,215 @@ export default function StockPage({
     if (statusFilter === "ordered") return b.on_order_qty > 0;
     if (statusFilter === "expiring") {
       const dl = daysUntil(b.earliest_expiry_date);
-      return dl !== null && dl <= 3;
+      return b.status === "use_first" || b.status === "expired" || (dl !== null && dl <= 3);
     }
     return true;
   });
 
   const rec = ledger.worked_example_reconciliation;
+
+  function renderBatchPanel(b: LedgerBalanceRow) {
+    const ingBatches = b.batches ?? [];
+    return (
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="text-[11px] font-semibold text-slate-800">
+            Batches for {b.ingredient_name} ({ingBatches.length})
+          </div>
+          {canManage && (
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={(e) => {
+                e.stopPropagation();
+                setBatchIngId(b.ingredient_id);
+                setShowAddBatch(true);
+                setShowEventForm(false);
+                setShowUpload(false);
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              }}
+            >
+              + Add batch
+            </Button>
+          )}
+        </div>
+
+        {ingBatches.length === 0 ? (
+          <div className="text-xs text-slate-500">No active batches on hand.</div>
+        ) : (
+          <div className="space-y-1.5">
+            {ingBatches.map((bt) => {
+              const isEditing = editingBatch?.batch.batch_id === bt.batch_id;
+              const isWasting = wastingBatch?.batch.batch_id === bt.batch_id;
+              return (
+                <div
+                  key={bt.batch_id}
+                  className={`rounded-lg border p-2.5 text-xs ${
+                    bt.status === "expired"
+                      ? "bg-red-50/70 border-red-200"
+                      : bt.status === "use_first"
+                      ? "bg-amber-50/70 border-amber-200"
+                      : "bg-white border-slate-200"
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono font-semibold text-slate-900">{bt.batch_label}</span>
+                      <BatchStatusBadge status={bt.status} />
+                      <span className="tabular-nums font-semibold">
+                        {formatNum(bt.remaining_qty)} {bt.unit}
+                      </span>
+                      <span className="text-slate-600 tabular-nums">
+                        Exp: {formatShortDate(bt.expiry_date)} (
+                        {bt.days_left < 0
+                          ? `${Math.abs(bt.days_left)}d overdue`
+                          : bt.days_left === 0
+                          ? "today"
+                          : `${bt.days_left}d left`}
+                        )
+                      </span>
+                    </div>
+
+                    {!isEditing && !isWasting && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {canManage && (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setEditingBatch({ batch: bt, qty: String(bt.remaining_qty), reason: "" });
+                              setWastingBatch(null);
+                            }}
+                          >
+                            Edit qty
+                          </Button>
+                        )}
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setWastingBatch({
+                              batch: bt,
+                              qty: bt.status === "expired" ? String(bt.remaining_qty) : "",
+                              note: bt.status === "expired" ? "Expired batch discarded" : "",
+                            });
+                            setEditingBatch(null);
+                          }}
+                        >
+                          Discard
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+
+                  {isEditing && editingBatch && (
+                    <form
+                      onSubmit={handleSaveBatchEdit}
+                      onClick={(e) => e.stopPropagation()}
+                      className="mt-2 pt-2 border-t border-slate-200 flex flex-wrap items-end gap-2"
+                    >
+                      <label className="text-[11px]">
+                        <span className="font-medium text-slate-700">New qty ({bt.unit})</span>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          required
+                          value={editingBatch.qty}
+                          onChange={(e) => setEditingBatch({ ...editingBatch, qty: e.target.value })}
+                          className="mt-0.5 block w-28 bg-white border border-slate-300 rounded px-2 py-1 text-xs"
+                        />
+                      </label>
+                      <label className="text-[11px] flex-1 min-w-[140px]">
+                        <span className="font-medium text-slate-700">Reason</span>
+                        <input
+                          value={editingBatch.reason}
+                          onChange={(e) => setEditingBatch({ ...editingBatch, reason: e.target.value })}
+                          placeholder="e.g. Recounted shelf"
+                          className="mt-0.5 block w-full bg-white border border-slate-300 rounded px-2 py-1 text-xs"
+                        />
+                      </label>
+                      <Button size="sm" type="submit" disabled={batchActionBusy}>Save</Button>
+                      <Button size="sm" variant="ghost" onClick={() => setEditingBatch(null)}>Cancel</Button>
+                    </form>
+                  )}
+
+                  {isWasting && wastingBatch && (
+                    <form
+                      onSubmit={handleConfirmBatchWaste}
+                      onClick={(e) => e.stopPropagation()}
+                      className="mt-2 pt-2 border-t border-red-200 flex flex-wrap items-end gap-2"
+                    >
+                      <label className="text-[11px]">
+                        <span className="font-medium text-red-900">Discard qty (max {formatNum(bt.remaining_qty)} {bt.unit})</span>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0.01"
+                          max={bt.remaining_qty}
+                          required
+                          value={wastingBatch.qty}
+                          onChange={(e) => setWastingBatch({ ...wastingBatch, qty: e.target.value })}
+                          className="mt-0.5 block w-28 bg-white border border-red-300 rounded px-2 py-1 text-xs"
+                        />
+                      </label>
+                      <label className="text-[11px] flex-1 min-w-[140px]">
+                        <span className="font-medium text-red-900">Reason</span>
+                        <input
+                          value={wastingBatch.note}
+                          onChange={(e) => setWastingBatch({ ...wastingBatch, note: e.target.value })}
+                          placeholder="e.g. Spoiled / damaged"
+                          className="mt-0.5 block w-full bg-white border border-red-300 rounded px-2 py-1 text-xs"
+                        />
+                      </label>
+                      <Button size="sm" variant="danger" type="submit" disabled={batchActionBusy}>Confirm discard</Button>
+                      <Button size="sm" variant="ghost" onClick={() => setWastingBatch(null)}>Cancel</Button>
+                    </form>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {rec && rec.ingredient_id === b.ingredient_id && (
+          <div className="pt-2 border-t border-indigo-100">
+            <div className="text-[11px] font-semibold text-indigo-950 mb-1.5">
+              How on-hand stock adds up (excluding expired batches):
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 text-xs">
+              <div className="bg-white rounded-lg border border-indigo-100 p-2">
+                <div className="text-[10px] text-slate-500">Starting</div>
+                <div className="font-semibold tabular-nums">{formatNum(rec.opening_qty)}</div>
+              </div>
+              <div className="bg-white rounded-lg border border-indigo-100 p-2">
+                <div className="text-[10px] text-slate-500">+ Deliveries</div>
+                <div className="font-semibold tabular-nums">{formatNum(rec.delivery_qty)}</div>
+              </div>
+              <div className="bg-white rounded-lg border border-indigo-100 p-2">
+                <div className="text-[10px] text-slate-500">− Sales</div>
+                <div className="font-semibold tabular-nums text-amber-800">{formatNum(rec.sales_depletion_qty)}</div>
+              </div>
+              <div className="bg-white rounded-lg border border-indigo-100 p-2">
+                <div className="text-[10px] text-slate-500">− Waste</div>
+                <div className="font-semibold tabular-nums text-red-700">{formatNum(rec.waste_qty)}</div>
+              </div>
+              <div className="bg-white rounded-lg border border-indigo-100 p-2">
+                <div className="text-[10px] text-slate-500">± Count adj</div>
+                <div className="font-semibold tabular-nums">{formatNum(rec.physical_adjustment_qty)}</div>
+              </div>
+              <div className="bg-indigo-600 text-white rounded-lg p-2">
+                <div className="text-[10px] text-indigo-100">= Usable stock</div>
+                <div className="font-bold tabular-nums">{formatNum(rec.estimated_stock_qty)} {rec.unit}</div>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5">
@@ -220,17 +525,22 @@ export default function StockPage({
             <InfoTooltip text={TOOLTIPS.oldestFirst} label="How stock is counted" />
           </h1>
           <p className="text-sm text-slate-600 mt-0.5">
-            Estimated on hand using oldest stock first, updated automatically from sales.
+            One row per ingredient. Click any row to inspect, edit, or discard individual batches.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
           {ledger.has_stock_data && (
             <>
-              <Button size="sm" onClick={() => { setShowEventForm((v) => !v); setShowUpload(false); }}>
-                + Update stock
+              {canManage && (
+                <Button size="sm" onClick={() => { setShowAddBatch((v) => !v); setShowEventForm(false); setShowUpload(false); }}>
+                  + Add batch
+                </Button>
+              )}
+              <Button size="sm" variant="secondary" onClick={() => { setShowEventForm((v) => !v); setShowAddBatch(false); setShowUpload(false); }}>
+                Log change
               </Button>
               {canManage && (
-                <Button size="sm" variant="secondary" onClick={() => { setShowUpload((v) => !v); setShowEventForm(false); }}>
+                <Button size="sm" variant="secondary" onClick={() => { setShowUpload((v) => !v); setShowAddBatch(false); setShowEventForm(false); }}>
                   Upload CSV
                 </Button>
               )}
@@ -244,7 +554,78 @@ export default function StockPage({
         </div>
       </header>
 
-      {/* Update Stock Form */}
+      {/* Add Batch Form */}
+      {showAddBatch && canManage && (
+        <form onSubmit={handleAddBatch} className="bg-white rounded-xl border border-indigo-200 p-4 shadow-xs space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-slate-900">Add a new batch</h2>
+            <Button size="sm" variant="ghost" onClick={() => setShowAddBatch(false)}>Close</Button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
+            <label className="block">
+              <span className="font-medium text-slate-700">Ingredient</span>
+              <select
+                value={batchIngId}
+                onChange={(e) => setBatchIngId(e.target.value)}
+                className="mt-1 w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm"
+              >
+                {ledger.balances.map((b) => (
+                  <option key={b.ingredient_id} value={b.ingredient_id}>
+                    {b.ingredient_name} ({b.unit})
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="font-medium text-slate-700">Batch ID (optional)</span>
+              <input
+                value={batchCode}
+                onChange={(e) => setBatchCode(e.target.value)}
+                placeholder="e.g. PNR-03"
+                className="mt-1 w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm"
+              />
+            </label>
+            <label className="block">
+              <span className="font-medium text-slate-700">Quantity</span>
+              <input
+                type="number"
+                step="0.01"
+                min="0.01"
+                required
+                value={batchQty}
+                onChange={(e) => setBatchQty(e.target.value)}
+                placeholder="e.g. 20"
+                className="mt-1 w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm"
+              />
+            </label>
+            <label className="block">
+              <span className="font-medium text-slate-700">Expiry date</span>
+              <input
+                type="date"
+                required
+                value={batchExpiry}
+                onChange={(e) => setBatchExpiry(e.target.value)}
+                className="mt-1 w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm"
+              />
+            </label>
+            <label className="block">
+              <span className="font-medium text-slate-700">Note (optional)</span>
+              <input
+                value={batchNote}
+                onChange={(e) => setBatchNote(e.target.value)}
+                placeholder="e.g. Morning delivery"
+                className="mt-1 w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm"
+              />
+            </label>
+          </div>
+          <div className="flex gap-2">
+            <Button type="submit" disabled={savingBatch}>{savingBatch ? "Adding…" : "Add batch"}</Button>
+            <Button variant="secondary" onClick={() => setShowAddBatch(false)}>Cancel</Button>
+          </div>
+        </form>
+      )}
+
+      {/* Generic Update Stock Form */}
       {showEventForm && (
         <form onSubmit={handleRecordEvent} className="bg-white rounded-xl border border-indigo-200 p-4 shadow-xs space-y-3">
           <div className="flex items-center justify-between">
@@ -340,7 +721,7 @@ export default function StockPage({
             <Button size="sm" variant="ghost" onClick={() => setShowUpload(false)}>Close</Button>
           </div>
           <p className="text-xs text-slate-600">
-            Sales files update stock automatically once per day. Demo data is kept separate.
+            Stock CSV supports multiple batches per ingredient/outlet: <code className="font-mono text-[11px]">outlet_id, ingredient_id, available_qty, expiry_date</code> (+ optional <code className="font-mono text-[11px]">batch_id</code>).
           </p>
           <div className="flex flex-wrap gap-2">
             <label className="inline-flex items-center px-3 py-2 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-medium cursor-pointer">
@@ -363,7 +744,7 @@ export default function StockPage({
         <EmptyState
           tone="amber"
           title="No stock count recorded yet"
-          description="Load sample stock to see 3 days of automatic sales usage, low-stock alerts, expiring items, and a pre-expired batch excluded from use."
+          description="Load sample stock to see multi-batch tracking, automatic oldest-first usage, expiring items, and an excluded expired batch."
           action={
             isOwner ? (
               <>
@@ -383,12 +764,12 @@ export default function StockPage({
         />
       ) : (
         <>
-          {/* Expiring Soon Offers */}
+          {/* Expiring Soon Offers & Use-First Lists (with batch ID, qty & expiry date) */}
           {expiry && (expiry.offers.length > 0 || expiry.expired_excluded_count > 0) && (
             <section className="space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-                  Expiring soon (within 3 days)
+                  Expiring soon — offers &amp; use first
                   <InfoTooltip text={TOOLTIPS.offerMath} label="How offer savings work" />
                 </h2>
                 {expiry.expired_excluded_count > 0 && (
@@ -405,6 +786,7 @@ export default function StockPage({
                 >
                   <div className="text-sm font-semibold text-slate-900">
                     {activeOffer.action === "approve" ? "Approve offer" : "Reject offer"}: {activeOffer.row.ingredient_name}
+                    {activeOffer.row.batch_label ? ` (Batch ${activeOffer.row.batch_label})` : ""}
                   </div>
                   <label className="block text-xs">
                     <span className="font-medium text-slate-700">Short reason (recorded under your signed-in account)</span>
@@ -444,11 +826,15 @@ export default function StockPage({
                               {o.ingredient_name} — {formatNum(o.leftover_qty)} {o.unit} leftover
                             </span>
                             <Badge tone={tag.tone}>{tag.label}</Badge>
-                            <span className="text-xs text-slate-500">
-                              Expires in {o.days_left}d ({formatShortDate(o.expiry_date)})
-                            </span>
                           </div>
-                          <p className="text-xs text-slate-700">
+                          <div className="text-xs font-medium text-slate-700 tabular-nums">
+                            {o.batch_label ? (
+                              <span>Batch <span className="font-mono">{o.batch_label}</span> · </span>
+                            ) : null}
+                            <span>{formatNum(o.batch_qty ?? o.leftover_qty)} {o.unit} batch · </span>
+                            <span>Expires {formatShortDate(o.expiry_date)} ({o.days_left}d left)</span>
+                          </div>
+                          <p className="text-xs text-slate-600">
                             {o.action_type === "offer"
                               ? `${o.discount_pct}% off ${o.dish_name} · est. net benefit ${formatInr(o.estimated_rupees_saved_inr)} · clears ${formatNum(o.leftover_cleared_pct, 1)}%`
                               : o.reason}
@@ -519,7 +905,7 @@ export default function StockPage({
             </div>
           )}
 
-          {/* Ingredient List + Search */}
+          {/* Ingredient List + Expandable Batches */}
           <section className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
@@ -537,7 +923,7 @@ export default function StockPage({
                     [
                       ["all", "All"],
                       ["ordered", "Ordered"],
-                      ["expiring", "Expiring"],
+                      ["expiring", "Use first"],
                     ] as const
                   ).map(([id, label]) => (
                     <button
@@ -561,16 +947,17 @@ export default function StockPage({
                 <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
                   <tr className="text-left">
                     <th className="px-4 py-2.5">Ingredient</th>
-                    <th className="px-3 py-2.5 text-right">On hand</th>
+                    <th className="px-3 py-2.5 text-right">Total usable</th>
+                    <th className="px-3 py-2.5 text-center">Batches</th>
+                    <th className="px-3 py-2.5">Soonest expiry</th>
                     <th className="px-3 py-2.5 text-right">On order</th>
-                    <th className="px-3 py-2.5">Earliest expiry</th>
                     <th className="px-4 py-2.5 text-right">Status</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {balances.map((b) => {
-                    const dl = daysUntil(b.earliest_expiry_date);
                     const isOpen = expandedIng === b.ingredient_id;
+                    const count = b.batch_count ?? b.batches?.length ?? 0;
                     return (
                       <Fragment key={b.ingredient_id}>
                         <tr
@@ -588,55 +975,28 @@ export default function StockPage({
                           <td className="px-3 py-2.5 text-right tabular-nums font-semibold">
                             {formatNum(b.estimated_stock_qty)} {b.unit}
                           </td>
-                          <td className="px-3 py-2.5 text-right tabular-nums text-slate-600">
-                            {b.on_order_qty > 0 ? `${formatNum(b.on_order_qty)} ${b.unit}` : "—"}
+                          <td className="px-3 py-2.5 text-center">
+                            <span className="text-[11px] text-slate-600 tabular-nums">
+                              {count} {count === 1 ? "batch" : "batches"}
+                            </span>
                           </td>
                           <td className="px-3 py-2.5 tabular-nums text-slate-600">
                             {b.earliest_expiry_date ? formatShortDate(b.earliest_expiry_date) : "—"}
                           </td>
+                          <td className="px-3 py-2.5 text-right tabular-nums text-slate-600">
+                            {b.on_order_qty > 0 ? `${formatNum(b.on_order_qty)} ${b.unit}` : "—"}
+                          </td>
                           <td className="px-4 py-2.5 text-right">
                             <div className="inline-flex gap-1">
-                              {b.expired_qty_excluded > 0 && <Badge tone="danger">Expired excl.</Badge>}
-                              {dl !== null && dl <= 3 && <Badge tone="amber">Expiring</Badge>}
+                              <IngredientStatusBadge row={b} />
                               {b.on_order_qty > 0 && <Badge tone="info">Ordered</Badge>}
-                              {b.expired_qty_excluded === 0 && (dl === null || dl > 3) && b.on_order_qty === 0 && (
-                                <Badge tone="success">OK</Badge>
-                              )}
                             </div>
                           </td>
                         </tr>
-                        {isOpen && rec && rec.ingredient_id === b.ingredient_id && (
-                          <tr key={`${b.ingredient_id}-detail`} className="bg-indigo-50/50">
-                            <td colSpan={5} className="px-6 py-3">
-                              <div className="text-[11px] font-semibold text-indigo-950 mb-2">
-                                How on-hand stock adds up for {rec.ingredient_name}:
-                              </div>
-                              <div className="grid grid-cols-6 gap-2 text-xs">
-                                <div className="bg-white rounded-lg border border-indigo-100 p-2">
-                                  <div className="text-[10px] text-slate-500">Starting</div>
-                                  <div className="font-semibold tabular-nums">{formatNum(rec.opening_qty)}</div>
-                                </div>
-                                <div className="bg-white rounded-lg border border-indigo-100 p-2">
-                                  <div className="text-[10px] text-slate-500">+ Deliveries</div>
-                                  <div className="font-semibold tabular-nums">{formatNum(rec.delivery_qty)}</div>
-                                </div>
-                                <div className="bg-white rounded-lg border border-indigo-100 p-2">
-                                  <div className="text-[10px] text-slate-500">− Sales</div>
-                                  <div className="font-semibold tabular-nums text-amber-800">{formatNum(rec.sales_depletion_qty)}</div>
-                                </div>
-                                <div className="bg-white rounded-lg border border-indigo-100 p-2">
-                                  <div className="text-[10px] text-slate-500">− Waste</div>
-                                  <div className="font-semibold tabular-nums text-red-700">{formatNum(rec.waste_qty)}</div>
-                                </div>
-                                <div className="bg-white rounded-lg border border-indigo-100 p-2">
-                                  <div className="text-[10px] text-slate-500">± Count adj</div>
-                                  <div className="font-semibold tabular-nums">{formatNum(rec.physical_adjustment_qty)}</div>
-                                </div>
-                                <div className="bg-indigo-600 text-white rounded-lg p-2">
-                                  <div className="text-[10px] text-indigo-100">= On hand</div>
-                                  <div className="font-bold tabular-nums">{formatNum(rec.estimated_stock_qty)} {rec.unit}</div>
-                                </div>
-                              </div>
+                        {isOpen && (
+                          <tr className="bg-slate-50/80">
+                            <td colSpan={6} className="px-6 py-3.5">
+                              {renderBatchPanel(b)}
                             </td>
                           </tr>
                         )}
@@ -650,49 +1010,48 @@ export default function StockPage({
             {/* Mobile Stacked Cards */}
             <div className="md:hidden space-y-2">
               {balances.map((b) => {
-                const dl = daysUntil(b.earliest_expiry_date);
                 const isOpen = expandedIng === b.ingredient_id;
+                const count = b.batch_count ?? b.batches?.length ?? 0;
                 return (
-                  <button
+                  <div
                     key={b.ingredient_id}
-                    type="button"
-                    onClick={() => {
-                      const next = isOpen ? null : b.ingredient_id;
-                      setExpandedIng(next);
-                      if (next) setSelectedIng(next);
-                    }}
-                    className="w-full text-left bg-white rounded-xl border border-slate-200 p-3.5 shadow-xs space-y-2 cursor-pointer"
+                    className="bg-white rounded-xl border border-slate-200 p-3.5 shadow-xs space-y-2"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-sm font-semibold text-slate-900">{b.ingredient_name}</span>
-                      <span className="text-sm font-bold tabular-nums">
-                        {formatNum(b.estimated_stock_qty)} {b.unit}
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-slate-600">
-                      <span>
-                        On order: {b.on_order_qty > 0 ? `${formatNum(b.on_order_qty)} ${b.unit}` : "—"} · Exp:{" "}
-                        {b.earliest_expiry_date ? formatShortDate(b.earliest_expiry_date) : "—"}
-                      </span>
-                      {b.expired_qty_excluded > 0 ? (
-                        <Badge tone="danger">Expired excl.</Badge>
-                      ) : dl !== null && dl <= 3 ? (
-                        <Badge tone="amber">Expiring</Badge>
-                      ) : b.on_order_qty > 0 ? (
-                        <Badge tone="info">Ordered</Badge>
-                      ) : (
-                        <Badge tone="success">OK</Badge>
-                      )}
-                    </div>
-                    {isOpen && rec && rec.ingredient_id === b.ingredient_id && (
-                      <div className="pt-2 border-t border-slate-100 text-[11px] text-slate-700 grid grid-cols-2 gap-1.5">
-                        <div>Starting: <strong>{formatNum(rec.opening_qty)}</strong></div>
-                        <div>+ Deliveries: <strong>{formatNum(rec.delivery_qty)}</strong></div>
-                        <div>− Sales: <strong>{formatNum(rec.sales_depletion_qty)}</strong></div>
-                        <div>− Waste: <strong>{formatNum(rec.waste_qty)}</strong></div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = isOpen ? null : b.ingredient_id;
+                        setExpandedIng(next);
+                        if (next) setSelectedIng(next);
+                      }}
+                      className="w-full text-left space-y-1.5 cursor-pointer"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-semibold text-slate-900">
+                          <span className="text-slate-400 mr-1">{isOpen ? "▾" : "▸"}</span>
+                          {b.ingredient_name}
+                        </span>
+                        <span className="text-sm font-bold tabular-nums">
+                          {formatNum(b.estimated_stock_qty)} {b.unit}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-slate-600">
+                        <span>
+                          {count} {count === 1 ? "batch" : "batches"} · Exp:{" "}
+                          {b.earliest_expiry_date ? formatShortDate(b.earliest_expiry_date) : "—"}
+                        </span>
+                        <div className="inline-flex gap-1">
+                          <IngredientStatusBadge row={b} />
+                          {b.on_order_qty > 0 && <Badge tone="info">Ordered</Badge>}
+                        </div>
+                      </div>
+                    </button>
+                    {isOpen && (
+                      <div className="pt-2 border-t border-slate-100">
+                        {renderBatchPanel(b)}
                       </div>
                     )}
-                  </button>
+                  </div>
                 );
               })}
             </div>
@@ -711,6 +1070,7 @@ export default function StockPage({
                       <th className="py-2 pr-3">Type</th>
                       <th className="py-2 pr-3">Ingredient</th>
                       <th className="py-2 pr-3 text-right">Change</th>
+                      <th className="py-2 pr-3">By</th>
                       <th className="py-2">Note</th>
                     </tr>
                   </thead>
@@ -725,6 +1085,7 @@ export default function StockPage({
                           <td className="py-2 pr-3 text-right tabular-nums whitespace-nowrap">
                             {formatNum(ev.qty_delta)} {ev.unit}
                           </td>
+                          <td className="py-2 pr-3 text-slate-600">{ev.actor}</td>
                           <td className="py-2 text-slate-500">{ev.note}</td>
                         </tr>
                       );

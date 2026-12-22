@@ -111,6 +111,27 @@ class CsvUploadRequest(BaseModel):
     csv_text: str = Field(..., min_length=1)
 
 
+class BatchCreateRequest(BaseModel):
+    outlet_id: str = Field(..., min_length=1, max_length=20)
+    ingredient_id: str = Field(..., min_length=1, max_length=20)
+    qty: float = Field(..., gt=0.0)
+    expiry_date: str
+    event_date: str | None = None
+    batch_id: str | None = Field(default=None, max_length=60)
+    note: str = Field(default="", max_length=300)
+
+
+class BatchUpdateQtyRequest(BaseModel):
+    new_qty: float = Field(..., ge=0.0)
+    reason: str = Field(default="Manual batch count adjustment", max_length=300)
+
+
+class BatchWasteRequest(BaseModel):
+    qty: float = Field(..., gt=0.0)
+    event_date: str | None = None
+    note: str = Field(default="", max_length=300)
+
+
 class LedgerEventRequest(BaseModel):
     event_type: Literal["opening_count", "delivery", "waste", "physical_count_correction"]
     event_date: str
@@ -955,6 +976,81 @@ def create_app(
                 actor=user.username,
                 note=body.note,
             )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/ledger/batches")
+    def post_add_batch(
+        body: BatchCreateRequest,
+        user: AuthUser = Depends(require_roles("owner", "manager")),
+    ) -> dict[str, Any]:
+        from datetime import date as _d
+
+        _check_outlet(user, body.outlet_id)
+        try:
+            return ledger.add_opening_or_delivery(
+                event_type="delivery",
+                event_date=body.event_date or _d.today().isoformat(),
+                outlet_id=body.outlet_id,
+                ingredient_id=body.ingredient_id,
+                qty=body.qty,
+                expiry_date=body.expiry_date,
+                actor=user.username,
+                note=body.note,
+                batch_code=body.batch_id,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.put("/api/ledger/batches/{batch_id}")
+    def put_update_batch(
+        batch_id: int,
+        body: BatchUpdateQtyRequest,
+        user: AuthUser = Depends(require_roles("owner", "manager")),
+    ) -> dict[str, Any]:
+        try:
+            existing = ledger.get_batch(batch_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        _check_outlet(user, str(existing["outlet_id"]))
+        try:
+            return ledger.update_batch_qty(
+                batch_id=batch_id,
+                outlet_id=str(existing["outlet_id"]),
+                new_qty=body.new_qty,
+                actor=user.username,
+                reason=body.reason,
+            )
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/ledger/batches/{batch_id}/waste")
+    def post_waste_batch(
+        batch_id: int,
+        body: BatchWasteRequest,
+        user: AuthUser = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        from datetime import date as _d
+
+        try:
+            existing = ledger.get_batch(batch_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        _check_outlet(user, str(existing["outlet_id"]))
+        try:
+            return ledger.record_waste(
+                event_date=body.event_date or _d.today().isoformat(),
+                outlet_id=str(existing["outlet_id"]),
+                ingredient_id=str(existing["ingredient_id"]),
+                qty=body.qty,
+                actor=user.username,
+                note=body.note,
+                batch_id=batch_id,
+            )
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 

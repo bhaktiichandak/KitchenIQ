@@ -84,31 +84,94 @@ def seed_demo_opening_count(
     seeded = 0
     for r in ing.itertuples(index=False):
         iid = str(r.ingredient_id)
-        if iid in ("ING006", "ING017", "ING012", "ING004"):
-            qty = opening_demo_qty[iid]
-            exp = (today_d + timedelta(days=4)).isoformat()
-            note = f"DEMO opening count ({opening_days_ago}d ago, near-shortage after depletion)"
-        elif iid == "ING009":
-            qty = opening_demo_qty[iid]
-            exp = (today_d + timedelta(days=2)).isoformat()
-            note = f"DEMO opening count ({opening_days_ago}d ago, near-expiry surplus Cream)"
+        if iid == "ING006":  # Chicken: 2 staggered batches summing to 115 kg
+            for bcode, bqty, d_off in [("CHK-D1", 55.0, 2), ("CHK-D2", 60.0, 6)]:
+                ledger.add_opening_or_delivery(
+                    event_type="opening_count",
+                    event_date=open_str,
+                    outlet_id=outlet_id,
+                    ingredient_id=iid,
+                    qty=bqty,
+                    expiry_date=(today_d + timedelta(days=d_off)).isoformat(),
+                    actor="demo_seed",
+                    note=f"DEMO opening batch {bcode} ({opening_days_ago}d ago)",
+                    is_demo=True,
+                    batch_code=bcode,
+                )
+                seeded += 1
+        elif iid == "ING017":  # Paneer: 2 staggered batches summing to 105 kg
+            for bcode, bqty, d_off in [("PNR-D1", 55.0, 3), ("PNR-D2", 50.0, 7)]:
+                ledger.add_opening_or_delivery(
+                    event_type="opening_count",
+                    event_date=open_str,
+                    outlet_id=outlet_id,
+                    ingredient_id=iid,
+                    qty=bqty,
+                    expiry_date=(today_d + timedelta(days=d_off)).isoformat(),
+                    actor="demo_seed",
+                    note=f"DEMO opening batch {bcode} ({opening_days_ago}d ago)",
+                    is_demo=True,
+                    batch_code=bcode,
+                )
+                seeded += 1
+        elif iid == "ING012":  # Milk: 2 usable batches summing to 40 L (+ 1 expired batch below = 3 batches total)
+            for bcode, bqty, d_off in [("MLK-D1", 22.0, 2), ("MLK-D2", 18.0, 5)]:
+                ledger.add_opening_or_delivery(
+                    event_type="opening_count",
+                    event_date=open_str,
+                    outlet_id=outlet_id,
+                    ingredient_id=iid,
+                    qty=bqty,
+                    expiry_date=(today_d + timedelta(days=d_off)).isoformat(),
+                    actor="demo_seed",
+                    note=f"DEMO opening batch {bcode} ({opening_days_ago}d ago)",
+                    is_demo=True,
+                    batch_code=bcode,
+                )
+                seeded += 1
+        elif iid == "ING004":  # Cabbage: 1 near-shortage batch
+            ledger.add_opening_or_delivery(
+                event_type="opening_count",
+                event_date=open_str,
+                outlet_id=outlet_id,
+                ingredient_id=iid,
+                qty=opening_demo_qty[iid],
+                expiry_date=(today_d + timedelta(days=4)).isoformat(),
+                actor="demo_seed",
+                note=f"DEMO opening count ({opening_days_ago}d ago, near-shortage after depletion)",
+                is_demo=True,
+                batch_code="CAB-D1",
+            )
+            seeded += 1
+        elif iid == "ING009":  # Cream: 3 batches (2 near-expiry surplus + 1 healthy)
+            for bcode, bqty, d_off in [("CRM-D1", 68.0, 2), ("CRM-D2", 50.0, 3)]:
+                ledger.add_opening_or_delivery(
+                    event_type="opening_count",
+                    event_date=open_str,
+                    outlet_id=outlet_id,
+                    ingredient_id=iid,
+                    qty=bqty,
+                    expiry_date=(today_d + timedelta(days=d_off)).isoformat(),
+                    actor="demo_seed",
+                    note=f"DEMO opening batch {bcode} (near-expiry surplus Cream)",
+                    is_demo=True,
+                    batch_code=bcode,
+                )
+                seeded += 1
         else:
-            qty = 250.0
-            exp = (today_d + timedelta(days=10)).isoformat()
-            note = f"DEMO opening count ({opening_days_ago}d ago, healthy stock)"
-
-        ledger.add_opening_or_delivery(
-            event_type="opening_count",
-            event_date=open_str,
-            outlet_id=outlet_id,
-            ingredient_id=iid,
-            qty=qty,
-            expiry_date=exp,
-            actor="demo_seed",
-            note=note,
-            is_demo=True,
-        )
-        seeded += 1
+            ledger.add_opening_or_delivery(
+                event_type="opening_count",
+                event_date=open_str,
+                outlet_id=outlet_id,
+                ingredient_id=iid,
+                qty=250.0,
+                expiry_date=(today_d + timedelta(days=10)).isoformat(),
+                actor="demo_seed",
+                note=f"DEMO opening count ({opening_days_ago}d ago, healthy stock)",
+                is_demo=True,
+                batch_code=f"{iid}-D1",
+            )
+            seeded += 1
 
     # 1 clearly EXPIRED batch (expired before opening_days_ago so sales depletion MUST skip it!)
     expired_d = open_d - timedelta(days=1)
@@ -122,6 +185,7 @@ def seed_demo_opening_count(
         actor="demo_seed",
         note="DEMO expired batch (expired before depletion window; must be excluded)",
         is_demo=True,
+        batch_code="MLK-EXP",
     )
     seeded += 1
 

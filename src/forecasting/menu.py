@@ -288,6 +288,8 @@ def build_cafe_menu(
                 "customer_message": cust_msg,
                 # Manager-only context (stripped in build_customer_menu)
                 "reason_ingredient": str(off["ingredient_name"]),
+                "batch_label": str(off.get("batch_label") or ""),
+                "batch_qty": round(float(off.get("batch_qty", off.get("leftover_qty", 0.0))), 2),
                 "days_left": int(off["days_left"]),
                 "leftover_qty": round(float(off.get("leftover_qty", 0.0)), 2),
                 "unit": str(off.get("unit", "")),
@@ -308,6 +310,8 @@ def build_cafe_menu(
                 "customer_message": cust_msg,
                 "availability_status": availability["status"],
                 "reason_ingredient": active_offer["reason_ingredient"],
+                "batch_label": active_offer["batch_label"],
+                "batch_qty": active_offer["batch_qty"],
                 "days_left": active_offer["days_left"],
                 "assumed_uplift_pct": uplift_pct,
             })

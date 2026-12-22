@@ -360,7 +360,11 @@ export default function MenuPage({
                           <div className="rounded-lg bg-emerald-50/70 border border-emerald-200 p-3 text-xs space-y-2.5">
                             <div className="text-emerald-950 space-y-0.5">
                               <div>
-                                <strong>Why:</strong> {offer.reason_ingredient} expires in{" "}
+                                <strong>Why:</strong>{" "}
+                                {offer.batch_label ? (
+                                  <>Batch <span className="font-mono">{offer.batch_label}</span> · </>
+                                ) : null}
+                                {offer.reason_ingredient} ({formatNum(offer.batch_qty ?? offer.leftover_qty, 1)} {offer.unit}) expires in{" "}
                                 <strong>{offer.days_left}d</strong> ({formatNum(offer.leftover_qty, 1)} {offer.unit} leftover)
                               </div>
                               <div className="text-emerald-900/80">

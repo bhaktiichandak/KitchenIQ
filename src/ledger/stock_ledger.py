@@ -117,6 +117,9 @@ class StockLedger:
         with sqlite3.connect(self.sqlite_path) as conn:
             for stmt in LEDGER_DDL:
                 conn.execute(stmt)
+            cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(ledger_batches)").fetchall()}
+            if "batch_code" not in cols:
+                conn.execute("ALTER TABLE ledger_batches ADD COLUMN batch_code TEXT")
             conn.commit()
 
     def has_stock_data(self, outlet_id: str | None = None) -> bool:
@@ -181,8 +184,9 @@ class StockLedger:
         note: str = "",
         po_id: str | None = None,
         is_demo: bool = False,
+        batch_code: str | None = None,
     ) -> dict[str, Any]:
-        """Record ``opening_count`` or ``delivery`` adding a batch with expiry date."""
+        """Record ``opening_count`` or ``delivery`` adding a batch with expiry date and optional batch_code."""
         if event_type not in ("opening_count", "delivery"):
             raise ValueError(f"Expected 'opening_count' or 'delivery', got '{event_type}'")
         if qty < 0.0:
@@ -190,9 +194,28 @@ class StockLedger:
         units = _ing_unit_map()
         if ingredient_id not in units:
             raise ValueError(f"Unknown ingredient_id: {ingredient_id}")
+        try:
+            date.fromisoformat(str(expiry_date)[:10])
+        except ValueError as exc:
+            raise ValueError(f"Invalid expiry_date: {expiry_date}") from exc
+        clean_code = (batch_code or "").strip() or None
         unit = units[ingredient_id]
         ts = _now_utc()
+        new_batch_id: int | None = None
         with sqlite3.connect(self.sqlite_path) as conn:
+            if clean_code is not None:
+                dup = conn.execute(
+                    """
+                    SELECT batch_id FROM ledger_batches
+                    WHERE outlet_id = ? AND ingredient_id = ? AND batch_code = ? AND remaining_qty > 0
+                    LIMIT 1
+                    """,
+                    (outlet_id, ingredient_id, clean_code),
+                ).fetchone()
+                if dup is not None:
+                    raise ValueError(
+                        f"Duplicate batch_id '{clean_code}' for {outlet_id} / {ingredient_id}."
+                    )
             cur = conn.execute(
                 """
                 INSERT INTO stock_ledger_events
@@ -203,21 +226,114 @@ class StockLedger:
             )
             ev_id = int(cur.lastrowid)
             if qty > 0.0:
-                conn.execute(
+                bcur = conn.execute(
                     """
                     INSERT INTO ledger_batches
-                        (outlet_id, ingredient_id, unit, opening_qty, remaining_qty, received_date, expiry_date, source_event_id, is_demo, note)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        (outlet_id, ingredient_id, unit, opening_qty, remaining_qty, received_date, expiry_date, source_event_id, is_demo, note, batch_code)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
-                    (outlet_id, ingredient_id, unit, float(qty), float(qty), event_date, expiry_date, ev_id, int(is_demo), note),
+                    (outlet_id, ingredient_id, unit, float(qty), float(qty), event_date, expiry_date, ev_id, int(is_demo), note, clean_code),
                 )
+                new_batch_id = int(bcur.lastrowid)
             if po_id and event_type == "delivery":
                 conn.execute(
                     "UPDATE ledger_po_pipeline SET status = 'received', updated_at_utc = ? WHERE po_id = ? AND status IN ('draft','approved','sent')",
                     (ts, po_id),
                 )
             conn.commit()
-        return {"event_id": ev_id, "event_type": event_type, "outlet_id": outlet_id, "ingredient_id": ingredient_id, "qty": float(qty), "expiry_date": expiry_date}
+        label = clean_code or (f"B-{new_batch_id:04d}" if new_batch_id is not None else "")
+        return {
+            "event_id": ev_id,
+            "batch_id": new_batch_id,
+            "batch_label": label,
+            "event_type": event_type,
+            "outlet_id": outlet_id,
+            "ingredient_id": ingredient_id,
+            "qty": float(qty),
+            "expiry_date": expiry_date,
+        }
+
+    def get_batch(self, batch_id: int) -> dict[str, Any]:
+        with sqlite3.connect(self.sqlite_path) as conn:
+            conn.row_factory = sqlite3.Row
+            row = conn.execute(
+                "SELECT * FROM ledger_batches WHERE batch_id = ? LIMIT 1",
+                (int(batch_id),),
+            ).fetchone()
+        if row is None:
+            raise KeyError(f"Batch {batch_id} not found.")
+        d = dict(row)
+        code = (d.get("batch_code") or "").strip()
+        d["batch_label"] = code if code else f"B-{int(d['batch_id']):04d}"
+        return d
+
+    def update_batch_qty(
+        self,
+        *,
+        batch_id: int,
+        outlet_id: str,
+        new_qty: float,
+        actor: str = "manager",
+        reason: str = "",
+        event_date: str | None = None,
+    ) -> dict[str, Any]:
+        """Update remaining quantity on one specific batch and log the adjustment."""
+        if new_qty < 0.0:
+            raise ValueError("new_qty cannot be negative.")
+        ev_d = event_date or date.today().isoformat()
+        ts = _now_utc()
+        with sqlite3.connect(self.sqlite_path) as conn:
+            conn.row_factory = sqlite3.Row
+            row = conn.execute(
+                "SELECT * FROM ledger_batches WHERE batch_id = ? LIMIT 1",
+                (int(batch_id),),
+            ).fetchone()
+            if row is None:
+                raise KeyError(f"Batch {batch_id} not found.")
+            if str(row["outlet_id"]) != str(outlet_id):
+                raise PermissionError(f"Batch {batch_id} does not belong to outlet {outlet_id}.")
+            old_qty = float(row["remaining_qty"])
+            delta = round(float(new_qty) - old_qty, 6)
+            code = (row["batch_code"] or "").strip()
+            label = code if code else f"B-{int(batch_id):04d}"
+            conn.execute(
+                "UPDATE ledger_batches SET remaining_qty = ? WHERE batch_id = ?",
+                (float(new_qty), int(batch_id)),
+            )
+            note_txt = f"Batch {label}: {old_qty:.3f} -> {float(new_qty):.3f}"
+            if reason and reason.strip():
+                note_txt += f" ({reason.strip()})"
+            cur = conn.execute(
+                """
+                INSERT INTO stock_ledger_events
+                    (event_type, event_date, outlet_id, ingredient_id, qty_delta, unit, expiry_date, variance_qty, note, actor, is_demo, timestamp_utc)
+                VALUES ('physical_count_correction', ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                """,
+                (
+                    ev_d,
+                    str(row["outlet_id"]),
+                    str(row["ingredient_id"]),
+                    delta,
+                    str(row["unit"]),
+                    str(row["expiry_date"]),
+                    delta,
+                    note_txt,
+                    actor,
+                    ts,
+                ),
+            )
+            ev_id = int(cur.lastrowid)
+            conn.commit()
+        return {
+            "event_id": ev_id,
+            "batch_id": int(batch_id),
+            "batch_label": label,
+            "outlet_id": str(row["outlet_id"]),
+            "ingredient_id": str(row["ingredient_id"]),
+            "old_qty": round(old_qty, 3),
+            "new_qty": round(float(new_qty), 3),
+            "qty_delta": round(delta, 3),
+        }
 
     def record_waste(
         self,
@@ -228,8 +344,9 @@ class StockLedger:
         qty: float,
         actor: str = "manager",
         note: str = "",
+        batch_id: int | None = None,
     ) -> dict[str, Any]:
-        """Record waste deducting FEFO from unexpired batches."""
+        """Record waste deducting FEFO from unexpired batches, or from ONE specific batch when batch_id is set."""
         if qty <= 0.0:
             raise ValueError("waste qty must be > 0")
         units = _ing_unit_map()
@@ -237,21 +354,59 @@ class StockLedger:
             raise ValueError(f"Unknown ingredient_id: {ingredient_id}")
         unit = units[ingredient_id]
         ts = _now_utc()
+        batch_label: str | None = None
         with sqlite3.connect(self.sqlite_path) as conn:
-            deducted = self._fefo_deduct_conn(
-                conn, outlet_id=outlet_id, ingredient_id=ingredient_id, qty_needed=qty, as_of_date=event_date
-            )
+            conn.row_factory = sqlite3.Row
+            if batch_id is not None:
+                row = conn.execute(
+                    "SELECT * FROM ledger_batches WHERE batch_id = ? LIMIT 1",
+                    (int(batch_id),),
+                ).fetchone()
+                if row is None:
+                    raise KeyError(f"Batch {batch_id} not found.")
+                if str(row["outlet_id"]) != str(outlet_id):
+                    raise PermissionError(f"Batch {batch_id} does not belong to outlet {outlet_id}.")
+                if str(row["ingredient_id"]) != str(ingredient_id):
+                    raise ValueError(f"Batch {batch_id} belongs to {row['ingredient_id']}, not {ingredient_id}.")
+                rem = float(row["remaining_qty"])
+                if float(qty) > rem + 1e-6:
+                    raise ValueError(f"Cannot discard {qty} {unit}; batch has only {rem:.3f} {unit} left.")
+                new_rem = max(0.0, round(rem - float(qty), 6))
+                conn.execute(
+                    "UPDATE ledger_batches SET remaining_qty = ? WHERE batch_id = ?",
+                    (new_rem, int(batch_id)),
+                )
+                code = (row["batch_code"] or "").strip()
+                batch_label = code if code else f"B-{int(batch_id):04d}"
+                deducted = round(float(qty), 6)
+                ev_note = f"Batch {batch_label} discarded" + (f": {note.strip()}" if note and note.strip() else "")
+                exp_val = str(row["expiry_date"])
+            else:
+                deducted = self._fefo_deduct_conn(
+                    conn, outlet_id=outlet_id, ingredient_id=ingredient_id, qty_needed=qty, as_of_date=event_date
+                )
+                ev_note = note or f"requested={qty}"
+                exp_val = None
             cur = conn.execute(
                 """
                 INSERT INTO stock_ledger_events
-                    (event_type, event_date, outlet_id, ingredient_id, qty_delta, unit, note, actor, is_demo, timestamp_utc)
-                VALUES ('waste', ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                    (event_type, event_date, outlet_id, ingredient_id, qty_delta, unit, expiry_date, note, actor, is_demo, timestamp_utc)
+                VALUES ('waste', ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
                 """,
-                (event_date, outlet_id, ingredient_id, -deducted, unit, note or f"requested={qty}", actor, ts),
+                (event_date, outlet_id, ingredient_id, -deducted, unit, exp_val, ev_note, actor, ts),
             )
             ev_id = int(cur.lastrowid)
             conn.commit()
-        return {"event_id": ev_id, "event_type": "waste", "outlet_id": outlet_id, "ingredient_id": ingredient_id, "requested_qty": float(qty), "deducted_qty": deducted}
+        return {
+            "event_id": ev_id,
+            "event_type": "waste",
+            "outlet_id": outlet_id,
+            "ingredient_id": ingredient_id,
+            "batch_id": int(batch_id) if batch_id is not None else None,
+            "batch_label": batch_label,
+            "requested_qty": float(qty),
+            "deducted_qty": deducted,
+        }
 
     def record_physical_count_correction(
         self,
@@ -474,22 +629,70 @@ class StockLedger:
         with sqlite3.connect(self.sqlite_path) as conn:
             if outlet_id:
                 df = pd.read_sql_query(
-                    "SELECT batch_id, outlet_id, ingredient_id, unit, opening_qty, remaining_qty AS available_qty, received_date, expiry_date, is_demo, note FROM ledger_batches WHERE outlet_id = ? AND remaining_qty > 0 ORDER BY expiry_date ASC, batch_id ASC",
+                    "SELECT batch_id, batch_code, outlet_id, ingredient_id, unit, opening_qty, remaining_qty AS available_qty, received_date, expiry_date, is_demo, note FROM ledger_batches WHERE outlet_id = ? AND remaining_qty > 0 ORDER BY expiry_date ASC, batch_id ASC",
                     conn,
                     params=(outlet_id,),
                 )
             else:
                 df = pd.read_sql_query(
-                    "SELECT batch_id, outlet_id, ingredient_id, unit, opening_qty, remaining_qty AS available_qty, received_date, expiry_date, is_demo, note FROM ledger_batches WHERE remaining_qty > 0 ORDER BY outlet_id, expiry_date ASC, batch_id ASC",
+                    "SELECT batch_id, batch_code, outlet_id, ingredient_id, unit, opening_qty, remaining_qty AS available_qty, received_date, expiry_date, is_demo, note FROM ledger_batches WHERE remaining_qty > 0 ORDER BY outlet_id, expiry_date ASC, batch_id ASC",
                     conn,
                 )
+        if not df.empty:
+            df["batch_label"] = [
+                str(code).strip() if code and str(code).strip() and str(code) != "nan" else f"B-{int(bid):04d}"
+                for bid, code in zip(df["batch_id"], df["batch_code"])
+            ]
+        else:
+            df["batch_label"] = pd.Series(dtype=str)
         return df
 
+    def get_batches_for_outlet(
+        self,
+        outlet_id: str,
+        *,
+        as_of_date: str | None = None,
+    ) -> dict[str, list[dict[str, Any]]]:
+        """Return active batches grouped by ingredient_id with days_left and status (ok/use_first/expired)."""
+        as_of_d = date.fromisoformat((as_of_date or date.today().isoformat())[:10])
+        df = self.get_batches_df(outlet_id)
+        grouped: dict[str, list[dict[str, Any]]] = {}
+        for row in df.itertuples(index=False):
+            exp_str = str(row.expiry_date)[:10]
+            try:
+                days_left = (date.fromisoformat(exp_str) - as_of_d).days
+            except ValueError:
+                days_left = 0
+            if days_left < 0:
+                status = "expired"
+            elif days_left <= 3:
+                status = "use_first"
+            else:
+                status = "ok"
+            iid = str(row.ingredient_id)
+            grouped.setdefault(iid, []).append({
+                "batch_id": int(row.batch_id),
+                "batch_label": str(row.batch_label),
+                "batch_code": str(row.batch_code).strip() if row.batch_code and str(row.batch_code) != "nan" else None,
+                "outlet_id": str(row.outlet_id),
+                "ingredient_id": iid,
+                "unit": str(row.unit),
+                "opening_qty": round(float(row.opening_qty), 3),
+                "remaining_qty": round(float(row.available_qty), 3),
+                "received_date": str(row.received_date),
+                "expiry_date": exp_str,
+                "days_left": int(days_left),
+                "status": status,
+                "note": str(row.note or ""),
+            })
+        return grouped
+
     def get_estimated_balances(self, outlet_id: str, *, as_of_date: str | None = None) -> list[dict[str, Any]]:
-        """Return estimated stock per ingredient with expired qty separated, on-order qty, and last count."""
+        """Return estimated stock per ingredient with expired qty separated, on-order qty, batch list & last count."""
         as_of = as_of_date or date.today().isoformat()
         ing = read_csv_safe(config.SIMULATED_DATA_DIR / "ingredients.csv").sort_values("ingredient_id")
         on_order = self.get_open_on_order_map(outlet_id)
+        batches_by_ing = self.get_batches_for_outlet(outlet_id, as_of_date=as_of)
 
         with sqlite3.connect(self.sqlite_path) as conn:
             batch_rows = conn.execute(
@@ -524,6 +727,17 @@ class StockLedger:
             usable, expired, earliest = b_map.get(iid, (0.0, 0.0, None))
             oo = on_order.get((outlet_id, iid), 0.0)
             pc_d, pc_var = pc_map.get(iid, (None, None))
+            ing_batches = batches_by_ing.get(iid, [])
+            active_batches = [b for b in ing_batches if b["status"] != "expired"]
+            has_use_first = any(b["status"] == "use_first" for b in ing_batches)
+            if expired > 0 and usable <= 0:
+                summary_status = "expired"
+            elif has_use_first:
+                summary_status = "use_first"
+            elif usable <= 0:
+                summary_status = "empty"
+            else:
+                summary_status = "ok"
             out.append({
                 "outlet_id": outlet_id,
                 "ingredient_id": iid,
@@ -536,6 +750,10 @@ class StockLedger:
                 "inventory_position_qty": round(usable + oo, 3),
                 "last_physical_count_date": pc_d,
                 "last_physical_variance_qty": round(pc_var, 3) if pc_var is not None else None,
+                "batch_count": len(ing_batches),
+                "active_batch_count": len(active_batches),
+                "status": summary_status,
+                "batches": ing_batches,
                 "label": "Estimated stock",
             })
         return out
