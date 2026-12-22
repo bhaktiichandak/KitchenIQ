@@ -280,29 +280,92 @@ export default function TodayPage({
         </p>
 
         {menu?.offer_comparison.has_approved_offers && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-            <div className="rounded-xl bg-white border border-slate-200 px-4 py-3 shadow-xs">
-              <div className="text-[11px] font-medium text-slate-500">Normal forecast (unchanged)</div>
-              <div className="text-sm sm:text-base font-bold text-slate-900 tabular-nums mt-0.5">
-                {formatNum(live.today_totals.units_p50, 0)} plates · {formatInr(live.today_totals.revenue_p50_inr)}
+          <div className="space-y-3 pt-1">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="rounded-xl bg-white border border-slate-200 px-4 py-3 shadow-xs">
+                <div className="text-[11px] font-medium text-slate-500">Normal forecast (unchanged)</div>
+                <div className="text-sm sm:text-base font-bold text-slate-900 tabular-nums mt-0.5">
+                  {formatNum(live.today_totals.units_p50, 0)} plates · {formatInr(live.today_totals.revenue_p50_inr)}
+                </div>
+              </div>
+              <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3 shadow-xs">
+                <div className="text-[11px] font-medium text-emerald-800 flex items-center gap-1.5">
+                  <span>
+                    With approved offer ({menu.offer_comparison.approved_offer_count}) — assumption
+                  </span>
+                  <InfoTooltip text={menu.offer_comparison.assumption_label} label="About offer assumption" />
+                </div>
+                <div className="text-sm sm:text-base font-bold text-emerald-950 tabular-nums mt-0.5">
+                  {formatNum(menu.offer_comparison.with_offer_units_p50, 0)} plates (
+                  {menu.offer_comparison.delta_units >= 0 ? "+" : ""}
+                  {formatNum(menu.offer_comparison.delta_units, 1)}) ·{" "}
+                  {formatInr(menu.offer_comparison.with_offer_revenue_p50_inr)} (
+                  {menu.offer_comparison.delta_revenue_inr >= 0 ? "+" : ""}
+                  {formatInr(menu.offer_comparison.delta_revenue_inr)})
+                </div>
               </div>
             </div>
-            <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3 shadow-xs">
-              <div className="text-[11px] font-medium text-emerald-800 flex items-center gap-1.5">
-                <span>
-                  With approved offer ({menu.offer_comparison.approved_offer_count}) — assumption
-                </span>
-                <InfoTooltip text={menu.offer_comparison.assumption_label} label="About offer assumption" />
-              </div>
-              <div className="text-sm sm:text-base font-bold text-emerald-950 tabular-nums mt-0.5">
-                {formatNum(menu.offer_comparison.with_offer_units_p50, 0)} plates (
-                {menu.offer_comparison.delta_units >= 0 ? "+" : ""}
-                {formatNum(menu.offer_comparison.delta_units, 1)}) ·{" "}
-                {formatInr(menu.offer_comparison.with_offer_revenue_p50_inr)} (
-                {menu.offer_comparison.delta_revenue_inr >= 0 ? "+" : ""}
-                {formatInr(menu.offer_comparison.delta_revenue_inr)})
-              </div>
-            </div>
+
+            {menu.active_offers && menu.active_offers.length > 0 && (
+              <section className="rounded-xl bg-white border border-emerald-200 p-4 shadow-xs space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-xs font-semibold uppercase tracking-wider text-emerald-900">
+                    Active offers ({menu.active_offers.length})
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate("menu")}
+                    className="text-xs font-medium text-indigo-700 hover:underline cursor-pointer"
+                  >
+                    Open Menu →
+                  </button>
+                </div>
+                <div className="space-y-2">
+                  {menu.active_offers.map((off) => (
+                    <div
+                      key={off.offer_id}
+                      className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 rounded-lg bg-emerald-50/70 border border-emerald-100 px-3 py-2.5 text-xs"
+                    >
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-slate-900">{off.dish_name}</span>
+                          <Badge tone="success">{off.customer_label}</Badge>
+                          <span className="text-slate-400 line-through tabular-nums">
+                            {formatInr(off.original_price_inr)}
+                          </span>
+                          <span className="font-bold text-emerald-700 tabular-nums">
+                            {formatInr(off.new_price_inr)}
+                          </span>
+                          <span className="text-slate-500">
+                            · Valid until {formatShortDate(off.valid_until)}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-emerald-900/80">
+                          {off.reason_ingredient} ({off.days_left}d left) · assumed +{off.assumed_uplift_pct}% uplift
+                        </div>
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => {
+                          if (navigator.clipboard && navigator.clipboard.writeText) {
+                            void navigator.clipboard.writeText(off.customer_message).then(
+                              () => showToast("Customer message copied."),
+                              () => showToast("Could not copy automatically.", "error")
+                            );
+                          } else {
+                            showToast("Open Menu to copy customer message.", "info");
+                          }
+                        }}
+                        className="sm:shrink-0 w-full sm:w-auto"
+                      >
+                        Copy message
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
           </div>
         )}
       </header>

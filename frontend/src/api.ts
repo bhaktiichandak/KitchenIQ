@@ -643,8 +643,18 @@ export interface MenuAvailability {
   ingredient_count: number;
 }
 
+export type CustomerOfferLabel = "Today's Special" | "Limited Time" | "Reduce Food Waste";
+
+export const CUSTOMER_OFFER_LABELS: CustomerOfferLabel[] = [
+  "Today's Special",
+  "Limited Time",
+  "Reduce Food Waste",
+];
+
 export interface MenuActiveOffer {
   offer_id: string;
+  customer_label: CustomerOfferLabel;
+  limited_tag: boolean;
   discount_pct: number;
   original_price_inr: number;
   new_price_inr: number;
@@ -658,6 +668,22 @@ export interface MenuActiveOffer {
   assumed_uplift_pct: number;
   estimated_net_benefit_inr: number;
   today_extra_plates_assumed: number;
+}
+
+export interface MenuActiveOfferSummary {
+  offer_id: string;
+  dish_id: string;
+  dish_name: string;
+  customer_label: CustomerOfferLabel;
+  discount_pct: number;
+  original_price_inr: number;
+  new_price_inr: number;
+  valid_until: string;
+  customer_message: string;
+  availability_status: MenuAvailability["status"];
+  reason_ingredient: string;
+  days_left: number;
+  assumed_uplift_pct: number;
 }
 
 export interface MenuPendingOffer {
@@ -705,13 +731,62 @@ export interface CafeMenuResponse {
   category_count: number;
   availability_counts: { available: number; limited: number; unavailable: number; unknown: number };
   approved_offer_count: number;
+  active_offers: MenuActiveOfferSummary[];
   categories: { category: string; dishes: MenuDish[] }[];
   offer_comparison: MenuOfferComparison;
   data_gaps: string[];
 }
 
+export interface CustomerMenuSpecial {
+  menu_item_name: string;
+  dietary_type: string;
+  category: string;
+  label: CustomerOfferLabel;
+  discount_pct: number;
+  original_price_inr: number;
+  new_price_inr: number;
+  valid_until: string;
+  limited_tag: boolean;
+  availability_status: MenuAvailability["status"];
+}
+
+export interface CustomerMenuDish {
+  menu_item_name: string;
+  dietary_type: string;
+  is_seasonal: boolean;
+  regular_price_inr: number;
+  availability_status: MenuAvailability["status"];
+  offer: {
+    label: CustomerOfferLabel;
+    discount_pct: number;
+    original_price_inr: number;
+    new_price_inr: number;
+    valid_until: string;
+    limited_tag: boolean;
+  } | null;
+}
+
+export interface CustomerMenuResponse {
+  outlet_name: string;
+  today: string;
+  specials: CustomerMenuSpecial[];
+  categories: { category: string; dishes: CustomerMenuDish[] }[];
+}
+
 export function getCafeMenu(outletId: string, mode: "synthetic" | "uploaded" = "synthetic"): Promise<CafeMenuResponse> {
   return fetchJson(`/api/cafe/menu?outlet_id=${encodeURIComponent(outletId)}&mode=${encodeURIComponent(mode)}`);
+}
+
+export function getCustomerMenu(outletId: string, mode: "synthetic" | "uploaded" = "synthetic"): Promise<CustomerMenuResponse> {
+  return fetchJson(`/api/customer/menu?outlet_id=${encodeURIComponent(outletId)}&mode=${encodeURIComponent(mode)}`);
+}
+
+export function updateOfferCustomerLabel(offerId: string, label: CustomerOfferLabel, actor = "Cafe Manager"): Promise<Record<string, unknown>> {
+  return fetchJson(`/api/cafe/expiry-offers/${encodeURIComponent(offerId)}/label`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ label, actor }),
+  });
 }
 
 export function getCafeActions(outletId: string, mode: "synthetic" | "uploaded" = "synthetic"): Promise<CafeActionsResponse> {

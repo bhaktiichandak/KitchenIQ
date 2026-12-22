@@ -37,6 +37,12 @@ EXPIRY_WINDOW_DAYS = 3
 FIXED_OFFER_DISCOUNT_PCT = float(oc.PROMO_DEFAULT_DISCOUNT_PCT)  # 15.0%
 ASSUMED_UPLIFT_FRACTION = float(oc.PROMO_SIMULATED_UPLIFT_FRACTION)  # 0.30
 SETUP_COST_INR = float(oc.PROMO_MARKETING_COST_PER_EVENT_INR)  # 250.0
+ALLOWED_CUSTOMER_LABELS: tuple[str, ...] = (
+    "Today's Special",
+    "Limited Time",
+    "Reduce Food Waste",
+)
+DEFAULT_CUSTOMER_LABEL = "Today's Special"
 
 EXPIRY_DDL: tuple[str, ...] = (
     """
@@ -48,6 +54,14 @@ EXPIRY_DDL: tuple[str, ...] = (
         actor TEXT NOT NULL,
         reason TEXT NOT NULL,
         timestamp_utc TEXT NOT NULL
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS expiry_offer_labels (
+        offer_id TEXT PRIMARY KEY,
+        label TEXT NOT NULL CHECK (label IN ("Today's Special", "Limited Time", "Reduce Food Waste")),
+        updated_by TEXT NOT NULL,
+        updated_at_utc TEXT NOT NULL
     );
     """,
 )
@@ -71,6 +85,49 @@ def _get_offer_decisions(sqlite_path: Path) -> dict[str, dict[str, Any]]:
         conn.row_factory = sqlite3.Row
         rows = conn.execute("SELECT * FROM expiry_offer_decisions").fetchall()
     return {str(r["offer_id"]): dict(r) for r in rows}
+
+
+def _get_offer_labels(sqlite_path: Path) -> dict[str, str]:
+    _init_offer_db(sqlite_path)
+    with sqlite3.connect(sqlite_path) as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute("SELECT offer_id, label FROM expiry_offer_labels").fetchall()
+    return {str(r["offer_id"]): str(r["label"]) for r in rows}
+
+
+def set_offer_customer_label(
+    *,
+    offer_id: str,
+    label: str,
+    actor: str,
+    sqlite_path: Path,
+) -> dict[str, Any]:
+    if label not in ALLOWED_CUSTOMER_LABELS:
+        raise ValueError(
+            f"Invalid customer label '{label}'. Allowed: {', '.join(ALLOWED_CUSTOMER_LABELS)}."
+        )
+    clean_actor = (actor or "").strip() or "manager"
+    _init_offer_db(sqlite_path)
+    ts = datetime.now(timezone.utc).isoformat()
+    with sqlite3.connect(sqlite_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO expiry_offer_labels (offer_id, label, updated_by, updated_at_utc)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(offer_id) DO UPDATE SET
+                label = excluded.label,
+                updated_by = excluded.updated_by,
+                updated_at_utc = excluded.updated_at_utc
+            """,
+            (offer_id, label, clean_actor, ts),
+        )
+        conn.commit()
+    return {
+        "offer_id": offer_id,
+        "customer_label": label,
+        "updated_by": clean_actor,
+        "updated_at_utc": ts,
+    }
 
 
 def record_offer_decision(
@@ -258,6 +315,7 @@ def compute_expiry_offers(
         ing_daily_nested.setdefault(str(iid), {})[str(ds)] = float(val)
 
     decisions = _get_offer_decisions(db_path)
+    labels = _get_offer_labels(db_path)
     disc_frac = FIXED_OFFER_DISCOUNT_PCT / 100.0
     offers: list[dict[str, Any]] = []
 
@@ -431,6 +489,7 @@ def compute_expiry_offers(
                 "arithmetic_breakdown": arith,
                 "uplift_assumption_note": f"Assumed +{int(ASSUMED_UPLIFT_FRACTION*100)}% sales uplift at {int(FIXED_OFFER_DISCOUNT_PCT)}% discount (synthetic assumption, not validated elasticity).",
                 "reason": reason,
+                "customer_label": labels.get(offer_id, DEFAULT_CUSTOMER_LABEL),
                 "status": dec["status"] if dec else "proposed",
                 "decided_by": dec["actor"] if dec else None,
                 "decided_reason": dec["reason"] if dec else None,

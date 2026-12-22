@@ -37,9 +37,25 @@ Older historical backtest replay (`2025-12-01`–`2025-12-28`), policy evaluatio
 - **Manager Q&A (Today):** 100% offline (`mock_offline_manager_qa`). Reports **expected plates only** (explicitly states no customer/footfall count data exists), compares today against `lag_1` (yesterday), `lag_7` (same weekday last week), and `rolling_mean_28` (28-day average), and plots native LightGBM TreeSHAP feature contributions (`pred_contrib=True`, exact additivity `err ≈ 1.4e-13`). Always phrases explanations as **`"higher/lower than usual because the model weighs these inputs"`** — **never claims proven real-world causes**.
 - **Policy & Supplier Search:** Offline TF-IDF section-level retriever (`src/agent/rag.py`) indexing **6 synthetic policy docs** (`policies/*.md`) + **8 synthetic supplier profiles** (`policies/suppliers/SUP01.md..SUP08.md`, generated verbatim from `suppliers.csv` and `supplier_items.csv` via `src/agent/generate_supplier_docs.py`). Answers render cleanly with headings, bold text, bullet lists, and formatted tables (no raw Markdown symbols), always with exact document § section citations and untrusted-data prompt-injection defence.
 
+### 1.4 Menu Tab, Active Offers & Customer View (`src/forecasting/menu.py`, `frontend/src/pages/MenuPage.tsx`)
+- **Primary navigation:** **`Today`**, **`Orders`**, **`Stock`**, **`Menu`**, **`Ask`** (with historical Dec 2025 replay and model accuracy tucked under **`Advanced`**). One-click Windows launcher: `.\start-kitchen-iq.ps1`.
+- **Manager view (`GET /api/cafe/menu`):** Lists all **25 dishes across 6 categories** with latest `regular_price` (15 dishes changed price during 2024–2025), unexpired stock ledger availability (`Available`, `Limited`, `Unavailable`), approved offer reason (expiring ingredient, days left, assumed `+30%` uplift), **copyable customer message**, and a server-validated **Customer label** picker (`Today's Special`, `Limited Time`, or `Reduce Food Waste`; stored in SQLite; invalid labels return `HTTP 400`, extra price fields rejected with `HTTP 422`).
+- **Auto-hidden offers:** Rejected, expired (`days_left < 0` / `expiry_date < today`), and out-of-stock (`Unavailable`) offers strictly disappear; unapproved (`proposed`) offers are never published to customers.
+- **Today Active Offers & single-counted shortage checks:** `Today` displays an **`Active offers`** panel plus a non-mutating **`With approved offer — assumption`** card beside the unchanged normal forecast. `src/ledger/shortage_risk.py` adds approved, unexpired, in-stock offer extra ingredient use **once** per `(dish_id, date)` (including partner ingredients).
+- **Customer view (`GET /api/customer/menu`):** Strict read-only public whitelist endpoint (full-screen & printable via `@media print`). Highlights active specials at the top with old price crossed out, new price, valid-until date, and **`Limited`** tag. Zero `"expiry"`, ingredient, cost, stock, uplift, or forecast data appears in the JSON or DOM.
+
 ---
 
 ### Screenshots
+
+#### Phase 1 — Today (`Active offers` & `With approved offer` assumption)
+![Today Active offers panel](reports/ui/20_phase1_today_active_offers.png)
+
+#### Phase 1 — Menu (Manager view with label picker, reason & copyable message)
+![Menu Manager view](reports/ui/21_phase1_menu_manager.png)
+
+#### Phase 1 — Menu (Customer view — printable, zero private data)
+![Menu Customer view](reports/ui/22_phase1_menu_customer.png)
 
 #### Cafe Home — Today's Forecast, 7-Day Chart, Prep & 2026 Backtest vs `lag_7`
 ![Cafe Home Today](docs/screenshots/00_cafe_home_today.png)
@@ -69,7 +85,7 @@ No admin rights or global installs are required. Run commands inside `<project-r
 python -m venv venv
 .\venv\Scripts\python.exe -m pip install -r requirements-stage6.txt
 
-# Automated test suite (78 tests: parity, anti-leakage, causality, ledger, emails, TreeSHAP Q&A, supplier RAG, API)
+# Automated test suite (84 tests: parity, anti-leakage, causality, ledger, emails, TreeSHAP Q&A, supplier RAG, Menu, customer privacy, single-counted shortage demand, API)
 .\venv\Scripts\python.exe -m pytest -q tests/
 ```
 

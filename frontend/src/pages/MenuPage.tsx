@@ -1,10 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  CUSTOMER_OFFER_LABELS,
   type CafeMenuResponse,
-  type MenuDish,
+  type CustomerMenuResponse,
+  type CustomerOfferLabel,
+  type MenuAvailability,
   formatInr,
   formatNum,
   getCafeMenu,
+  getCustomerMenu,
+  updateOfferCustomerLabel,
 } from "../api";
 import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
@@ -32,7 +37,7 @@ function VegDot({ dietaryType }: { dietaryType: string }) {
   );
 }
 
-function AvailabilityBadge({ status }: { status: MenuDish["availability"]["status"] }) {
+function AvailabilityBadge({ status }: { status: MenuAvailability["status"] }) {
   if (status === "available") return <Badge tone="success">Available</Badge>;
   if (status === "limited") return <Badge tone="amber">Limited</Badge>;
   if (status === "unavailable") return <Badge tone="danger">Unavailable</Badge>;
@@ -51,29 +56,37 @@ export default function MenuPage({
   onNavigate: (s: Screen) => void;
 }) {
   const { showToast } = useToast();
-  const [data, setData] = useState<CafeMenuResponse | null>(null);
+  const [view, setView] = useState<"manager" | "customer">("manager");
+  const [managerData, setManagerData] = useState<CafeMenuResponse | null>(null);
+  const [customerData, setCustomerData] = useState<CustomerMenuResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [view, setView] = useState<"manager" | "customer">("manager");
   const [selectedCat, setSelectedCat] = useState<string>("all");
   const [search, setSearch] = useState("");
+  const [updatingLabelId, setUpdatingLabelId] = useState<string | null>(null);
   const [isFullscreenOverlay, setIsFullscreenOverlay] = useState(false);
   const boardRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async () => {
     setError(null);
+    setLoading(true);
     try {
-      const res = await getCafeMenu(outletId, mode);
-      setData(res);
+      if (view === "customer") {
+        // Customer view calls ONLY the strict public whitelist endpoint!
+        const res = await getCustomerMenu(outletId, mode);
+        setCustomerData(res);
+      } else {
+        const res = await getCafeMenu(outletId, mode);
+        setManagerData(res);
+      }
     } catch (err) {
       setError(friendlyError(err));
     } finally {
       setLoading(false);
     }
-  }, [outletId, mode]);
+  }, [outletId, mode, view]);
 
   useEffect(() => {
-    setLoading(true);
     void load();
   }, [load, refreshTick]);
 
@@ -105,6 +118,20 @@ export default function MenuPage({
     }
   }
 
+  async function handleLabelChange(offerId: string, label: CustomerOfferLabel) {
+    setUpdatingLabelId(offerId);
+    try {
+      await updateOfferCustomerLabel(offerId, label, "Cafe Manager");
+      showToast(`Offer label updated to "${label}".`);
+      const res = await getCafeMenu(outletId, mode);
+      setManagerData(res);
+    } catch (err) {
+      showToast(friendlyError(err), "error");
+    } finally {
+      setUpdatingLabelId(null);
+    }
+  }
+
   async function handleFullscreen() {
     if (isFullscreenOverlay) {
       if (document.fullscreenElement) {
@@ -118,7 +145,7 @@ export default function MenuPage({
       try {
         await boardRef.current.requestFullscreen();
       } catch {
-        // Fallback keeps clean full-viewport overlay active
+        // Overlay fallback stays active
       }
     }
   }
@@ -133,24 +160,23 @@ export default function MenuPage({
         tone="danger"
         title="Couldn't load menu"
         description={error}
-        action={<Button onClick={() => { setLoading(true); void load(); }}>Try again</Button>}
+        action={<Button onClick={() => void load()}>Try again</Button>}
       />
     );
   }
 
-  if (loading || !data) {
+  if (loading) {
     return <div className="py-12 text-center text-sm text-slate-500">Loading menu…</div>;
   }
 
   const query = search.trim().toLowerCase();
-  const visibleCategories = data.categories
-    .filter((c) => view === "customer" || selectedCat === "all" || c.category === selectedCat)
+  const visibleManagerCategories = (managerData?.categories ?? [])
+    .filter((c) => selectedCat === "all" || c.category === selectedCat)
     .map((c) => ({
       ...c,
-      dishes:
-        view === "customer" || !query
-          ? c.dishes
-          : c.dishes.filter((d) => d.menu_item_name.toLowerCase().includes(query)),
+      dishes: !query
+        ? c.dishes
+        : c.dishes.filter((d) => d.menu_item_name.toLowerCase().includes(query)),
     }))
     .filter((c) => c.dishes.length > 0);
 
@@ -161,10 +187,13 @@ export default function MenuPage({
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">Menu</h1>
           <p className="text-sm text-slate-600 mt-0.5">
-            {data.dish_count} dishes across {data.category_count} categories
-            {data.approved_offer_count > 0
-              ? ` · ${data.approved_offer_count} active offer${data.approved_offer_count > 1 ? "s" : ""}`
-              : ""}
+            {view === "manager" && managerData
+              ? `${managerData.dish_count} dishes across ${managerData.category_count} categories${
+                  managerData.approved_offer_count > 0
+                    ? ` · ${managerData.approved_offer_count} active offer${managerData.approved_offer_count > 1 ? "s" : ""}`
+                    : ""
+                }`
+              : "Customer-ready menu board — shows only dish names, prices, active specials, and availability."}
           </p>
         </div>
 
@@ -204,9 +233,9 @@ export default function MenuPage({
       </header>
 
       {/* MANAGER VIEW */}
-      {view === "manager" ? (
+      {view === "manager" && managerData && (
         <div className="space-y-4">
-          {!data.stock_loaded && (
+          {!managerData.stock_loaded && (
             <EmptyState
               tone="amber"
               title="Stock not loaded yet"
@@ -219,12 +248,11 @@ export default function MenuPage({
             />
           )}
 
-          {/* Availability Summary & Filters */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap gap-1.5">
-              <Badge tone="success">Available: {data.availability_counts.available}</Badge>
-              <Badge tone="amber">Limited: {data.availability_counts.limited}</Badge>
-              <Badge tone="danger">Unavailable: {data.availability_counts.unavailable}</Badge>
+              <Badge tone="success">Available: {managerData.availability_counts.available}</Badge>
+              <Badge tone="amber">Limited: {managerData.availability_counts.limited}</Badge>
+              <Badge tone="danger">Unavailable: {managerData.availability_counts.unavailable}</Badge>
             </div>
             <input
               value={search}
@@ -244,9 +272,9 @@ export default function MenuPage({
                   : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
               }`}
             >
-              All ({data.dish_count})
+              All ({managerData.dish_count})
             </button>
-            {data.categories.map((c) => (
+            {managerData.categories.map((c) => (
               <button
                 key={c.category}
                 type="button"
@@ -262,9 +290,8 @@ export default function MenuPage({
             ))}
           </div>
 
-          {/* Categories & Dishes */}
           <div className="space-y-5">
-            {visibleCategories.map((cat) => (
+            {visibleManagerCategories.map((cat) => (
               <section key={cat.category} className="space-y-2.5">
                 <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
                   {cat.category}
@@ -296,7 +323,8 @@ export default function MenuPage({
                               <InfoTooltip text={availTip} label="Availability details" align="left" />
                               {offer && (
                                 <Badge tone="success">
-                                  {Math.round(offer.discount_pct)}% OFF · Valid until {formatShortDate(offer.valid_until)}
+                                  {offer.customer_label} · {Math.round(offer.discount_pct)}% OFF · Valid until{" "}
+                                  {formatShortDate(offer.valid_until)}
                                 </Badge>
                               )}
                             </div>
@@ -320,9 +348,8 @@ export default function MenuPage({
                           </div>
                         </div>
 
-                        {/* Manager-only Offer Reason + Copyable Customer Message */}
                         {offer && (
-                          <div className="rounded-lg bg-emerald-50/70 border border-emerald-200 p-3 text-xs space-y-2">
+                          <div className="rounded-lg bg-emerald-50/70 border border-emerald-200 p-3 text-xs space-y-2.5">
                             <div className="text-emerald-950 space-y-0.5">
                               <div>
                                 <strong>Why:</strong> {offer.reason_ingredient} expires in{" "}
@@ -333,6 +360,28 @@ export default function MenuPage({
                                 <strong>{formatInr(offer.estimated_net_benefit_inr)}</strong>
                               </div>
                             </div>
+
+                            <div className="flex flex-wrap items-center gap-2">
+                              <label className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-950">
+                                <span>Customer label:</span>
+                                <select
+                                  aria-label={`Customer label for ${dish.menu_item_name}`}
+                                  value={offer.customer_label}
+                                  disabled={updatingLabelId === offer.offer_id}
+                                  onChange={(e) =>
+                                    void handleLabelChange(offer.offer_id, e.target.value as CustomerOfferLabel)
+                                  }
+                                  className="bg-white border border-emerald-300 rounded-md px-2 py-1 text-xs font-medium text-slate-900"
+                                >
+                                  {CUSTOMER_OFFER_LABELS.map((lbl) => (
+                                    <option key={lbl} value={lbl}>
+                                      {lbl}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                            </div>
+
                             <div className="rounded bg-white border border-emerald-200 p-2 text-[11px] text-slate-700">
                               {offer.customer_message}
                             </div>
@@ -370,14 +419,16 @@ export default function MenuPage({
 
           <Collapsible title="Menu data notes" subtitle="Known gaps in the source dataset">
             <ul className="list-disc pl-4 mt-2 space-y-1 text-xs text-slate-600">
-              {data.data_gaps.map((gap) => (
+              {managerData.data_gaps.map((gap) => (
                 <li key={gap}>{gap}</li>
               ))}
             </ul>
           </Collapsible>
         </div>
-      ) : (
-        /* CUSTOMER VIEW (Clean, Printable, Full-screen capable — NO internal info) */
+      )}
+
+      {/* CUSTOMER VIEW (Strict public whitelist — ZERO internal, cost, stock, ingredient, forecast, or expiry data) */}
+      {view === "customer" && customerData && (
         <div
           ref={boardRef}
           className={
@@ -400,27 +451,73 @@ export default function MenuPage({
           <div className="max-w-4xl mx-auto space-y-7">
             <div className="text-center border-b border-slate-200 pb-4 space-y-1">
               <div className="text-xs font-semibold uppercase tracking-[0.2em] text-indigo-700">
-                {data.outlet_name}
+                {customerData.outlet_name}
               </div>
               <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
                 Today&apos;s Menu
               </h2>
-              <p className="text-xs text-slate-500">{formatShortDate(data.today)}</p>
+              <p className="text-xs text-slate-500">{formatShortDate(customerData.today)}</p>
             </div>
 
+            {/* Highlighted Specials Section at the Top */}
+            {customerData.specials.length > 0 && (
+              <section className="rounded-2xl bg-emerald-50 border border-emerald-200 p-4 sm:p-5 space-y-3 break-inside-avoid">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-bold uppercase tracking-wider text-emerald-900">
+                    {customerData.specials.length === 1
+                      ? customerData.specials[0].label
+                      : "Today's Special"}
+                  </h3>
+                  <Badge tone="amber">Limited</Badge>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {customerData.specials.map((sp) => (
+                    <div
+                      key={sp.menu_item_name}
+                      className="bg-white rounded-xl border border-emerald-200 p-3.5 flex items-start justify-between gap-3"
+                    >
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex items-center gap-2">
+                          <VegDot dietaryType={sp.dietary_type} />
+                          <span className="text-sm font-semibold text-slate-900">
+                            {sp.menu_item_name}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge tone="success">{sp.label}</Badge>
+                          <Badge tone="amber">Limited</Badge>
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          Valid until {formatShortDate(sp.valid_until)}
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0 tabular-nums">
+                        <div className="text-xs text-slate-400 line-through">
+                          {formatInr(sp.original_price_inr)}
+                        </div>
+                        <div className="text-base font-bold text-emerald-700">
+                          {formatInr(sp.new_price_inr)}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
             <div className="grid grid-cols-1 md:grid-cols-2 gap-x-10 gap-y-7">
-              {data.categories.map((cat) => (
+              {customerData.categories.map((cat) => (
                 <section key={cat.category} className="space-y-2.5 break-inside-avoid">
                   <h3 className="text-sm font-bold uppercase tracking-wider text-slate-900 border-b border-slate-200 pb-1">
                     {cat.category}
                   </h3>
                   <ul className="divide-y divide-slate-100">
                     {cat.dishes.map((dish) => {
-                      const offer = dish.active_offer;
-                      const isUnavailable = dish.availability.status === "unavailable";
+                      const offer = dish.offer;
+                      const isUnavailable = dish.availability_status === "unavailable";
                       return (
                         <li
-                          key={dish.menu_item_id}
+                          key={dish.menu_item_name}
                           className={`py-2.5 flex items-start justify-between gap-3 ${
                             isUnavailable ? "opacity-55" : ""
                           }`}
@@ -434,13 +531,19 @@ export default function MenuPage({
                             </div>
                             <div className="flex flex-wrap items-center gap-1.5">
                               {offer && (
-                                <Badge tone="success">
-                                  {Math.round(offer.discount_pct)}% OFF · Valid until{" "}
-                                  {formatShortDate(offer.valid_until)}
-                                </Badge>
+                                <>
+                                  <Badge tone="success">{offer.label}</Badge>
+                                  <Badge tone="amber">Limited</Badge>
+                                  <span className="text-[11px] text-slate-500">
+                                    Valid until {formatShortDate(offer.valid_until)}
+                                  </span>
+                                </>
                               )}
-                              {dish.availability.status !== "unknown" && (
-                                <AvailabilityBadge status={dish.availability.status} />
+                              {!offer && dish.availability_status !== "unknown" && (
+                                <AvailabilityBadge status={dish.availability_status} />
+                              )}
+                              {offer && dish.availability_status === "unavailable" && (
+                                <AvailabilityBadge status={dish.availability_status} />
                               )}
                             </div>
                           </div>

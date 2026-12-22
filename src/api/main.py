@@ -29,6 +29,7 @@ from src.forecasting.expiry_offers import (
     OfferDecisionConflictError,
     compute_expiry_offers,
     record_offer_decision,
+    set_offer_customer_label,
 )
 from src.forecasting.extend_2026 import EXTENDED_SYNTH_DIR
 from src.forecasting.live_engine import EXTENDED_UPLOADED_DIR, UPLOADED_STOCK_CSV
@@ -38,7 +39,7 @@ from src.forecasting.uploads import (
     validate_and_save_stock_csv,
 )
 from src.forecasting.explain_today import answer_manager_qa, explain_today_forecast
-from src.forecasting.menu import build_cafe_menu
+from src.forecasting.menu import build_cafe_menu, build_customer_menu
 from src.io_utils import read_csv_safe
 from src.ledger.seed_demo_ledger import seed_demo_opening_count
 from src.ledger.shortage_risk import compute_expiry_offers_from_df, compute_shortage_risk_and_actions
@@ -65,6 +66,12 @@ LIMITATIONS: list[dict[str, str]] = [
     {"title": "Simulated unauthenticated approval", "detail": "Approve/reject writes to a local SQLite audit log only. The typed name is NOT authenticated and no real order is placed."},
     {"title": "Duplicate guard covers purchase orders only", "detail": "Cross-policy conflict blocking (HTTP 409) prevents approving both a baseline_sS and proposed_heuristic purchase order for the same (outlet_id, ingredient_id, origin); transfers, promotions, and escalations are not cross-policy guarded."},
 ]
+
+
+class OfferLabelRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    label: str = Field(..., min_length=1, max_length=60)
+    actor: str = Field(default="manager", min_length=1, max_length=100)
 
 
 class ApprovalRequest(BaseModel):
@@ -646,7 +653,23 @@ def create_app(*, sqlite_path: Path | None = None, ledger_db_path: Path | None =
         outlet_id: str = "OUT01",
         mode: Literal["synthetic", "uploaded"] = "synthetic",
     ) -> dict[str, Any]:
-        """Serve read-only Menu with latest prices, ledger availability, approved-only expiry offers & 'With offer' assumption."""
+        """Serve read-only Manager Menu with latest prices, ledger availability, approved-only expiry offers & 'With offer' assumption."""
+        return _build_menu_for_outlet(outlet_id=outlet_id, mode=mode)
+
+    @app.get("/api/customer/menu")
+    def get_customer_menu(
+        outlet_id: str = "OUT01",
+        mode: Literal["synthetic", "uploaded"] = "synthetic",
+    ) -> dict[str, Any]:
+        """Strict customer-safe Menu endpoint: ZERO manager, cost, stock, ingredient, forecast, or expiry data."""
+        manager_menu = _build_menu_for_outlet(outlet_id=outlet_id, mode=mode)
+        return build_customer_menu(manager_menu)
+
+    def _build_menu_for_outlet(
+        *,
+        outlet_id: str,
+        mode: Literal["synthetic", "uploaded"],
+    ) -> dict[str, Any]:
         from datetime import date as _d
 
         src_dir = EXTENDED_SYNTH_DIR if mode == "synthetic" else EXTENDED_UPLOADED_DIR
@@ -943,6 +966,18 @@ def create_app(*, sqlite_path: Path | None = None, ledger_db_path: Path | None =
                 mode=body.mode,
             )
         except (FileNotFoundError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.put("/api/cafe/expiry-offers/{offer_id}/label")
+    def update_offer_label(offer_id: str, body: OfferLabelRequest) -> dict[str, Any]:
+        try:
+            return set_offer_customer_label(
+                offer_id=offer_id,
+                label=body.label,
+                actor=body.actor,
+                sqlite_path=db_path,
+            )
+        except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/cafe/expiry-offers/{offer_id}/approve")

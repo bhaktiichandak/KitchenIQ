@@ -96,6 +96,83 @@ def compute_shortage_risk_and_actions(
     horizon_dates = sorted(fc_o["date"].astype(str).unique().tolist())
     n_days = max(1, len(horizon_dates))
 
+    # Compute base Expiry Offers over the base forecast FIRST (no recursion!).
+    batches_df = ledger.get_batches_df(outlet_id)
+    expiry_res = compute_expiry_offers_from_df(
+        outlet_id=outlet_id,
+        batches_df=batches_df,
+        today=today_d,
+        forecast_df=forecast_df,
+        sqlite_path=approvals_db_path,
+    )
+
+    # Count extra ingredient use from APPROVED, UNEXPIRED, IN-STOCK offers ONCE per (dish_id, date).
+    # Base forecast DataFrame (fc_o["p50"]) stays strictly untouched.
+    unexp_stock_map = {str(b["ingredient_id"]): max(0.0, float(b["estimated_stock_qty"])) for b in balances}
+    recipes_by_dish: dict[str, list[tuple[str, float]]] = {}
+    for r in recipes.itertuples(index=False):
+        recipes_by_dish.setdefault(str(r.menu_item_id), []).append(
+            (str(r.ingredient_id), float(r.qty_per_serving))
+        )
+
+    dish_p50_map: dict[tuple[str, str], float] = {
+        (str(r.menu_item_id), str(r.date)): float(r.p50)
+        for r in fc_o[["menu_item_id", "date", "p50"]].itertuples(index=False)
+    }
+
+    # Deduplicate approved unexpired offers by dish_id (highest net benefit wins) so a dish never counts twice.
+    approved_offer_by_dish: dict[str, dict[str, Any]] = {}
+    for off in expiry_res.get("offers", []):
+        if str(off.get("action_type")) != "offer" or str(off.get("status")) != "approved":
+            continue
+        exp_str = str(off.get("expiry_date", ""))[:10]
+        try:
+            exp_d = date.fromisoformat(exp_str)
+        except ValueError:
+            continue
+        if (exp_d - today_d).days < 0 or int(off.get("days_left", -1)) < 0:
+            continue
+        did = str(off.get("dish_id", ""))
+        reqs = recipes_by_dish.get(did, [])
+        if not reqs:
+            continue
+        # Out-of-stock dishes cannot generate extra offer demand.
+        can_make = min(
+            math.floor(unexp_stock_map.get(i_id, 0.0) / q + 1e-9)
+            for i_id, q in reqs
+            if q > 0
+        )
+        if can_make < 1:
+            continue
+        prev = approved_offer_by_dish.get(did)
+        if prev is None or float(off.get("estimated_rupees_saved_inr", 0.0)) > float(
+            prev.get("estimated_rupees_saved_inr", 0.0)
+        ):
+            approved_offer_by_dish[did] = off
+
+    offer_extra_need_map: dict[tuple[str, str], float] = {}
+    uplift_frac = float(expiry_res.get("uplift_assumption_pct", 30.0)) / 100.0
+    offer_demand_dishes: list[str] = []
+    for did, off in approved_offer_by_dish.items():
+        offer_demand_dishes.append(did)
+        exp_str = str(off["expiry_date"])[:10]
+        normal_before_exp = max(float(off.get("normal_plates_before_expiry", 0.0)), 1e-6)
+        extra_total = max(0.0, float(off.get("extra_plates_needed", 0.0)))
+        if extra_total <= 0.0:
+            continue
+        for ds in horizon_dates:
+            if ds < today_d.isoformat() or ds > exp_str:
+                continue
+            p50_d = dish_p50_map.get((did, ds), 0.0)
+            if p50_d <= 0.0:
+                continue
+            extra_d = min(p50_d * uplift_frac, extra_total * (p50_d / normal_before_exp))
+            for i_id, q in recipes_by_dish[did]:
+                add_q = extra_d * q
+                key = (i_id, ds)
+                daily_need_map[key] = float(daily_need_map.get(key, 0.0)) + add_q
+                offer_extra_need_map[key] = float(offer_extra_need_map.get(key, 0.0)) + add_q
+
     items: list[dict[str, Any]] = []
     actions_to_order: list[dict[str, Any]] = []
 
@@ -107,7 +184,9 @@ def compute_shortage_risk_and_actions(
         inv_pos = est_stock + on_order
 
         per_day_needs = [float(daily_need_map.get((iid, ds), 0.0)) for ds in horizon_dates]
+        per_day_offer_extra = [float(offer_extra_need_map.get((iid, ds), 0.0)) for ds in horizon_dates]
         avg_daily = sum(per_day_needs) / float(n_days)
+        avg_daily_offer_extra = sum(per_day_offer_extra) / float(n_days)
         if avg_daily <= 0.0:
             continue
 
@@ -164,6 +243,8 @@ def compute_shortage_risk_and_actions(
             "on_order_qty": round(on_order, 3),
             "inventory_position_qty": round(inv_pos, 3),
             "avg_daily_p50_need": round(avg_daily, 3),
+            "approved_offer_extra_need_daily": round(avg_daily_offer_extra, 3),
+            "approved_offer_extra_need_horizon": round(sum(per_day_offer_extra), 3),
             "days_of_cover": round(days_of_cover, 2),
             "lead_time_days_mean": lt_mean,
             "reorder_point_s": round(rop, 3),
@@ -186,23 +267,14 @@ def compute_shortage_risk_and_actions(
     items.sort(key=lambda x: (rank_order[x["risk_class"]], -x["shortage_before_arrival"], x["days_of_cover"]))
     actions_to_order.sort(key=lambda x: (rank_order[x["risk_class"]], -x["shortage_before_arrival"], x["days_of_cover"]))
 
-    # Reuse the SAME ledger batches for Expiry Offers!
-    batches_df = ledger.get_batches_df(outlet_id)
-    # Write/pass temp-free via in-memory? compute_expiry_offers reads stock_path; pass ledger DF directly!
-    expiry_res = compute_expiry_offers_from_df(
-        outlet_id=outlet_id,
-        batches_df=batches_df,
-        today=today_d,
-        forecast_df=forecast_df,
-        sqlite_path=approvals_db_path,
-    )
-
     return {
         "ledger_initialized": True,
         "today": today_d.isoformat(),
         "outlet_id": outlet_id,
         "stock_label": "Estimated stock (FEFO batch ledger)",
         "ordering_rule": "baseline_sS (reused verbatim from policy_parameters.csv + warmup_config.py)",
+        "approved_offer_demand_included": len(offer_demand_dishes),
+        "approved_offer_dish_ids": sorted(offer_demand_dishes),
         "items": items,
         "actions_to_order": actions_to_order,
         "expiry_offers": expiry_res,
