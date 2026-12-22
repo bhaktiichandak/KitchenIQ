@@ -12,6 +12,7 @@ import {
   formatNum,
   getExpiryOffers,
   getLedger,
+  importStockCsvToLedger,
   postLedgerEvent,
   seedDemoLedger,
   updateLedgerBatchQty,
@@ -273,6 +274,19 @@ export default function StockPage({
       onDataChanged();
     } catch (err) {
       showToast(`Upload failed: ${friendlyError(err)}`, "error");
+    }
+  }
+
+  async function handleImportStockCsv(file: File | null) {
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const res = await importStockCsvToLedger(file.name, text);
+      showToast(`Imported ${String(res.batches_imported ?? 0)} batch(es) into live stock ledger.`);
+      setShowUpload(false);
+      onDataChanged();
+    } catch (err) {
+      showToast(`Import failed: ${friendlyError(err)}`, "error");
     }
   }
 
@@ -728,8 +742,12 @@ export default function StockPage({
               Sales CSV
               <input type="file" accept=".csv" className="hidden" onChange={(e) => handleUpload("sales", e.target.files?.[0] ?? null)} />
             </label>
+            <label className="inline-flex items-center px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium cursor-pointer">
+              Import stock CSV to live batches
+              <input type="file" accept=".csv" className="hidden" onChange={(e) => handleImportStockCsv(e.target.files?.[0] ?? null)} />
+            </label>
             <label className="inline-flex items-center px-3 py-2 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-medium cursor-pointer">
-              Current stock CSV
+              Current stock CSV (offers only)
               <input type="file" accept=".csv" className="hidden" onChange={(e) => handleUpload("stock", e.target.files?.[0] ?? null)} />
             </label>
             <label className="inline-flex items-center px-3 py-2 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-medium cursor-pointer">

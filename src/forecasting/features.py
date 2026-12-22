@@ -47,11 +47,11 @@ def build_feature_row_batch(
     Uses strictly historical demand from ``history_demand`` at dates ``< target_date`` (lags >= 1).
     """
     origin_ts = pd.Timestamp(feature_meta["time_index_origin"])
-    dow_num = int(target_date.dayofweek)
+    dow_num = int(target_date.day_of_week)
     month_num = int(target_date.month)
     week_of_year = int(target_date.isocalendar().week)
     quarter = int((month_num - 1) // 3 + 1)
-    day_of_year = int(target_date.dayofyear)
+    day_of_year = int(target_date.day_of_year)
     time_index = float((target_date - origin_ts).days)
     is_month_start = 1.0 if target_date.is_month_start else 0.0
     is_month_end = 1.0 if target_date.is_month_end else 0.0

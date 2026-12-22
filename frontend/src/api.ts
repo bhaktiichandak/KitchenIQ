@@ -620,6 +620,17 @@ export function editEmailDraft(draftId: string, payload: { subject: string; body
   });
 }
 
+export function updateEmailDraftQuantity(
+  draftId: string,
+  payload: { quantity: number; reason?: string }
+): Promise<SupplierEmailDraft> {
+  return fetchJson(`/api/emails/${encodeURIComponent(draftId)}/quantity`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
 export function decideEmailDraft(draftId: string, action: "approve" | "reject", reason: string): Promise<SupplierEmailDraft> {
   return fetchJson(`/api/emails/${encodeURIComponent(draftId)}/${action}`, {
     method: "POST",
@@ -924,6 +935,37 @@ export function uploadCafeCsv(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ filename, csv_text: csvText }),
   });
+}
+
+export function importStockCsvToLedger(filename: string, csvText: string): Promise<Record<string, unknown>> {
+  return fetchJson("/api/ledger/import-csv", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ filename, csv_text: csvText }),
+  });
+}
+
+export interface InsightsResponse {
+  outlet_id: string;
+  today: string;
+  waste_summary: {
+    total_waste_cost_inr: number;
+    waste_event_count: number;
+    expired_value_inr: number;
+    expired_items: { ingredient_id: string; ingredient_name: string; expired_qty: number; unit: string; value_inr: number }[];
+    top_wasted_ingredients: { ingredient_id: string; ingredient_name: string; unit: string; qty_wasted: number; unit_cost_inr: number; waste_cost_inr: number; event_count: number }[];
+  };
+  margin_summary: {
+    dish_count: number;
+    avg_food_cost_pct: number;
+    high_food_cost_count: number;
+    dishes: { menu_item_id: string; menu_item_name: string; category: string; regular_price_inr: number; recipe_cost_inr: number; gross_margin_inr: number; food_cost_pct: number; is_high_food_cost: boolean }[];
+  };
+  disclaimer: string;
+}
+
+export function getCafeInsights(outletId: string, mode: "synthetic" | "uploaded" = "synthetic"): Promise<InsightsResponse> {
+  return fetchJson(`/api/cafe/insights?outlet_id=${encodeURIComponent(outletId)}&mode=${encodeURIComponent(mode)}`);
 }
 
 export function askAssistant(question: string): Promise<AssistantResponse> {

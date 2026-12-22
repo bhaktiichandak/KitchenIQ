@@ -27,7 +27,10 @@ Older historical backtest replay (`2025-12-01`–`2025-12-28`), policy evaluatio
 - **Stock screen & multi-batch CSVs:** One row per ingredient with total usable quantity, batch count, soonest expiry, and status (`OK` / `Use first` / `Expired`). Clicking a row expands its batches (`Batch ID`, `Qty`, `Expiry`, `Days left`, `OK`/`Use first`/`Expired`) with **`Edit qty`** (`manager`/`owner`) and **`Discard`** (`staff`/`manager`/`owner`). Stock CSV uploads accept multiple rows per ingredient/outlet with optional `batch_id`, rejecting duplicate `batch_id`s, exact duplicate rows, negative quantities, invalid dates, and unknown IDs. Three multi-batch demo CSVs live in `data/examples/`: `sample_current_stock_demo.csv`, `sample_surplus_stock_demo.csv`, and `sample_multibatch_stock_demo.csv`. Offer and `use_first` cards display exact `batch_label`, `batch_qty`, and expiry date.
 - **Worked Reconciliation:** Exact identity breakdown per ingredient (`Opening + Deliveries − Sales × recipe − Waste ± Count adj = Current estimated stock`, showing each auto-depleted sales day and `identity diff: 0.0000`).
 - **Supplier PO Email Drafts (`supplier_emails.py`):** Full lifecycle **`draft → approved → sent (dry-run preview until SMTP configured) → received`** (or `rejected`).
-  - Edit wording while `draft`.
+  - Edit wording **and quantity** while `draft` (`PUT /api/emails/{draft_id}/quantity` enforces MOQ, pack size, and max capacity from `supplier_items.csv` and recalculates `total_cost` server-side).
+  - Atomic **`Import stock CSV to live batches`** (`POST /api/ledger/import-csv`) loads validated multi-batch CSV rows directly into `ledger_batches` (all-or-nothing rollback on duplicate `batch_id`).
+  - **`Print prep sheet`** on `Today` produces a print-ready Morning Kitchen Prep & Fridge Pull Sheet combining dish counts, ingredient prep quantities, **`Use first` batch IDs** (excluding expired), and expected deliveries due today.
+  - **`Advanced → Waste & Margins`** (`GET /api/cafe/insights`, `owner`/`manager` only) reports total `₹` lost to waste, expired stock value excluded, top wasted ingredients, and per-dish food-cost `%` / gross margin.
   - Human-only approve/reject (`HTTP 409` on duplicate open PO, double decision, or double send; `HTTP 403` on unapproved send).
   - **Dry-run preview by default:** No email leaves the machine until ALL SMTP env vars (`KITCHENIQ_SMTP_HOST`, `KITCHENIQ_SMTP_USER`, `KITCHENIQ_SMTP_PASS`, `KITCHENIQ_TEST_EMAIL_TO`) are configured in `.env`. Test mode sends **only** to `KITCHENIQ_TEST_EMAIL_TO` (your own address).
   - **Physical stock is added only when delivery is recorded** (`Mark Delivery Received`).
@@ -114,7 +117,7 @@ No admin rights or global installs are required. Run commands inside `<project-r
 python -m venv venv
 .\venv\Scripts\python.exe -m pip install -r requirements-stage6.txt
 
-# Automated test suite (97 tests: parity, anti-leakage, causality, ledger, batches, emails, TreeSHAP Q&A, supplier RAG, Menu, customer privacy, single-counted shortage demand, auth/RBAC, API)
+# Automated test suite (100 tests: parity, anti-leakage, causality, ledger, batches, emails, PO qty edit, CSV import, insights, TreeSHAP Q&A, supplier RAG, Menu, customer privacy, single-counted shortage demand, auth/RBAC, API)
 .\venv\Scripts\python.exe -m pytest -q tests/
 ```
 

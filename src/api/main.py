@@ -50,6 +50,7 @@ from src.forecasting.uploads import (
     validate_and_save_stock_csv,
 )
 from src.forecasting.explain_today import answer_manager_qa, explain_today_forecast
+from src.forecasting.insights import build_waste_and_margin_insights
 from src.forecasting.menu import build_cafe_menu, build_customer_menu
 from src.io_utils import read_csv_safe
 from src.ledger.seed_demo_ledger import seed_demo_opening_count
@@ -178,6 +179,12 @@ class EmailDraftEditRequest(BaseModel):
     body: str = Field(..., min_length=1, max_length=6000)
     actor: str | None = Field(default=None, max_length=120)
     reason: str = Field(default="Edited email draft wording", max_length=300)
+
+
+class EmailDraftQuantityRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    quantity: float = Field(..., gt=0.0)
+    reason: str = Field(default="Adjusted order quantity before approval", max_length=300)
 
 
 class EmailSendRequest(BaseModel):
@@ -1054,6 +1061,43 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @app.post("/api/ledger/import-csv")
+    def post_import_stock_csv(
+        body: CsvUploadRequest,
+        user: AuthUser = Depends(require_roles("owner", "manager")),
+    ) -> dict[str, Any]:
+        """Validate a multi-batch stock CSV and atomically import rows into live ledger_batches."""
+        import io
+
+        _check_csv_outlets(user, body.csv_text)
+        try:
+            res = validate_and_save_stock_csv(body.csv_text)
+            df = pd.read_csv(io.StringIO(body.csv_text), keep_default_na=False, na_values=[""])
+            df.columns = [str(c).strip() for c in df.columns]
+            imp = ledger.import_stock_csv_batches(df, actor=user.username)
+            return {**res, **imp}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/cafe/insights")
+    def get_cafe_insights(
+        outlet_id: str = "OUT01",
+        mode: Literal["synthetic", "uploaded"] = "synthetic",
+        user: AuthUser = Depends(require_roles("owner", "manager")),
+    ) -> dict[str, Any]:
+        """Owner/Manager-only Waste & Food-Cost Analytics (never exposed to Customer view)."""
+        _check_outlet(user, outlet_id)
+        src_dir = EXTENDED_SYNTH_DIR if mode == "synthetic" else EXTENDED_UPLOADED_DIR
+        fc_path = src_dir / "live_forecast_today.csv"
+        if not fc_path.exists():
+            raise HTTPException(status_code=404, detail=f"No live forecast found for mode='{mode}'.")
+        fc_df = read_csv_safe(fc_path)
+        return build_waste_and_margin_insights(
+            outlet_id=outlet_id,
+            ledger=ledger,
+            forecast_df=fc_df,
+        )
+
     @app.post("/api/ledger/seed-demo")
     def post_seed_demo_ledger(
         outlet_id: str = "OUT01",
@@ -1139,6 +1183,27 @@ def create_app(
                 is_demo=body.is_demo,
                 note=body.note,
             )
+        except EmailConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.put("/api/emails/{draft_id}/quantity")
+    def edit_email_draft_quantity(
+        draft_id: str,
+        body: EmailDraftQuantityRequest,
+        user: AuthUser = Depends(require_roles("owner", "manager")),
+    ) -> dict[str, Any]:
+        _check_draft_outlet(user, draft_id)
+        try:
+            return email_wf.update_draft_quantity(
+                draft_id=draft_id,
+                quantity=body.quantity,
+                actor=user.username,
+                reason=body.reason,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
         except EmailConflictError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ValueError as exc:

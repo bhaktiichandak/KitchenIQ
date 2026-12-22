@@ -51,7 +51,7 @@ def _next_delivery_offset(origin_ts: pd.Timestamp, mean_lead_days: float, delive
     if not allowed_wd:
         return min_days
     for off in range(min_days, min_days + 8):
-        if (origin_ts + pd.Timedelta(days=off)).dayofweek in allowed_wd:
+        if (origin_ts + pd.Timedelta(days=off)).day_of_week in allowed_wd:
             return off
     return min_days
 

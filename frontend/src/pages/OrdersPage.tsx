@@ -15,6 +15,7 @@ import {
   receiveEmailPo,
   seedDemoLedger,
   sendEmailDraft,
+  updateEmailDraftQuantity,
 } from "../api";
 import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
@@ -63,6 +64,11 @@ export default function OrdersPage({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editSubject, setEditSubject] = useState("");
   const [editBody, setEditBody] = useState("");
+
+  // Edit quantity (server-validated MOQ / pack size / max capacity)
+  const [qtyEditId, setQtyEditId] = useState<string | null>(null);
+  const [qtyEditVal, setQtyEditVal] = useState("");
+  const [qtyEditReason, setQtyEditReason] = useState("Adjusted order quantity");
 
   // Approve / reject inline confirmation
   const [deciding, setDeciding] = useState<{ draft: SupplierEmailDraft; action: "approve" | "reject" } | null>(null);
@@ -153,6 +159,23 @@ export default function OrdersPage({
       });
       setEditingId(null);
       showToast("Order email wording saved.");
+      onDataChanged();
+    } catch (err) {
+      showToast(friendlyError(err), "error");
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function handleSaveQty(draftId: string) {
+    setBusyKey(`qty-${draftId}`);
+    try {
+      const updated = await updateEmailDraftQuantity(draftId, {
+        quantity: Number(qtyEditVal),
+        reason: qtyEditReason.trim() || "Adjusted order quantity",
+      });
+      setQtyEditId(null);
+      showToast(`Order updated to ${formatNum(updated.quantity)} ${updated.unit} (${formatInr(updated.total_cost)}).`);
       onDataChanged();
     } catch (err) {
       showToast(friendlyError(err), "error");
@@ -497,6 +520,43 @@ export default function OrdersPage({
                         </div>
                       )}
 
+                      {qtyEditId === d.draft_id && (
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            void handleSaveQty(d.draft_id);
+                          }}
+                          className="rounded-lg bg-indigo-50 border border-indigo-200 p-3 flex flex-wrap items-end gap-2 text-xs"
+                        >
+                          <label className="block">
+                            <span className="font-medium text-indigo-950">New quantity ({d.unit})</span>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0.01"
+                              required
+                              value={qtyEditVal}
+                              onChange={(e) => setQtyEditVal(e.target.value)}
+                              className="mt-1 block w-28 bg-white border border-indigo-300 rounded px-2.5 py-1.5 text-xs"
+                            />
+                          </label>
+                          <label className="block flex-1 min-w-[150px]">
+                            <span className="font-medium text-indigo-950">Reason</span>
+                            <input
+                              value={qtyEditReason}
+                              onChange={(e) => setQtyEditReason(e.target.value)}
+                              className="mt-1 block w-full bg-white border border-indigo-300 rounded px-2.5 py-1.5 text-xs"
+                            />
+                          </label>
+                          <Button size="sm" type="submit" disabled={busyKey === `qty-${d.draft_id}`}>
+                            Save qty
+                          </Button>
+                          <Button size="sm" variant="ghost" onClick={() => setQtyEditId(null)}>
+                            Cancel
+                          </Button>
+                        </form>
+                      )}
+
                       <div className="flex flex-wrap items-center gap-2 pt-1">
                         {d.status === "draft" && !isEditing && canManage && (
                           <>
@@ -514,9 +574,21 @@ export default function OrdersPage({
                               size="sm"
                               variant="secondary"
                               onClick={() => {
+                                setQtyEditId(d.draft_id);
+                                setQtyEditVal(String(d.quantity));
+                                setEditingId(null);
+                              }}
+                            >
+                              Edit qty
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => {
                                 setEditingId(d.draft_id);
                                 setEditSubject(d.subject);
                                 setEditBody(d.body);
+                                setQtyEditId(null);
                               }}
                             >
                               Edit wording

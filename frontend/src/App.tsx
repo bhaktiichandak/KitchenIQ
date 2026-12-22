@@ -26,6 +26,7 @@ import RiskPage from "./pages/RiskPage";
 import EscalationsPage from "./pages/EscalationsPage";
 import RecommendationsPage from "./pages/RecommendationsPage";
 import ModelAccuracyPage from "./pages/ModelAccuracyPage";
+import InsightsPage from "./pages/InsightsPage";
 
 export type Screen =
   | "today"
@@ -33,6 +34,7 @@ export type Screen =
   | "stock"
   | "menu"
   | "ask"
+  | "insights"
   | "replay-overview"
   | "replay-risk"
   | "replay-escalations"
@@ -48,6 +50,7 @@ const PRIMARY_NAV: { id: Screen; label: string; shortLabel: string; icon: string
 ];
 
 const ADVANCED_NAV: { id: Screen; label: string; sub: string; ownerOnly?: boolean }[] = [
+  { id: "insights", label: "Waste & Margins", sub: "Waste cost & dish margin" },
   { id: "replay-overview", label: "Dec 2025 Replay", sub: "Rule comparison", ownerOnly: true },
   { id: "replay-risk", label: "Risk Log", sub: "7-day shortage risk" },
   { id: "replay-escalations", label: "Urgent Reviews", sub: "Delayed & escalated" },
@@ -439,6 +442,9 @@ function AppShell() {
           )}
           {screen === "ask" && (
             <AssistantPage outletId={outletId} mode={mode} />
+          )}
+          {screen === "insights" && user.role !== "staff" && (
+            <InsightsPage outletId={outletId} mode={mode} />
           )}
           {screen === "replay-overview" && user.role === "owner" && (
             <OverviewPage dataset={dataset} onDatasetChange={setDataset} />

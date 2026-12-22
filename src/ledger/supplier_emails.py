@@ -27,6 +27,8 @@ from email.message import EmailMessage
 from pathlib import Path
 from typing import Any
 
+from src import config
+from src.io_utils import read_csv_safe
 from src.ledger.stock_ledger import DEFAULT_LEDGER_DB, StockLedger
 
 
@@ -379,6 +381,118 @@ class SupplierEmailWorkflow:
                 actor_type="human",
                 reason=reason.strip(),
                 detail={"subject": subject.strip()},
+            )
+            conn.commit()
+        return self.get_draft(draft_id)
+
+    def _supplier_constraints(self, outlet_id: str, ingredient_id: str, supplier_id: str) -> dict[str, float] | None:
+        si_path = config.SIMULATED_DATA_DIR / "supplier_items.csv"
+        if not si_path.exists():
+            return None
+        df = read_csv_safe(si_path)
+        m = df.loc[
+            (df["outlet_id"].astype(str) == str(outlet_id))
+            & (df["ingredient_id"].astype(str) == str(ingredient_id))
+            & (df["supplier_id"].astype(str) == str(supplier_id))
+        ]
+        if m.empty:
+            return None
+        r = m.iloc[0]
+        return {
+            "min_order_qty": float(r["min_order_qty"]),
+            "pack_size": float(r["pack_size"]),
+            "max_supply_capacity": float(r["max_supply_capacity"]),
+        }
+
+    def update_draft_quantity(
+        self,
+        *,
+        draft_id: str,
+        quantity: float,
+        actor: str,
+        reason: str = "Adjusted order quantity before approval",
+    ) -> dict[str, Any]:
+        """Server-validated draft PO quantity edit (MOQ, pack size, max capacity + server total recalculation)."""
+        if quantity <= 0.0:
+            raise ValueError("quantity must be > 0.")
+        if not actor.strip():
+            raise ValueError("actor is required.")
+        ts = _now_utc()
+        with sqlite3.connect(self.sqlite_path) as conn:
+            conn.row_factory = sqlite3.Row
+            row = conn.execute(
+                "SELECT * FROM supplier_email_drafts WHERE draft_id = ?", (draft_id,)
+            ).fetchone()
+            if row is None:
+                raise KeyError(f"Draft not found: {draft_id}")
+            status = str(row["status"])
+            if status != "draft":
+                raise EmailConflictError(
+                    f"Cannot edit quantity on draft {draft_id} in status='{status}'. Only 'draft' orders can be edited."
+                )
+
+            outlet_id = str(row["outlet_id"])
+            ing_id = str(row["ingredient_id"])
+            sup_id = str(row["supplier_id"])
+            unit = str(row["unit"])
+            unit_price = float(row["unit_price"])
+            old_qty = float(row["quantity"])
+
+            constraints = self._supplier_constraints(outlet_id, ing_id, sup_id)
+            if constraints is not None:
+                moq = constraints["min_order_qty"]
+                pack = constraints["pack_size"]
+                max_cap = constraints["max_supply_capacity"]
+                if quantity + 1e-9 < moq:
+                    raise ValueError(f"Quantity {quantity:g} {unit} is below minimum order quantity (MOQ: {moq:g} {unit}).")
+                if quantity - 1e-9 > max_cap:
+                    raise ValueError(f"Quantity {quantity:g} {unit} exceeds supplier max capacity ({max_cap:g} {unit}).")
+                if pack > 0:
+                    ratio = quantity / pack
+                    if abs(ratio - round(ratio)) > 1e-6:
+                        raise ValueError(f"Quantity {quantity:g} {unit} must be a multiple of pack size ({pack:g} {unit}).")
+
+            new_qty = round(float(quantity), 3)
+            new_total = round(new_qty * unit_price, 2)
+            po_id = str(row["po_id"])
+            subject, body = _render_default_email(
+                po_id=po_id,
+                outlet_id=outlet_id,
+                supplier_name=str(row["supplier_name"]),
+                ingredient_name=str(row["ingredient_name"]),
+                ingredient_id=ing_id,
+                quantity=new_qty,
+                unit=unit,
+                unit_price=unit_price,
+                total_cost=new_total,
+                expected_arrival_date=str(row["expected_arrival_date"]),
+                rule_label="baseline_sS (quantity adjusted by manager before approval)",
+            )
+            conn.execute(
+                """
+                UPDATE supplier_email_drafts
+                SET quantity = ?, total_cost = ?, subject = ?, body = ?, updated_at_utc = ?
+                WHERE draft_id = ?
+                """,
+                (new_qty, new_total, subject, body, ts, draft_id),
+            )
+            conn.execute(
+                """
+                UPDATE ledger_po_pipeline
+                SET quantity = ?, total_cost = ?, updated_at_utc = ?
+                WHERE po_id = ?
+                """,
+                (new_qty, new_total, ts, po_id),
+            )
+            self._audit(
+                conn,
+                draft_id=draft_id,
+                po_id=po_id,
+                action="quantity_edited",
+                actor=actor.strip(),
+                actor_type="human",
+                reason=reason.strip() or "Adjusted order quantity",
+                detail={"old_qty": old_qty, "new_qty": new_qty, "new_total_cost": new_total},
             )
             conn.commit()
         return self.get_draft(draft_id)

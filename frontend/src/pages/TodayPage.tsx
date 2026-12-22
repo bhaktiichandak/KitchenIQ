@@ -79,6 +79,7 @@ export default function TodayPage({
   const [loading, setLoading] = useState(true);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [seeding, setSeeding] = useState(false);
+  const [showPrepSheet, setShowPrepSheet] = useState(false);
 
   async function loadAll() {
     setError(null);
@@ -244,6 +245,18 @@ export default function TodayPage({
     (expiry?.offers ?? []).filter((o) => o.status === "proposed" && o.action_type !== "review").length;
 
   const weatherToday = live.seven_day_series[0];
+  const useFirstBatches = (ledger?.balances ?? [])
+    .flatMap((b) =>
+      (b.batches ?? [])
+        .filter((bt) => bt.status === "use_first")
+        .map((bt) => ({ ...bt, ingredient_name: b.ingredient_name }))
+    )
+    .sort((a, b) => a.expiry_date.localeCompare(b.expiry_date));
+  const deliveriesDueToday = (ledger?.email_drafts ?? []).filter(
+    (d) =>
+      (d.status === "approved" || d.status === "sent") &&
+      d.expected_arrival_date <= live.meta.today
+  );
   const headline = !stockReady
     ? "Load stock data to see what needs ordering today"
     : totalActionCount === 0
@@ -263,9 +276,14 @@ export default function TodayPage({
     <div className="space-y-5">
       {/* Headline */}
       <header className="space-y-2">
-        <div className="text-xs font-medium text-indigo-700">
-          {formatDayHeading(live.meta.today)}
-          {weatherToday ? ` · ${weatherToday.weather_condition}, ${Math.round(weatherToday.temperature_c)}°C` : ""}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="text-xs font-medium text-indigo-700">
+            {formatDayHeading(live.meta.today)}
+            {weatherToday ? ` · ${weatherToday.weather_condition}, ${Math.round(weatherToday.temperature_c)}°C` : ""}
+          </div>
+          <Button size="sm" variant="secondary" onClick={() => setShowPrepSheet(true)}>
+            Print prep sheet
+          </Button>
         </div>
         <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
           {headline}
@@ -673,6 +691,95 @@ export default function TodayPage({
           </p>
         </Collapsible>
       </div>
+
+      {/* Printable Morning Kitchen Prep & Fridge Pull Sheet */}
+      {showPrepSheet && (
+        <div className="fixed inset-0 z-50 bg-white overflow-y-auto p-6 sm:p-10">
+          <div className="max-w-4xl mx-auto space-y-6">
+            <div className="no-print flex items-center justify-between gap-2 pb-3 border-b border-slate-200">
+              <div className="text-sm font-semibold text-slate-900">Morning Kitchen Prep &amp; Pull Sheet</div>
+              <div className="flex gap-2">
+                <Button size="sm" onClick={() => window.print()}>Print</Button>
+                <Button size="sm" variant="secondary" onClick={() => setShowPrepSheet(false)}>Close</Button>
+              </div>
+            </div>
+
+            <div className="border-b border-slate-300 pb-3">
+              <h2 className="text-2xl font-bold text-slate-900">Kitchen Prep Sheet — {outletId}</h2>
+              <p className="text-xs text-slate-600 mt-0.5">
+                {formatDayHeading(live.meta.today)} · Expected {Math.round(live.today_totals.units_p50)} plates
+              </p>
+            </div>
+
+            <section className="space-y-2">
+              <h3 className="text-sm font-bold uppercase tracking-wider text-amber-900">
+                1. Pull from fridge first (use-first batches)
+              </h3>
+              {useFirstBatches.length === 0 ? (
+                <p className="text-xs text-slate-500">No near-expiry batches to prioritize today (expired batches excluded).</p>
+              ) : (
+                <table className="w-full text-xs border border-amber-200">
+                  <thead className="bg-amber-50 text-left text-amber-950 border-b border-amber-200">
+                    <tr>
+                      <th className="py-1.5 px-2.5">Batch ID</th>
+                      <th className="py-1.5 px-2.5">Ingredient</th>
+                      <th className="py-1.5 px-2.5 text-right">Qty</th>
+                      <th className="py-1.5 px-2.5">Expires</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-amber-100">
+                    {useFirstBatches.map((bt) => (
+                      <tr key={bt.batch_id}>
+                        <td className="py-1.5 px-2.5 font-mono font-semibold">{bt.batch_label}</td>
+                        <td className="py-1.5 px-2.5">{bt.ingredient_name}</td>
+                        <td className="py-1.5 px-2.5 text-right tabular-nums">{formatNum(bt.remaining_qty)} {bt.unit}</td>
+                        <td className="py-1.5 px-2.5 tabular-nums">
+                          {formatShortDate(bt.expiry_date)} ({bt.days_left === 0 ? "today" : `${bt.days_left}d left`})
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </section>
+
+            <section className="space-y-2">
+              <h3 className="text-sm font-bold uppercase tracking-wider text-slate-900">
+                2. Ingredient prep quantities
+              </h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 text-xs">
+                {live.prep_list.ingredients.map((ing) => (
+                  <div key={ing.ingredient_id} className="flex justify-between py-1 border-b border-slate-100">
+                    <span className="font-medium">{ing.ingredient_name}</span>
+                    <span className="tabular-nums">
+                      <strong>{formatNum(ing.need_p50)} {ing.unit}</strong>{" "}
+                      <span className="text-slate-400">(high: {formatNum(ing.need_p90)})</span>
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            <section className="space-y-2">
+              <h3 className="text-sm font-bold uppercase tracking-wider text-slate-900">
+                3. Expected deliveries today
+              </h3>
+              {deliveriesDueToday.length === 0 ? (
+                <p className="text-xs text-slate-500">No approved deliveries due today.</p>
+              ) : (
+                <ul className="space-y-1 text-xs">
+                  {deliveriesDueToday.map((d) => (
+                    <li key={d.draft_id} className="flex justify-between py-1 border-b border-slate-100">
+                      <span><strong>{d.ingredient_name}</strong> — {formatNum(d.quantity)} {d.unit} ({d.supplier_name})</span>
+                      <span className="text-slate-500 capitalize">{d.status}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

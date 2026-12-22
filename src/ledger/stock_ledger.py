@@ -253,6 +253,77 @@ class StockLedger:
             "expiry_date": expiry_date,
         }
 
+    def import_stock_csv_batches(
+        self,
+        df: pd.DataFrame,
+        *,
+        actor: str,
+        event_date: str | None = None,
+    ) -> dict[str, Any]:
+        """Atomically import validated multi-batch stock CSV rows into ledger_batches (all-or-nothing)."""
+        units = _ing_unit_map()
+        ev_d = event_date or date.today().isoformat()
+        ts = _now_utc()
+        has_batch_col = "batch_id" in df.columns
+        imported = 0
+        outlets_seen: set[str] = set()
+        with sqlite3.connect(self.sqlite_path) as conn:
+            try:
+                for idx, row in enumerate(df.itertuples(index=False), start=2):
+                    oid = str(row.outlet_id).strip()
+                    iid = str(row.ingredient_id).strip()
+                    qty = float(row.available_qty)
+                    exp = str(row.expiry_date).strip()[:10]
+                    raw_code = getattr(row, "batch_id", None) if has_batch_col else None
+                    clean_code = str(raw_code).strip() if raw_code is not None and str(raw_code).strip() not in ("", "nan", "None") else None
+                    if iid not in units:
+                        raise ValueError(f"Line {idx}: unknown ingredient_id '{iid}'.")
+                    if qty < 0.0:
+                        raise ValueError(f"Line {idx}: quantity cannot be negative.")
+                    date.fromisoformat(exp)
+                    if clean_code is not None:
+                        dup = conn.execute(
+                            """
+                            SELECT batch_id FROM ledger_batches
+                            WHERE outlet_id = ? AND ingredient_id = ? AND batch_code = ? AND remaining_qty > 0
+                            LIMIT 1
+                            """,
+                            (oid, iid, clean_code),
+                        ).fetchone()
+                        if dup is not None:
+                            raise ValueError(f"Line {idx}: batch_id '{clean_code}' already exists in live ledger for {oid} / {iid}.")
+                    unit = units[iid]
+                    note = f"Imported from CSV ({clean_code})" if clean_code else "Imported from CSV"
+                    cur = conn.execute(
+                        """
+                        INSERT INTO stock_ledger_events
+                            (event_type, event_date, outlet_id, ingredient_id, qty_delta, unit, expiry_date, note, actor, is_demo, timestamp_utc)
+                        VALUES ('opening_count', ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                        """,
+                        (ev_d, oid, iid, qty, unit, exp, note, actor, ts),
+                    )
+                    ev_id = int(cur.lastrowid)
+                    if qty > 0.0:
+                        conn.execute(
+                            """
+                            INSERT INTO ledger_batches
+                                (outlet_id, ingredient_id, unit, opening_qty, remaining_qty, received_date, expiry_date, source_event_id, is_demo, note, batch_code)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+                            """,
+                            (oid, iid, unit, qty, qty, ev_d, exp, ev_id, note, clean_code),
+                        )
+                    outlets_seen.add(oid)
+                    imported += 1
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+        return {
+            "status": "ok",
+            "batches_imported": imported,
+            "outlets_updated": sorted(outlets_seen),
+        }
+
     def get_batch(self, batch_id: int) -> dict[str, Any]:
         with sqlite3.connect(self.sqlite_path) as conn:
             conn.row_factory = sqlite3.Row
