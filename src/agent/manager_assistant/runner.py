@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -10,7 +11,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal
 
-from src.agent.manager_assistant.provider import call_llm_turn, get_assistant_llm_config
+from src.agent.manager_assistant.provider import call_llm_turn, format_llm_error, get_assistant_llm_config
+
+logger = logging.getLogger(__name__)
 from src.agent.manager_assistant.tools import (
     TOOL_DECLARATIONS,
     ManagerAssistantToolbox,
@@ -548,7 +551,10 @@ class ManagerAssistantRunner:
                 if not tcs:
                     llm_text = str(reply.get("text") or "").strip()
                     break
-                msgs.append({"role": "assistant", "content": reply.get("text") or "", "tool_calls": tcs})
+                asst_msg: dict[str, Any] = {"role": "assistant", "content": reply.get("text") or "", "tool_calls": tcs}
+                if reply.get("raw_parts"):
+                    asst_msg["raw_parts"] = reply["raw_parts"]
+                msgs.append(asst_msg)
                 for tc in tcs:
                     if len(executed_tools) >= MAX_TOOL_CALLS_PER_TURN:
                         break
@@ -570,8 +576,10 @@ class ManagerAssistantRunner:
                 )
                 llm_text = str(final_reply.get("text") or "").strip()
         except Exception as exc:
+            err_detail = format_llm_error(exc)
+            logger.warning("Manager assistant LLM call failed (%s); falling back to template.", err_detail)
             fallback_used = True
-            fallback_reason = f"LLM call failed ({type(exc).__name__}); used grounded template."
+            fallback_reason = f"LLM call failed ({err_detail}); used grounded template."
             if not executed_tools:
                 for t_name, t_args in _offline_route_tools(q, outlet_id):
                     _run_tool(t_name, t_args)

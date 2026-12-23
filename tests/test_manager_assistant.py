@@ -326,3 +326,70 @@ def test_all_four_what_if_tools(tmp_path: Path) -> None:
     assert w4["discounted_price_inr"] < w4["regular_price_inr"]
     assert w4["extra_plates_assumed"] >= 0
     assert any("simulated assumption" in a.lower() for a in w4["assumptions"])
+
+
+def test_gemini_two_turn_preserves_thought_signature_and_extra_fields(monkeypatch) -> None:
+    import httpx
+
+    sent_payloads: list[dict] = []
+    turn1_parts = [
+        {"text": "Checking forecast.", "thought": True, "thoughtSignature": "sig-thought-abc"},
+        {
+            "functionCall": {"name": "get_forecast_today_and_7d", "args": {"outlet_id": "OUT01"}},
+            "thoughtSignature": "sig-fc-xyz-123",
+            "extraVendorMeta": {"keep": True},
+        },
+    ]
+
+    def _fake_post(url, headers=None, json=None, timeout=None):
+        sent_payloads.append(json or {})
+        resp = MagicMock()
+        resp.raise_for_status.return_value = None
+        if len(sent_payloads) == 1:
+            resp.json.return_value = {"candidates": [{"content": {"parts": turn1_parts}}]}
+        else:
+            # Fail loudly if Gemini turn 2 drops thoughtSignature or any extra field!
+            model_turns = [c for c in (json or {}).get("contents", []) if c.get("role") == "model"]
+            assert len(model_turns) == 1
+            replayed_parts = model_turns[0]["parts"]
+            assert replayed_parts == turn1_parts, f"Replayed parts modified: {replayed_parts!r}"
+            resp.json.return_value = {"candidates": [{"content": {"parts": [{"text": "Today expects 100 plates."}]}}]}
+        return resp
+
+    monkeypatch.setattr(asst_provider.httpx, "post", _fake_post)
+    msgs = [{"role": "user", "content": "What is today forecast?"}]
+    r1 = asst_provider.call_llm_turn(
+        provider="gemini",
+        model="gemini-3.5-flash-lite",
+        system_prompt="sys",
+        messages=msgs,
+        declarations=[{"name": "get_forecast_today_and_7d", "description": "fc", "parameters": {"type": "object", "properties": {}}}],
+        api_key="AIzaFAKEKEY000000000000000000000000000",
+    )
+    assert r1["raw_parts"] == turn1_parts
+    msgs.append({"role": "assistant", "content": r1["text"], "tool_calls": r1["tool_calls"], "raw_parts": r1["raw_parts"]})
+    msgs.append({"role": "tool", "tool_call_id": "call_1", "name": "get_forecast_today_and_7d", "content": "{}"})
+    r2 = asst_provider.call_llm_turn(
+        provider="gemini",
+        model="gemini-3.5-flash-lite",
+        system_prompt="sys",
+        messages=msgs,
+        declarations=[],
+        api_key="AIzaFAKEKEY000000000000000000000000000",
+    )
+    assert r2["text"] == "Today expects 100 plates."
+
+    # Verify HTTP error formatting includes status + API error message and NEVER leaks key/headers
+    fake_secret = "AIzaSECRETKEY1234567890ABCDEFGHIJKLMN"
+    req = httpx.Request("POST", "https://example.test/v1beta/models/m:generateContent", headers={"x-goog-api-key": fake_secret})
+    bad_resp = httpx.Response(
+        400,
+        json={"error": {"code": 400, "message": f"Missing thought_signature near {fake_secret}"}},
+        request=req,
+    )
+    exc = httpx.HTTPStatusError("400 Bad Request", request=req, response=bad_resp)
+    formatted = asst_provider.format_llm_error(exc)
+    assert "HTTP 400:" in formatted
+    assert "Missing thought_signature" in formatted
+    assert fake_secret not in formatted
+    assert "x-goog-api-key" not in formatted.lower()

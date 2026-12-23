@@ -10,11 +10,39 @@ MODEL RULE:
 
 from __future__ import annotations
 
+import copy
+import logging
 import os
 import time
 from typing import Any
 
 import httpx
+
+from src.agent.manager_assistant.verifier import redact_secrets
+
+logger = logging.getLogger(__name__)
+
+
+def format_llm_error(exc: Exception) -> str:
+    """Format HTTP status and API error message safely (never includes keys or headers)."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        status = exc.response.status_code
+        api_msg = ""
+        try:
+            body = exc.response.json()
+            if isinstance(body, dict):
+                err = body.get("error")
+                if isinstance(err, dict):
+                    api_msg = str(err.get("message") or "").strip()
+                elif err is not None:
+                    api_msg = str(err).strip()
+        except Exception:
+            api_msg = (exc.response.text or "").strip()
+        api_msg = redact_secrets(api_msg.replace("\n", " "))[:240]
+        if api_msg:
+            return f"HTTP {status}: {api_msg}"
+        return f"HTTP {status}"
+    return f"{type(exc).__name__}: {redact_secrets(str(exc))[:180]}"
 
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 DEFAULT_OPENAI_MODEL = "gpt-5.4-mini"
@@ -167,13 +195,17 @@ def call_llm_turn(
                     }],
                 })
             elif role == "assistant" and m.get("tool_calls"):
-                contents.append({
-                    "role": "model",
-                    "parts": [
-                        {"functionCall": {"name": tc["name"], "args": tc.get("args", {})}}
-                        for tc in m["tool_calls"]
-                    ],
-                })
+                if m.get("raw_parts"):
+                    # Replay Gemini's exact model parts verbatim (preserves thoughtSignature & any extra fields)
+                    contents.append({"role": "model", "parts": copy.deepcopy(m["raw_parts"])})
+                else:
+                    contents.append({
+                        "role": "model",
+                        "parts": [
+                            {"functionCall": {"name": tc["name"], "args": tc.get("args", {})}}
+                            for tc in m["tool_calls"]
+                        ],
+                    })
             else:
                 g_role = "model" if role == "assistant" else "user"
                 contents.append({"role": g_role, "parts": [{"text": str(m.get("content", ""))}]})
@@ -200,7 +232,7 @@ def call_llm_turn(
             elif "functionCall" in p:
                 fc = p["functionCall"]
                 tcs.append({"id": f"call_{idx}", "name": str(fc["name"]), "args": dict(fc.get("args") or {})})
-        return {"text": "\n".join(text_parts).strip(), "tool_calls": tcs}
+        return {"text": "\n".join(text_parts).strip(), "tool_calls": tcs, "raw_parts": copy.deepcopy(parts)}
 
     if provider == "openai":
         url = os.environ.get("KITCHENIQ_LLM_BASE_URL", "https://api.openai.com/v1/chat/completions").strip()
