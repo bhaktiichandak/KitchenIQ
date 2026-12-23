@@ -107,7 +107,21 @@ def test_po_pipeline_subtracts_on_order_and_adds_stock_only_on_delivery(tmp_path
     assert bal_after["on_order_qty"] == 0.0
 
 
-def test_ledger_api_and_demo_seed_endpoints(tmp_path: Path) -> None:
+def test_ledger_api_and_demo_seed_endpoints(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Freeze 'today' to 2026-12-21 (matching committed synthetic CSV max 2026-12-20) so this test passes on any day."""
+    import src.ledger.seed_demo_ledger as seed_mod
+    import src.ledger.shortage_risk as risk_mod
+    import src.ledger.stock_ledger as ledger_mod
+
+    class _FrozenDate(date):
+        @classmethod
+        def today(cls) -> date:
+            return cls(2026, 12, 21)
+
+    monkeypatch.setattr(seed_mod, "date", _FrozenDate)
+    monkeypatch.setattr(risk_mod, "date", _FrozenDate)
+    monkeypatch.setattr(ledger_mod, "date", _FrozenDate)
+
     client = make_authenticated_client(tmp_path, sqlite_path=tmp_path / "a.sqlite", ledger_db_path=tmp_path / "l.sqlite")
     assert client.get("/api/ledger?outlet_id=OUT01").json()["has_stock_data"] is False
     r_seed = client.post("/api/ledger/seed-demo?outlet_id=OUT01")
