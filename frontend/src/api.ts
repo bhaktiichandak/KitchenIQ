@@ -1299,6 +1299,50 @@ export function getCafeSalesProgress(
   );
 }
 
+export interface ManagerAssistantStatus {
+  provider: string;
+  configured: boolean;
+  model: string;
+  model_source: string;
+  mode_label: string;
+  model_exists: boolean | null;
+  model_status_message: string;
+}
+
+export interface ManagerAssistantChatResponse {
+  answer: string;
+  mode: string;
+  provider: string;
+  model: string;
+  verifier_passed: boolean;
+  fallback_used: boolean;
+  fallback_reason: string | null;
+  refused: boolean;
+  truncated: boolean;
+  tools_used: { tool: string; args: Record<string, unknown> }[];
+  sources: string[];
+  assumptions: string[];
+  next_steps: { label: string; screen: string }[];
+  disclaimer: string;
+}
+
+export function getManagerAssistantStatus(): Promise<ManagerAssistantStatus> {
+  return fetchJson("/api/cafe/assistant/status");
+}
+
+export function postManagerAssistantChat(payload: {
+  message: string;
+  outlet_id: string;
+  mode?: "synthetic" | "uploaded";
+  history?: { role: "user" | "assistant"; content: string }[];
+}): Promise<ManagerAssistantChatResponse> {
+  return fetchJson("/api/cafe/assistant/chat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
 export function askAssistant(question: string): Promise<AssistantResponse> {
   return fetchJson("/api/assistant/ask", {
     method: "POST",

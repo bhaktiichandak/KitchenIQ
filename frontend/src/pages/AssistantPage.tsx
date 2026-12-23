@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Bar,
   BarChart,
@@ -13,10 +13,14 @@ import {
 import MarkdownAnswer from "../components/MarkdownAnswer";
 import {
   type AssistantResponse,
+  type ManagerAssistantChatResponse,
+  type ManagerAssistantStatus,
   type ManagerQaResponse,
   askAssistant,
   askManagerQa,
   formatNum,
+  getManagerAssistantStatus,
+  postManagerAssistantChat,
 } from "../api";
 import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
@@ -24,6 +28,18 @@ import { Collapsible } from "../components/ui/Collapsible";
 import { EmptyState } from "../components/ui/EmptyState";
 import { InfoTooltip } from "../components/ui/InfoTooltip";
 import { TOOLTIPS, friendlyError } from "../lib/labels";
+import type { Screen } from "../App";
+
+const CHAT_EXAMPLES: { group: string; prompt: string }[] = [
+  { group: "Sales", prompt: "What is today's and the 7-day forecast?" },
+  { group: "Sales", prompt: "How much have we sold so far today?" },
+  { group: "Stock", prompt: "Which ingredients are running low and need ordering?" },
+  { group: "Offers", prompt: "Show any expiring stock offers right now." },
+  { group: "What-if", prompt: "What if Paneer is unavailable for 2 days?" },
+  { group: "What-if", prompt: "What if demand increases by 20% tomorrow?" },
+  { group: "What-if", prompt: "What if Chicken supplier is delayed 3 days?" },
+  { group: "Policy", prompt: "What are Deccan Dairy payment terms and Milk MOQ?" },
+];
 
 const SALES_QUESTIONS = [
   "Why is today higher or lower than usual?",
@@ -39,24 +55,71 @@ const POLICY_QUESTIONS = [
   "Can you approve a purchase order for me?",
 ];
 
+interface ChatTurn {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  meta?: ManagerAssistantChatResponse;
+}
+
 export default function AssistantPage({
   outletId = "OUT01",
   mode = "synthetic",
+  onNavigate,
 }: {
   outletId?: string;
   mode?: "synthetic" | "uploaded";
+  onNavigate?: (s: Screen) => void;
 }) {
-  const [tab, setTab] = useState<"sales" | "policies">("sales");
+  const [tab, setTab] = useState<"chat" | "sales" | "policies">("chat");
+  const [status, setStatus] = useState<ManagerAssistantStatus | null>(null);
 
+  // Chat tab state
+  const [chatInput, setChatInput] = useState("");
+  const [chatLoading, setChatLoading] = useState(false);
+  const [turns, setTurns] = useState<ChatTurn[]>([]);
+
+  // Legacy sales & policy tab states (preserved)
   const [salesQ, setSalesQ] = useState("");
   const [salesResp, setSalesResp] = useState<ManagerQaResponse | null>(null);
   const [salesLoading, setSalesLoading] = useState(false);
-
   const [policyQ, setPolicyQ] = useState("");
   const [policyResp, setPolicyResp] = useState<AssistantResponse | null>(null);
   const [policyLoading, setPolicyLoading] = useState(false);
-
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    getManagerAssistantStatus()
+      .then(setStatus)
+      .catch(() => undefined);
+  }, []);
+
+  async function sendChat(text: string) {
+    const clean = text.trim();
+    if (!clean || chatLoading) return;
+    setChatInput("");
+    setError(null);
+    const history = turns.slice(-6).map((t) => ({ role: t.role, content: t.content }));
+    const userTurn: ChatTurn = { id: `u-${Date.now()}`, role: "user", content: clean };
+    setTurns((prev) => [...prev, userTurn]);
+    setChatLoading(true);
+    try {
+      const resp = await postManagerAssistantChat({
+        message: clean,
+        outlet_id: outletId,
+        mode,
+        history,
+      });
+      setTurns((prev) => [
+        ...prev,
+        { id: `a-${Date.now()}`, role: "assistant", content: resp.answer, meta: resp },
+      ]);
+    } catch (err) {
+      setError(friendlyError(err));
+    } finally {
+      setChatLoading(false);
+    }
+  }
 
   async function runSales(q: string) {
     if (!q.trim()) return;
@@ -96,17 +159,31 @@ export default function AssistantPage({
   return (
     <div className="space-y-5">
       <header className="flex flex-wrap items-start justify-between gap-3">
-        <div>
+        <div className="space-y-1">
           <h1 className="text-2xl font-bold tracking-tight text-slate-900 flex items-center gap-2">
             Ask
+            {status && (
+              <Badge tone={status.configured ? (status.model_exists === false ? "danger" : "info") : "neutral"}>
+                {status.configured ? `${status.provider}: ${status.model}` : "Offline mock"}
+              </Badge>
+            )}
             <InfoTooltip text={TOOLTIPS.offlineAssistant} label="How answers work" />
           </h1>
-          <p className="text-sm text-slate-600 mt-0.5">
-            Plain answers about today&apos;s sales, store policies, and suppliers.
+          <p className="text-sm text-slate-600">
+            Read-only manager assistant grounded in your outlet&apos;s tools, forecasts, what-if checks, and policies.
           </p>
         </div>
 
         <div className="flex items-center gap-1 bg-slate-100 border border-slate-200 rounded-lg p-0.5 text-xs">
+          <button
+            type="button"
+            onClick={() => { setTab("chat"); setError(null); }}
+            className={`px-3 py-1.5 rounded-md font-medium cursor-pointer transition ${
+              tab === "chat" ? "bg-white text-slate-900 shadow-xs" : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            Chat
+          </button>
           <button
             type="button"
             onClick={() => { setTab("sales"); setError(null); }}
@@ -128,15 +205,164 @@ export default function AssistantPage({
         </div>
       </header>
 
+      {/* Mandatory "AI can be wrong" + model-exists warning banner */}
+      <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-950 space-y-1">
+        <p>
+          <strong>AI can be wrong.</strong> All numbers come strictly from read-only tools and are checked before display — verify figures on the linked screens before acting. This assistant cannot approve, send, order, or change anything.
+        </p>
+        {status && status.configured && status.model_exists === false && (
+          <p className="text-red-800 font-semibold">{status.model_status_message}</p>
+        )}
+      </div>
+
       {error && (
-        <EmptyState
-          tone="danger"
-          title="Couldn't get an answer"
-          description={error}
-        />
+        <EmptyState tone="danger" title="Couldn't get an answer" description={error} />
       )}
 
-      {tab === "sales" ? (
+      {tab === "chat" ? (
+        <div className="space-y-4">
+          <div className="flex flex-wrap gap-2">
+            {CHAT_EXAMPLES.map((ex) => (
+              <button
+                key={ex.prompt}
+                type="button"
+                onClick={() => void sendChat(ex.prompt)}
+                className="text-xs px-3 py-1.5 rounded-full bg-white border border-slate-200 hover:border-indigo-300 hover:bg-indigo-50 text-slate-700 transition cursor-pointer"
+              >
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-indigo-600 mr-1.5">
+                  {ex.group}
+                </span>
+                {ex.prompt}
+              </button>
+            ))}
+          </div>
+
+          <div className="space-y-3">
+            {turns.length === 0 ? (
+              <EmptyState
+                title="Ask anything about your cafe"
+                description="Try forecasts, sold so far today, low stock, expiring offers, margins (managers/owners), what-if scenarios, or supplier policies."
+              />
+            ) : (
+              turns.map((turn) =>
+                turn.role === "user" ? (
+                  <div key={turn.id} className="flex justify-end">
+                    <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-slate-900 text-white px-4 py-2.5 text-sm shadow-xs">
+                      {turn.content}
+                    </div>
+                  </div>
+                ) : (
+                  <div key={turn.id} className="flex justify-start">
+                    <div className="w-full max-w-[95%] bg-white rounded-2xl rounded-bl-sm border border-slate-200 p-4 shadow-xs space-y-3">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {turn.meta?.refused && <Badge tone="amber">Read-only / out of scope</Badge>}
+                        {turn.meta?.fallback_used ? (
+                          <Badge tone="amber">Template fallback</Badge>
+                        ) : (
+                          <Badge tone="success">
+                            {turn.meta?.mode === "mock_offline" ? "Offline grounded" : "Verified"}
+                          </Badge>
+                        )}
+                        {turn.meta?.truncated && <Badge tone="neutral">Truncated</Badge>}
+                      </div>
+
+                      <MarkdownAnswer content={turn.content} />
+
+                      {turn.meta?.fallback_reason && (
+                        <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                          {turn.meta.fallback_reason}
+                        </p>
+                      )}
+
+                      {turn.meta?.next_steps && turn.meta.next_steps.length > 0 && onNavigate && (
+                        <div className="flex flex-wrap gap-2 pt-1">
+                          {turn.meta.next_steps.map((ns) => (
+                            <Button
+                              key={`${ns.screen}-${ns.label}`}
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => onNavigate(ns.screen as Screen)}
+                            >
+                              {ns.label} →
+                            </Button>
+                          ))}
+                        </div>
+                      )}
+
+                      {turn.meta && (turn.meta.tools_used.length > 0 || turn.meta.sources.length > 0 || turn.meta.assumptions.length > 0) && (
+                        <Collapsible
+                          title="Tools & sources"
+                          subtitle={`${turn.meta.tools_used.length} tool(s) · ${turn.meta.sources.length} source(s)`}
+                        >
+                          <div className="space-y-2 mt-2 text-xs">
+                            {turn.meta.tools_used.length > 0 && (
+                              <div>
+                                <div className="font-semibold text-slate-700 mb-1">Tools called</div>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {turn.meta.tools_used.map((t, idx) => (
+                                    <code key={idx} className="bg-slate-100 border border-slate-200 rounded px-2 py-0.5 text-[11px] font-mono text-slate-800">
+                                      {t.tool}
+                                    </code>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                            {turn.meta.sources.length > 0 && (
+                              <div>
+                                <div className="font-semibold text-slate-700 mb-1">Sources</div>
+                                <ul className="list-disc pl-4 space-y-0.5 text-slate-600">
+                                  {turn.meta.sources.map((s) => (
+                                    <li key={s}>{s}</li>
+                                  ))}
+                                </ul>
+                              </div>
+                            )}
+                            {turn.meta.assumptions.length > 0 && (
+                              <div>
+                                <div className="font-semibold text-slate-700 mb-1">Assumptions</div>
+                                <ul className="list-disc pl-4 space-y-0.5 text-slate-600">
+                                  {turn.meta.assumptions.map((a) => (
+                                    <li key={a}>{a}</li>
+                                  ))}
+                                </ul>
+                              </div>
+                            )}
+                          </div>
+                        </Collapsible>
+                      )}
+                    </div>
+                  </div>
+                )
+              )
+            )}
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void sendChat(chatInput);
+            }}
+            className="sticky bottom-16 lg:bottom-4 bg-white/95 backdrop-blur border border-slate-200 rounded-xl p-2 shadow-sm flex flex-col sm:flex-row gap-2"
+          >
+            <input
+              value={chatInput}
+              onChange={(e) => setChatInput(e.target.value)}
+              placeholder={`Ask about ${outletId} — forecast, stock, what-if, suppliers, or policies…`}
+              className="flex-1 bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2.5 text-sm min-h-[44px]"
+            />
+            <div className="flex gap-2">
+              {turns.length > 0 && (
+                <Button type="button" variant="secondary" onClick={() => setTurns([])}>
+                  Clear
+                </Button>
+              )}
+              <Button type="submit" disabled={chatLoading || !chatInput.trim()}>
+                {chatLoading ? "Checking tools…" : "Send"}
+              </Button>
+            </div>
+          </form>
+        </div>
+      ) : tab === "sales" ? (
         <div className="space-y-4">
           <form
             onSubmit={(e) => {
@@ -218,16 +444,7 @@ export default function AssistantPage({
               <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs space-y-3">
                 <h2 className="text-sm font-semibold text-slate-900">{salesResp.explanation.headline}</h2>
                 <p className="whitespace-pre-wrap text-xs leading-relaxed text-slate-700 bg-slate-50 border border-slate-100 rounded-lg p-3.5">
-                  {salesResp.answer
-                    .replace(/\(P10–P90:\s*/gi, "(range: ")
-                    .replace(/Low P10/gi, "Low")
-                    .replace(/High P90/gi, "High")
-                    .replace(/\(TreeSHAP via pred_contrib=True\)/gi, "(forecast inputs)")
-                    .replace(/TreeSHAP/gi, "forecast inputs")
-                    .replace(/pred_contrib=True/gi, "model inputs")
-                    .replace(/lag_1/gi, "yesterday")
-                    .replace(/lag_7/gi, "same day last week")
-                    .replace(/rolling_mean_28/gi, "4-week average")}
+                  {salesResp.answer}
                 </p>
                 <p className="text-[11px] text-slate-500">
                   Based on plates sold — we don&apos;t track customer counts.

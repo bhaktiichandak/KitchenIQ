@@ -23,10 +23,13 @@ import pandas as pd
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from src import config
 from src.agent.assistant import KitchenIQAssistant, MockOfflineLLMClient
+from src.agent.manager_assistant.provider import check_configured_model_exists
+from src.agent.manager_assistant.runner import AssistantRateLimitError, ManagerAssistantRunner
+from src.agent.manager_assistant.tools import ManagerAssistantToolbox
 from src.agent.po_email_agent import get_llm_status
 from src.agent.tools import ApprovalConflictError, KitchenIQTools
 from src.env_loader import load_local_env
@@ -237,6 +240,20 @@ class ManagerQaRequest(BaseModel):
     mode: Literal["synthetic", "uploaded"] = "synthetic"
 
 
+class ChatHistoryItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    role: Literal["user", "assistant"]
+    content: str = Field(..., min_length=1, max_length=1000)
+
+
+class ManagerAssistantChatRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    message: str = Field(..., min_length=1, max_length=1000)
+    outlet_id: str = Field(default="OUT01", min_length=1, max_length=20)
+    mode: Literal["synthetic", "uploaded"] = "synthetic"
+    history: list[ChatHistoryItem] = Field(default_factory=list, max_length=12)
+
+
 class CustomerSelectItemRequest(BaseModel):
     model_config = {"extra": "forbid"}
     outlet_id: str = Field(..., min_length=1, max_length=20)
@@ -315,6 +332,16 @@ def create_app(
     email_wf = SupplierEmailWorkflow(sqlite_path=l_path)
     auth_store = AuthStore(sqlite_path=a_path)
     order_store = CustomerOrderStore(sqlite_path=o_path)
+    mgr_toolbox = ManagerAssistantToolbox(
+        ledger=ledger,
+        order_store=order_store,
+        approvals_db_path=db_path,
+        retriever=tools.retriever,
+    )
+    mgr_assistant = ManagerAssistantRunner(
+        toolbox=mgr_toolbox,
+        rate_limit_db_path=db_path,
+    )
 
     app = FastAPI(
         title="KitchenIQ Stage 6 API (v3 / v3_fixed)",
@@ -401,6 +428,8 @@ def create_app(
 
     app.state.tools = tools
     app.state.assistant = assistant
+    app.state.mgr_toolbox = mgr_toolbox
+    app.state.mgr_assistant = mgr_assistant
     app.state.ledger = ledger
     app.state.auth_store = auth_store
 
@@ -1931,6 +1960,37 @@ def create_app(
                 mode=body.mode,
             )
         except (FileNotFoundError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/cafe/assistant/status")
+    def get_manager_assistant_status(
+        user: AuthUser = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        """Return active assistant provider/model status & model-exists check (never exposes keys)."""
+        return check_configured_model_exists()
+
+    @app.post("/api/cafe/assistant/chat")
+    def post_manager_assistant_chat(
+        body: ManagerAssistantChatRequest,
+        user: AuthUser = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        """Read-only, tool-calling Manager Assistant (outlet & role checked inside every tool)."""
+        _check_outlet(user, body.outlet_id)
+        try:
+            return mgr_assistant.ask(
+                message=body.message,
+                user=user,
+                outlet_id=body.outlet_id,
+                mode=body.mode,
+                history=[h.model_dump() for h in body.history],
+            )
+        except AssistantRateLimitError as exc:
+            raise HTTPException(
+                status_code=429,
+                detail=str(exc),
+                headers={"Retry-After": str(exc.retry_after_seconds)},
+            ) from exc
+        except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.put("/api/cafe/expiry-offers/{offer_id}/label")

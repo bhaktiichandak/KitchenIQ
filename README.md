@@ -8,7 +8,7 @@ Older historical backtest replay (`2025-12-01`–`2025-12-28`), policy evaluatio
 > - **Synthetic data only:** All historical sales (`2024-01-01`–`2025-12-31`), 2026 continuation sales (`2026-01-01`–`2026-12-20`), recipes, costs, demo stock counts, and supplier profiles are synthetic.
 > - **Not real-world validated:** Accuracy metrics, uplift assumptions, and Rupee figures are proof-of-concept simulations — never real-world savings or guaranteed demand.
 > - **Human-in-the-loop & dry-run only:** Nothing is ordered, emailed, or published automatically. Actions require signing in (`owner` / `manager` / `staff`) with Argon2id-hashed passwords and HttpOnly session cookies, and every write is attributed to the logged-in user. Supplier replies are **not** read automatically.
-> - **100% offline assistant (`mock_offline`):** Step 6 (live LLM wording adapter) was skipped; no LLM API key is required or called.
+> - **Default offline assistant (`mock_offline`), optional live LLM via `.env`:** When no API key is configured, the Manager Assistant runs 100% offline with a deterministic tool router (`mock_offline`). Optional live tool-calling uses `.env` only (`KITCHENIQ_LLM_PROVIDER=gemini|openai`, `KITCHENIQ_LLM_API_KEY`, `KITCHENIQ_LLM_MODEL` defaulting to verified `gemini-3.5-flash-lite` or `gpt-5.4-mini` — `gemini-2.0-flash` was shut down June 2026).
 
 ---
 
@@ -39,7 +39,12 @@ Older historical backtest replay (`2025-12-01`–`2025-12-28`), policy evaluatio
   - Rejecting a draft releases `on_order_qty`.
   - Explicit UI notice everywhere: **`"Supplier replies are not read automatically."`**
 
-### 1.3 Manager Q&A & Policy / Supplier Search (`src/forecasting/explain_today.py`, `src/agent/`)
+### 1.3 Manager Assistant (Chat), Manager Q&A & Policy / Supplier Search (`src/forecasting/explain_today.py`, `src/agent/`)
+- **Grounded Tool-Calling Manager Assistant (`Ask → Chat`, `src/agent/manager_assistant/`):** Strictly **read-only** assistant with **10 read-only tools + 4 what-if tools** (`what_if_ingredient_unavailable`, `what_if_supplier_delayed`, `what_if_demand_change`, `what_if_offer_applied`), outlet- and role-scoped **inside every tool** (`staff` denied `get_dish_margins`; zero write/approve/send/order paths verified by AST test). All numbers come verbatim from tools (pre-computed totals & percentages); a strict numeric verifier rejects hallucinated numbers or numbers present only in chat history and falls back to a deterministic plain template.
+  - **Safety & limits:** Prompt-injection safe (`<untrusted_data>` wrapping), chat history clamped to the last **`6`** plain-text user/assistant messages (never treated as tool results), max answer length **`2,400`** chars, rate-limited per user (`20/min` + configurable daily cap `KITCHENIQ_ASSISTANT_DAILY_CAP=100`), model names configurable **only via `.env`** (`extra="forbid"` rejects model/provider/key overrides in request bodies), and `GET /api/cafe/assistant/status` checks whether the configured model actually exists on the provider API.
+  - **Optional `.env` LLM config:** Default is `mock_offline` (no key needed). Set `KITCHENIQ_LLM_PROVIDER=gemini` (`gemini-3.5-flash-lite`, sent via `x-goog-api-key` header) or `openai` (`gpt-5.4-mini`) and `KITCHENIQ_LLM_API_KEY` in `.env` (optional `KITCHENIQ_LLM_MODEL` override).
+  - **Third-party LLM data privacy:** When a live LLM provider is enabled, data sent to that third-party API is **limited to the question and the tool outputs retrieved for that question** (plus up to 6 recent plain-text chat turns). All current KitchenIQ data is **synthetic**; using real cafe data with a third-party LLM requires the **cafe owner's explicit consent** and a review of the **provider's data/retention policy**.
+  - **30-question evaluation (`tests/eval_manager_assistant.py`):** Reported **separately** for `--mode offline` (deterministic mock router — **NOT live LLM quality**) and `--mode live` (requires a real API key in `.env`; skips cleanly when unset), including template `fallback_rate`.
 - **Manager Q&A (Today):** 100% offline (`mock_offline_manager_qa`). Reports **expected plates only** (explicitly states no customer/footfall count data exists), compares today against `lag_1` (yesterday), `lag_7` (same weekday last week), and `rolling_mean_28` (28-day average), and plots native LightGBM TreeSHAP feature contributions (`pred_contrib=True`, exact additivity `err ≈ 1.4e-13`). Always phrases explanations as **`"higher/lower than usual because the model weighs these inputs"`** — **never claims proven real-world causes**.
 - **Policy & Supplier Search:** Offline TF-IDF section-level retriever (`src/agent/rag.py`) indexing **6 synthetic policy docs** (`policies/*.md`) + **8 synthetic supplier profiles** (`policies/suppliers/SUP01.md..SUP08.md`, generated verbatim from `suppliers.csv` and `supplier_items.csv` via `src/agent/generate_supplier_docs.py`). Answers render cleanly with headings, bold text, bullet lists, and formatted tables (no raw Markdown symbols), always with exact document § section citations and untrusted-data prompt-injection defence.
 
@@ -125,6 +130,11 @@ Older historical backtest replay (`2025-12-01`–`2025-12-28`), policy evaluatio
 
 #### Today — `Sold so far today` vs Full-Day Forecast (Real QR Orders + Assumed Pace)
 ![Today Sold so far progress card](docs/screenshots/18_today_sold_so_far.png)
+
+#### Manager Assistant (Chat) — What-If Answer, `Tools & sources` & Refusal Guard
+![Manager Assistant Chat what-if answer](docs/screenshots/19_manager_assistant_chat.png)
+
+![Manager Assistant Chat read-only refusal](docs/screenshots/20_manager_assistant_refusal.png)
 
 #### Policy & Supplier Search — Cleanly Rendered Tables & Citations (`SUP01..SUP08`)
 ![Policy and Supplier Search clean markdown tables](docs/screenshots/15_stage8_supplier_rag.png)
@@ -258,7 +268,7 @@ flowchart LR
 - **Dry-run email & no reply ingestion:** Emails do not send unless SMTP env vars are added in `.env`; test mode sends only to `KITCHENIQ_TEST_EMAIL_TO`; **supplier replies are not read automatically**.
 - **Security limits (LOCAL USE ONLY):** Authentication (`argon2-cffi` + HttpOnly `SameSite=Lax` cookies) is designed for local localhost (`127.0.0.1`) use only. **Set `KITCHENIQ_COOKIE_SECURE=1` behind HTTPS** (leave unset only on local `http://127.0.0.1`), and set `KITCHENIQ_ALLOWED_ORIGINS` (comma-separated) to match your real frontend origin. All state-changing routes (`POST`/`PUT`/`PATCH`/`DELETE`) enforce CSRF checks (`Origin`, `Referer`, `Sec-Fetch-Site`). Public customer routes enforce a **`16 KB`** body limit (`HTTP 413`), SQLite rate limits per IP and per table (`HTTP 429`), order caps (`15` distinct items, `10`/dish, `25` total servings, `3` open orders/table), and duplicate-submit rejection (`idempotency_key` + `15s` identical-order check → `HTTP 409`). Global `POST /api/cafe/upload-calendar` and `GET /api/audit-log` are **owner-only**, and email audit logs on `/api/emails` and `/api/ledger` are scoped to the user's outlet(s). Proper reverse-proxy hosting, a managed database, centralized rate limiting, and real SMTP/identity controls are required before any real-world or internet-facing deployment.
 - **Duplicate guard scope:** Cross-policy conflict blocking (`HTTP 409`) covers **`purchase_order` items only** on the Replay Recommendations screen. In the Stage 8 ledger, duplicate open PO drafts per `(outlet_id, ingredient_id)` also return `HTTP 409`.
-- **Other caveats:** Upstream Dec 2025 backtest forecasts use realized weather (`optimistic`); `recipes.csv` contains standardized assumptions; the Assistant runs 100% offline (`mock_offline`, no live LLM API); `baseline_adapter.py` exposes day-0 orders only (`28` rows), while Stage 4 evaluates rolling 7-day `(s, S)`.
+- **Other caveats:** Upstream Dec 2025 backtest forecasts use realized weather (`optimistic`); `recipes.csv` contains standardized assumptions; the Manager Assistant defaults to `mock_offline` (no live LLM API key required) — offline mock eval pass rates measure the deterministic router only, NOT live LLM quality; no substitute/alternate ingredient mapping exists in the dataset; real cafe data must not be sent to any third-party LLM without the owner's consent and a provider data policy check; `baseline_adapter.py` exposes day-0 orders only (`28` rows), while Stage 4 evaluates rolling 7-day `(s, S)`.
 
 ---
 

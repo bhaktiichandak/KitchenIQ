@@ -30,6 +30,10 @@ from src.ledger.stock_ledger import StockLedger
 _INR_NUM_RE = re.compile(r"(?:INR|Rs\.?|₹)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)", re.IGNORECASE)
 
 
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_OPENAI_MODEL = "gpt-5.4-mini"
+
+
 def get_llm_status() -> dict[str, Any]:
     """Report LLM wording configuration without ever exposing API keys."""
     provider = (os.environ.get("KITCHENIQ_LLM_PROVIDER", "mock_offline") or "mock_offline").strip().lower()
@@ -37,7 +41,7 @@ def get_llm_status() -> dict[str, Any]:
     model = os.environ.get("KITCHENIQ_LLM_MODEL", "").strip()
 
     if provider in ("gemini", "openai") and api_key:
-        default_model = "gemini-2.0-flash" if provider == "gemini" else "gpt-4o-mini"
+        default_model = DEFAULT_GEMINI_MODEL if provider == "gemini" else DEFAULT_OPENAI_MODEL
         return {
             "provider": provider,
             "configured": True,
@@ -64,7 +68,7 @@ def _call_llm_wording(prompt: str, *, provider: str, model: str, api_key: str) -
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
         resp = httpx.post(
             url,
-            params={"key": api_key},
+            headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
             json={
                 "system_instruction": {"parts": [{"text": system_instruction}]},
                 "contents": [{"role": "user", "parts": [{"text": prompt}]}],

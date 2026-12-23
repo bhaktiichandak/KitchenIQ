@@ -672,7 +672,7 @@ function AppShell() {
             <QrTablesPage outletId={outletId} onBack={() => navigate("menu")} />
           )}
           {screen === "ask" && (
-            <AssistantPage outletId={outletId} mode={mode} />
+            <AssistantPage outletId={outletId} mode={mode} onNavigate={navigate} />
           )}
           {screen === "insights" && user.role !== "staff" && (
             <InsightsPage outletId={outletId} mode={mode} />
