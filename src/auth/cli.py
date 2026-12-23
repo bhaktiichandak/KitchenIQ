@@ -3,6 +3,7 @@
 Usage:
   python -m src.auth.cli has-owner
   python -m src.auth.cli create-owner
+  python -m src.auth.cli create-network-manager --username regionlead
   python -m src.auth.cli create-user --username alice --role manager --outlets OUT01,OUT02
   python -m src.auth.cli reset-password --username alice
   python -m src.auth.cli list-users
@@ -43,7 +44,11 @@ def main(argv: list[str] | None = None) -> int:
     p_owner.add_argument("--username", help="Owner username (prompted if omitted)")
     p_owner.add_argument("--display-name", help="Display name (prompted if omitted)")
 
-    p_user = sub.add_parser("create-user", help="Create a manager or staff account")
+    p_net = sub.add_parser("create-network-manager", help="Create a read-only network_manager account (all 5 outlets)")
+    p_net.add_argument("--username", required=True)
+    p_net.add_argument("--display-name", default="")
+
+    p_user = sub.add_parser("create-user", help="Create a manager, staff, or network_manager account")
     p_user.add_argument("--username", required=True)
     p_user.add_argument("--display-name", default="")
     p_user.add_argument("--role", required=True, choices=ALLOWED_ROLES)
@@ -66,7 +71,7 @@ def main(argv: list[str] | None = None) -> int:
         for u in users:
             outlets = ", ".join(u["outlets"])
             state = "active" if u["is_active"] else "disabled"
-            print(f"  {u['username']:16s} | {u['role']:7s} | outlets={outlets:18s} | {u['display_name']} ({state})")
+            print(f"  {u['username']:16s} | {u['role']:15s} | outlets={outlets:18s} | {u['display_name']} ({state})")
         return 0
 
     if args.cmd == "create-owner":
@@ -88,6 +93,21 @@ def main(argv: list[str] | None = None) -> int:
             print(f"ERROR: {exc}")
             return 1
         print(f"Owner account created: {user.username} ({user.display_name}).")
+        return 0
+
+    if args.cmd == "create-network-manager":
+        password = _prompt_password()
+        try:
+            user = store.create_user(
+                username=args.username,
+                display_name=args.display_name or args.username,
+                password=password,
+                role="network_manager",
+            )
+        except ValueError as exc:
+            print(f"ERROR: {exc}")
+            return 1
+        print(f"Read-only network_manager account created: {user.username} (all outlets: {','.join(user.allowed_outlets_list())}).")
         return 0
 
     if args.cmd == "create-user":

@@ -69,9 +69,19 @@ Older historical backtest replay (`2025-12-01`–`2025-12-28`), policy evaluatio
 - **`Sold so far today` vs full-day forecast (`Today` screen, `GET /api/cafe/sales-progress`):** Compact progress bar comparing real served/billed QR orders created today against today's full-day `P50` forecast (plus open in-kitchen order count). Uses a configurable **assumed hourly curve** (`KITCHENIQ_HOURLY_CURVE_JSON`; default `10:00–22:00` since historical CSVs are daily-only). **The pace note and tick mark stay completely hidden until at least 1 real served/billed order exists today**, and no cause is ever claimed.
 - **Customer order tracker & privacy:** Token-gated `GET /api/customer/orders/{id}?token=...` shows live progress and printable GST bill with a strict public whitelist (zero cost, margin, batch, ingredient, forecast, `menu_item_id`, `real_daily_sales`, or `"expiry"` data).
 
-### 1.6 Login, Roles & Account CLI (`src/auth/`)
-- **Three roles:**
-  - **`owner`:** Full access across all 5 outlets (`OUT01–OUT05`), demo seeding, Dec 2025 Replay overview, and historical replay approvals.
+### 1.6 Main (Town) Dashboard (`src/town/`, `frontend/src/pages/TownDashboardPage.tsx`)
+- **First screen for `owner` and read-only `network_manager`:** Whole-town snapshot across all 5 outlets (`GET /api/town/overview`, strictly `HTTP 403` for `manager` and `staff`, `HTTP 401` anonymous). Outlet managers and staff stay scoped strictly to their own outlet and never see the tab.
+- **Top 5 KPI cards (each shows `data_source`, `as_of_date`, and `Synthetic` / `Demo/synthetic` / `Real QR orders` badge):** Expected sales today, Sold so far today, Outlets with alerts, Near-expiry stock value (`0–3d`), and Waste (last 7 days).
+- **Exact parity with existing screens:** Reuses `live_forecast_today.csv` P50 revenue, `compute_sales_progress` real QR orders, `compute_shortage_risk_and_actions` (`baseline_sS` − `on_order`), `0–3d` FEFO near-expiry batches, and `insights.py` waste-cost formula (filtered to the last 7 days). Every green/amber/red status badge displays its exact server-computed rule on hover.
+- **Priority alerts & read-only ingredient balance matrix:** Alerts sorted by severity and rupee impact link straight to each outlet's `Orders`, `Stock`, or `Today` view. Side-by-side Ingredient × Outlet table highlights shortages vs surplus (`> 7d` cover) and expiring batches (`0–3d`) with **no transfer or ordering actions** in this phase.
+- **7-day trend charts:** Per-outlet daily sales (₹, synthetic history) and daily recorded waste (₹).
+- **Owner-triggered DEMO town seed (`src/town/seed_town_demo.py`):** Seeds distinct synthetic DEMO stock profiles across `OUT01–OUT05` only when explicitly triggered by the owner (`POST /api/town/seed-demo` with confirmation modal, or CLI `.\venv\Scripts\python.exe -m src.town.seed_town_demo --confirm`). Always backs up `ledger_v1.sqlite` first (`.bak.<timestamp>`) and refuses (`HTTP 409`) to overwrite any real/non-demo stock rows.
+  > **Display-only disclaimer:** The hand-made demo imbalances across outlets are **for display only**. They are **NOT evidence that stock sharing reduces waste**; that will be measured separately on real operational data.
+
+### 1.7 Login, Roles & Account CLI (`src/auth/`)
+- **Four roles:**
+  - **`owner`:** Full access across all 5 outlets (`OUT01–OUT05`), Town Dashboard, demo seeding, Dec 2025 Replay overview, and historical replay approvals.
+  - **`network_manager`:** Read-only Town Dashboard and cross-outlet read-only views across all 5 outlets. Blocked (`HTTP 403`) from every write, approve, reject, order, send, waste, bill, upload, and seed endpoint. Existing `auth_v1.sqlite` databases are safely migrated (timestamped `.bak` copy created first; all users and password hashes preserved unchanged).
   - **`manager`:** Scoped strictly to assigned outlet(s). Can draft/edit/approve/reject/send PO emails, approve/reject expiry offers, choose customer menu labels, and upload CSVs for their outlet(s).
   - **`staff`:** Scoped strictly to assigned outlet(s). Can view Today/Orders/Stock/Menu/Ask, record waste/counts/deliveries, and mark approved deliveries received. Blocked (`HTTP 403`) from ordering, approvals, uploads, demo seeding, and replay screens.
 - **Public read-only Customer Menu:** `GET /api/customer/menu` stays accessible without login (via `"View Today's Customer Menu →"` on the Sign in screen).
@@ -80,6 +90,9 @@ Older historical backtest replay (`2025-12-01`–`2025-12-28`), policy evaluatio
   ```powershell
   # First-run interactive owner setup (also invoked automatically by .\start-kitchen-iq.ps1)
   .\venv\Scripts\python.exe -m src.auth.cli create-owner
+
+  # Add a read-only network_manager account (Town Dashboard + all 5 outlets, zero write access)
+  .\venv\Scripts\python.exe -m src.auth.cli create-network-manager --username regionlead
 
   # Add a manager or staff account scoped to specific outlet(s)
   .\venv\Scripts\python.exe -m src.auth.cli create-user --username alice --role manager --outlets OUT01,OUT02
@@ -130,6 +143,11 @@ Older historical backtest replay (`2025-12-01`–`2025-12-28`), policy evaluatio
 
 #### Today — `Sold so far today` vs Full-Day Forecast (Real QR Orders + Assumed Pace)
 ![Today Sold so far progress card](docs/screenshots/18_today_sold_so_far.png)
+
+#### Main (Town) Dashboard — Owner / `network_manager` (Desktop & Mobile)
+![Town Dashboard desktop](docs/screenshots/21_town_dashboard_desktop.png)
+
+![Town Dashboard mobile](docs/screenshots/22_town_dashboard_mobile.png)
 
 #### Manager Assistant (Chat) — What-If Answer, `Tools & sources` & Refusal Guard
 ![Manager Assistant Chat what-if answer](docs/screenshots/19_manager_assistant_chat.png)

@@ -33,6 +33,8 @@ from src.agent.manager_assistant.tools import ManagerAssistantToolbox
 from src.agent.po_email_agent import get_llm_status
 from src.agent.tools import ApprovalConflictError, KitchenIQTools
 from src.env_loader import load_local_env
+from src.town.overview import build_town_overview
+from src.town.seed_town_demo import seed_town_demo_ledger
 
 load_local_env()
 from src.auth.store import (
@@ -297,6 +299,11 @@ class MarkNotificationsReadRequest(BaseModel):
     notif_id: int | None = None
 
 
+class TownDemoSeedRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    confirm: bool = False
+
+
 def _clean_value(v: Any) -> Any:
     """Convert NaN/Inf floats to JSON-safe None."""
     if isinstance(v, float) and (math.isnan(v) or math.isinf(v)):
@@ -471,7 +478,7 @@ def create_app(
         return oid, iid
 
     def _check_csv_outlets(user: AuthUser, csv_text: str) -> None:
-        if user.role == "owner":
+        if user.role in ("owner", "network_manager"):
             return
         import io
 
@@ -1189,7 +1196,7 @@ def create_app(
     @app.post("/api/cafe/notifications/mark-read")
     def post_mark_notifications_read(
         body: MarkNotificationsReadRequest,
-        user: AuthUser = Depends(get_current_user),
+        user: AuthUser = Depends(require_roles("owner", "manager", "staff")),
     ) -> dict[str, Any]:
         _check_outlet(user, body.outlet_id)
         return order_store.mark_notifications_read(
@@ -1226,7 +1233,7 @@ def create_app(
     def post_cafe_customer_order_status(
         order_id: str,
         body: CustomerOrderStatusRequest,
-        user: AuthUser = Depends(get_current_user),
+        user: AuthUser = Depends(require_roles("owner", "manager", "staff")),
     ) -> dict[str, Any]:
         from datetime import date as _d
 
@@ -1270,7 +1277,7 @@ def create_app(
     def post_cafe_customer_order_bill(
         order_id: str,
         body: CustomerOrderBillRequest,
-        user: AuthUser = Depends(get_current_user),
+        user: AuthUser = Depends(require_roles("owner", "manager", "staff")),
     ) -> dict[str, Any]:
         try:
             existing = order_store.get_order_internal(order_id)
@@ -1470,7 +1477,7 @@ def create_app(
     @app.post("/api/ledger/event")
     def post_ledger_event(
         body: LedgerEventRequest,
-        user: AuthUser = Depends(get_current_user),
+        user: AuthUser = Depends(require_roles("owner", "manager", "staff")),
     ) -> dict[str, Any]:
         _check_outlet(user, body.outlet_id)
         if body.event_type == "opening_count" and user.role == "staff":
@@ -1562,7 +1569,7 @@ def create_app(
     def post_waste_batch(
         batch_id: int,
         body: BatchWasteRequest,
-        user: AuthUser = Depends(get_current_user),
+        user: AuthUser = Depends(require_roles("owner", "manager", "staff")),
     ) -> dict[str, Any]:
         from datetime import date as _d
 
@@ -1608,7 +1615,7 @@ def create_app(
     def get_cafe_insights(
         outlet_id: str = "OUT01",
         mode: Literal["synthetic", "uploaded"] = "synthetic",
-        user: AuthUser = Depends(require_roles("owner", "manager")),
+        user: AuthUser = Depends(require_roles("owner", "network_manager", "manager")),
     ) -> dict[str, Any]:
         """Owner/Manager-only Waste & Food-Cost Analytics (never exposed to Customer view)."""
         _check_outlet(user, outlet_id)
@@ -1907,11 +1914,39 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @app.get("/api/town/overview")
+    def get_town_overview(
+        mode: Literal["synthetic", "uploaded"] = "synthetic",
+        user: AuthUser = Depends(require_roles("owner", "network_manager")),
+    ) -> dict[str, Any]:
+        """Read-only multi-outlet Town Dashboard overview (owner and network_manager only)."""
+        return build_town_overview(
+            ledger=ledger,
+            order_store=order_store,
+            approvals_db_path=db_path,
+            mode=mode,
+        )
+
+    @app.post("/api/town/seed-demo")
+    def post_town_seed_demo(
+        body: TownDemoSeedRequest,
+        user: AuthUser = Depends(require_roles("owner")),
+    ) -> dict[str, Any]:
+        """Owner-only explicit DEMO town stock seed (backs up ledger first; never overwrites real rows)."""
+        if not body.confirm:
+            raise HTTPException(status_code=400, detail="Explicit confirmation (confirm=true) is required to seed DEMO town stock.")
+        try:
+            return seed_town_demo_ledger(ledger, confirm=True)
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     @app.post("/api/emails/{draft_id}/receive")
     def receive_email_po(
         draft_id: str,
         body: EmailReceiveRequest,
-        user: AuthUser = Depends(get_current_user),
+        user: AuthUser = Depends(require_roles("owner", "manager", "staff")),
     ) -> dict[str, Any]:
         _check_draft_outlet(user, draft_id)
         try:

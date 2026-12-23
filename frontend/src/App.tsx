@@ -32,8 +32,10 @@ import EscalationsPage from "./pages/EscalationsPage";
 import RecommendationsPage from "./pages/RecommendationsPage";
 import ModelAccuracyPage from "./pages/ModelAccuracyPage";
 import InsightsPage from "./pages/InsightsPage";
+import TownDashboardPage from "./pages/TownDashboardPage";
 
 export type Screen =
+  | "town"
   | "today"
   | "live-orders"
   | "orders"
@@ -85,7 +87,8 @@ function parsePublicMenuRoute(pathname: string): {
   return { matched: true, outletId: rawOutlet, tableLabel: tableLabel || "Table 1" };
 }
 
-const PRIMARY_NAV: { id: Screen; label: string; shortLabel: string; icon: string }[] = [
+const PRIMARY_NAV: { id: Screen; label: string; shortLabel: string; icon: string; townRolesOnly?: boolean }[] = [
+  { id: "town", label: "Town Dashboard", shortLabel: "Town", icon: "⊞", townRolesOnly: true },
   { id: "today", label: "Today", shortLabel: "Today", icon: "◉" },
   { id: "live-orders", label: "Live Orders", shortLabel: "Live", icon: "🛎" },
   { id: "orders", label: "Orders", shortLabel: "Orders", icon: "▤" },
@@ -150,6 +153,9 @@ function AppShell() {
       .then((res) => {
         if (!cancelled) {
           setUser(res.user);
+          if (res.user.role === "owner" || res.user.role === "network_manager") {
+            setScreen("town");
+          }
           if (res.user.outlets.length > 0 && !res.user.outlets.includes(outletId)) {
             setOutletId(res.user.outlets[0]);
           }
@@ -252,7 +258,7 @@ function AppShell() {
   function handleLoggedIn(u: AuthUser) {
     setUser(u);
     setPublicMenuMode(false);
-    setScreen("today");
+    setScreen(u.role === "owner" || u.role === "network_manager" ? "town" : "today");
     if (u.outlets.length > 0 && !u.outlets.includes(outletId)) {
       setOutletId(u.outlets[0]);
     }
@@ -320,6 +326,8 @@ function AppShell() {
     );
   }
 
+  const isTownRole = user.role === "owner" || user.role === "network_manager";
+  const visiblePrimaryNav = PRIMARY_NAV.filter((item) => !item.townRolesOnly || isTownRole);
   const visibleAdvanced = ADVANCED_NAV.filter((item) => {
     if (user.role === "staff") return false;
     if (item.ownerOnly && user.role !== "owner") return false;
@@ -350,7 +358,7 @@ function AppShell() {
         </div>
 
         <nav aria-label="Main navigation" className="flex-1 p-3 space-y-1 overflow-y-auto">
-          {PRIMARY_NAV.map((item) => {
+          {visiblePrimaryNav.map((item) => {
             const active = screen === item.id;
             const count =
               item.id === "orders"
@@ -448,7 +456,7 @@ function AppShell() {
         <header className="no-print sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200 px-4 sm:px-6 py-2.5 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
             <span className="lg:hidden font-semibold text-sm text-slate-900 shrink-0">KitchenIQ</span>
-            {!isAdvanced && (
+            {!isAdvanced && screen !== "town" && (
               <select
                 aria-label="Select cafe outlet"
                 value={outletId}
@@ -621,6 +629,18 @@ function AppShell() {
 
         {/* Page Content */}
         <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 py-5 pb-24 lg:pb-8">
+          {screen === "town" && isTownRole && (
+            <TownDashboardPage
+              mode={mode}
+              userRole={user.role}
+              refreshTick={refreshTick}
+              onOpenOutletScreen={(oid, target) => {
+                setOutletId(oid);
+                navigate(target);
+              }}
+              onDataChanged={triggerRefresh}
+            />
+          )}
           {screen === "today" && (
             <TodayPage
               outletId={outletId}

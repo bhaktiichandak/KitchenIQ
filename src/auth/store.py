@@ -7,6 +7,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -18,8 +19,8 @@ from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatc
 
 from src import config
 
-Role = Literal["owner", "manager", "staff"]
-ALLOWED_ROLES: tuple[Role, ...] = ("owner", "manager", "staff")
+Role = Literal["owner", "network_manager", "manager", "staff"]
+ALLOWED_ROLES: tuple[Role, ...] = ("owner", "network_manager", "manager", "staff")
 VALID_OUTLETS: tuple[str, ...] = ("OUT01", "OUT02", "OUT03", "OUT04", "OUT05")
 
 DEFAULT_AUTH_DB: Path = config.SIMULATED_DATA_DIR / "auth_v1.sqlite"
@@ -40,7 +41,7 @@ AUTH_DDL: tuple[str, ...] = (
         username TEXT NOT NULL UNIQUE COLLATE NOCASE,
         display_name TEXT NOT NULL,
         password_hash TEXT NOT NULL,
-        role TEXT NOT NULL CHECK (role IN ('owner', 'manager', 'staff')),
+        role TEXT NOT NULL CHECK (role IN ('owner', 'network_manager', 'manager', 'staff')),
         outlets_json TEXT NOT NULL,
         is_active INTEGER NOT NULL DEFAULT 1,
         created_at_utc TEXT NOT NULL,
@@ -93,12 +94,12 @@ class AuthUser:
     is_active: bool
 
     def can_access_outlet(self, outlet_id: str) -> bool:
-        if self.role == "owner" or "*" in self.outlets:
+        if self.role in ("owner", "network_manager") or "*" in self.outlets:
             return True
         return str(outlet_id) in self.outlets
 
     def allowed_outlets_list(self) -> list[str]:
-        if self.role == "owner" or "*" in self.outlets:
+        if self.role in ("owner", "network_manager") or "*" in self.outlets:
             return list(VALID_OUTLETS)
         return list(self.outlets)
 
@@ -135,6 +136,67 @@ class AuthStore:
             for stmt in AUTH_DDL:
                 conn.execute(stmt)
             conn.commit()
+        self._migrate_role_check_if_needed()
+
+    def _migrate_role_check_if_needed(self) -> Path | None:
+        """Safely migrate legacy users CHECK constraint to include 'network_manager'.
+
+        Backs up ``auth_v1.sqlite`` FIRST before modifying schema and preserves all
+        existing users, password hashes, sessions, and login_attempts unchanged.
+        """
+        with sqlite3.connect(self.sqlite_path) as conn:
+            row = conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='users'"
+            ).fetchone()
+            ddl = str(row[0] or "") if row else ""
+            if not ddl or "'network_manager'" in ddl:
+                return None
+
+        # Create verified backup file BEFORE any DDL change
+        stamp = _now_utc().strftime("%Y%m%dT%H%M%SZ")
+        backup_path = self.sqlite_path.with_name(f"{self.sqlite_path.name}.bak.{stamp}")
+        shutil.copy2(self.sqlite_path, backup_path)
+
+        with sqlite3.connect(self.sqlite_path) as conn:
+            conn.execute("PRAGMA foreign_keys = OFF;")
+            try:
+                conn.execute("BEGIN IMMEDIATE;")
+                conn.execute(
+                    """
+                    CREATE TABLE users_new (
+                        user_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                        display_name TEXT NOT NULL,
+                        password_hash TEXT NOT NULL,
+                        role TEXT NOT NULL CHECK (role IN ('owner', 'network_manager', 'manager', 'staff')),
+                        outlets_json TEXT NOT NULL,
+                        is_active INTEGER NOT NULL DEFAULT 1,
+                        created_at_utc TEXT NOT NULL,
+                        updated_at_utc TEXT NOT NULL
+                    );
+                    """
+                )
+                conn.execute(
+                    """
+                    INSERT INTO users_new (
+                        user_id, username, display_name, password_hash, role,
+                        outlets_json, is_active, created_at_utc, updated_at_utc
+                    )
+                    SELECT
+                        user_id, username, display_name, password_hash, role,
+                        outlets_json, is_active, created_at_utc, updated_at_utc
+                    FROM users;
+                    """
+                )
+                conn.execute("DROP TABLE users;")
+                conn.execute("ALTER TABLE users_new RENAME TO users;")
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                conn.execute("PRAGMA foreign_keys = ON;")
+        return backup_path
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.sqlite_path)
@@ -181,6 +243,8 @@ class AuthStore:
         if role == "owner":
             if not allow_multiple_owners and self.has_owner():
                 raise ValueError("An owner account already exists. Use reset-password instead.")
+            norm_outlets = ["*"]
+        elif role == "network_manager":
             norm_outlets = ["*"]
         else:
             raw_outlets = [str(o).strip().upper() for o in (outlets or []) if str(o).strip()]

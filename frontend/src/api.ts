@@ -224,7 +224,7 @@ export interface AssistantResponse {
   dataset_version: string;
 }
 
-export type UserRole = "owner" | "manager" | "staff";
+export type UserRole = "owner" | "network_manager" | "manager" | "staff";
 
 export interface AuthUser {
   user_id: number;
@@ -1340,6 +1340,113 @@ export function postManagerAssistantChat(payload: {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
+  });
+}
+
+export interface TownKpiCard {
+  key: string;
+  label: string;
+  value_inr?: number;
+  value_count?: number;
+  value_of?: number;
+  sub_text: string;
+  data_source: string;
+  as_of_date: string;
+  is_demo_or_synthetic: boolean;
+  badge: string;
+}
+
+export interface TownOutletRow {
+  outlet_id: string;
+  outlet_name: string;
+  has_stock_data: boolean;
+  is_demo_stock: boolean;
+  overall_status: "green" | "amber" | "red";
+  expected_sales_today_inr: number;
+  expected_plates_today: number;
+  sold_so_far_today_inr: number;
+  sold_units_today: number;
+  real_order_count_today: number;
+  pct_of_forecast_today: number;
+  sales_status: "green" | "amber" | "red" | "neutral";
+  sales_note: string;
+  stock_value_inr: number;
+  stock_status: "green" | "red";
+  waste_7d_inr: number;
+  waste_status: "green" | "amber" | "red" | "neutral";
+  shortage_count: number;
+  critical_shortage_count: number;
+  shortage_status: "green" | "amber" | "red" | "neutral";
+  near_expiry_value_inr: number;
+  near_expiry_batch_count: number;
+  expired_value_inr: number;
+  expiry_status: "green" | "amber" | "red" | "neutral";
+  sales_7d_series: { date: string; revenue_inr: number; plates: number }[];
+  waste_7d_series: { date: string; waste_cost_inr: number }[];
+}
+
+export interface TownAlertRow {
+  id: string;
+  outlet_id: string;
+  outlet_name: string;
+  type: "shortage" | "near_expiry" | "expired" | "missing_data";
+  severity: "red" | "amber";
+  title: string;
+  detail: string;
+  impact_inr: number;
+  target_screen: "orders" | "stock" | "today";
+}
+
+export interface TownIngredientCell {
+  status: "shortage" | "near_expiry" | "surplus" | "ok" | "no_data";
+  qty: number;
+  days_of_cover: number | null;
+  near_expiry_qty: number;
+}
+
+export interface TownIngredientRow {
+  ingredient_id: string;
+  ingredient_name: string;
+  unit: string;
+  has_shortage: boolean;
+  has_surplus: boolean;
+  has_near_expiry: boolean;
+  is_imbalanced: boolean;
+  outlets: Record<string, TownIngredientCell>;
+}
+
+export interface TownOverviewResponse {
+  as_of_date: string;
+  forecast_date: string;
+  sales_history_window: string;
+  mode: "synthetic" | "uploaded";
+  read_only: boolean;
+  any_demo_stock: boolean;
+  disclaimer: string;
+  status_rules: {
+    sales_vs_forecast: string;
+    stock_value: string;
+    waste_7d: string;
+    shortage_count: string;
+    expiry_risk: string;
+    overall: string;
+  };
+  kpis: TownKpiCard[];
+  outlets: TownOutletRow[];
+  priority_alerts: TownAlertRow[];
+  ingredient_matrix: TownIngredientRow[];
+  sources: Record<string, string>;
+}
+
+export function getTownOverview(mode: "synthetic" | "uploaded" = "synthetic"): Promise<TownOverviewResponse> {
+  return fetchJson(`/api/town/overview?mode=${encodeURIComponent(mode)}`);
+}
+
+export function postTownSeedDemo(): Promise<{ status: string; backup_path: string | null; opening_date: string; disclaimer: string }> {
+  return fetchJson("/api/town/seed-demo", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ confirm: true }),
   });
 }
 
