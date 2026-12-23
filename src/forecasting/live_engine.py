@@ -65,8 +65,20 @@ def _load_optional_calendar(path: Path = OPTIONAL_CALENDAR_CSV) -> dict[str, dic
 
 def load_combined_sales_history(
     mode: Literal["synthetic", "uploaded"] = "synthetic",
+    *,
+    include_real_orders: bool = False,
+    orders_db_path: Path | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame, dict[str, Any]]:
-    """Load ``raw 2024-2025`` combined with either synthetic 2026 continuation OR uploaded sales."""
+    """Load ``raw 2024-2025`` combined with either synthetic 2026 continuation OR uploaded sales.
+
+    Real QR orders (``real_daily_sales``) are NEVER mixed silently into forecasts:
+    they are overlaid ONLY when ``include_real_orders=True`` is explicitly passed.
+
+    Sparse-day gap problem:
+        LightGBM uses ``lag_1``, ``lag_7``, ``lag_14``, ``lag_28``, and rolling 7/14/28-day
+        means. Sparse real-order days leave gaps that break lag continuity and distort
+        predictions unless backed by uninterrupted daily history (e.g. >=28 consecutive days).
+    """
     raw = read_csv_safe(config.RAW_SALES_CSV)
     meta_cols = [
         "outlet_id", "outlet_name", "city", "location", "location_type", "seating_capacity",
@@ -98,6 +110,7 @@ def load_combined_sales_history(
             "data_source": "raw_2024_2025 + synthetic_continuation_v1",
             "is_synthetic": True,
             "extra_rows": int(len(ext)),
+            "include_real_orders": False,
         }
     elif mode == "uploaded":
         if not UPLOADED_SALES_CSV.exists():
@@ -118,12 +131,46 @@ def load_combined_sales_history(
             "data_source": "raw_2024_2025 + uploaded_sales_csv",
             "is_synthetic": False,
             "extra_rows": int(len(up)),
+            "include_real_orders": False,
         }
     else:
         raise ValueError(f"Unsupported mode: {mode}")
 
     combined["date"] = pd.to_datetime(combined["date"]).dt.strftime("%Y-%m-%d")
     combined["demand_quantity"] = combined["demand_quantity"].astype(float)
+
+    if include_real_orders:
+        from src.orders.store import DEFAULT_ORDERS_DB, CustomerOrderStore
+
+        o_store = CustomerOrderStore(sqlite_path=orders_db_path or DEFAULT_ORDERS_DB)
+        o_store.sync_real_daily_sales()
+        real_rows = o_store.get_real_daily_sales()
+        if real_rows:
+            real_df = pd.DataFrame([
+                {
+                    "date": str(r["sale_date"]),
+                    "outlet_id": str(r["outlet_id"]),
+                    "menu_item_id": str(r["menu_item_id"]),
+                    "demand_quantity": float(r["qty_sold"]),
+                    "is_available": True,
+                }
+                for r in real_rows
+            ])
+            combined = (
+                pd.concat([combined, real_df], ignore_index=True)
+                .drop_duplicates(["date", "outlet_id", "menu_item_id"], keep="last")
+                .sort_values(["date", "outlet_id", "menu_item_id"])
+                .reset_index(drop=True)
+            )
+            real_days = sorted({str(r["sale_date"]) for r in real_rows})
+            source_info["include_real_orders"] = True
+            source_info["real_order_rows"] = int(len(real_df))
+            source_info["real_order_days"] = len(real_days)
+            source_info["data_source"] = f"{source_info['data_source']} + real_qr_orders (EXPLICIT OPT-IN)"
+            source_info["sparse_day_lag_warning"] = (
+                f"Real QR orders cover only {len(real_days)} day(s). "
+                "Sparse days break lag_1/lag_7/lag_14/lag_28 and rolling-mean features until continuous daily history exists."
+            )
     return combined, pairs_df, source_info
 
 

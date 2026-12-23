@@ -148,10 +148,38 @@ ORDERS_DDL: tuple[str, ...] = (
         hit_at_utc TEXT NOT NULL
     );
     """,
+    """
+    CREATE TABLE IF NOT EXISTS real_daily_sales (
+        sale_date TEXT NOT NULL,
+        outlet_id TEXT NOT NULL,
+        menu_item_id TEXT NOT NULL,
+        menu_item_name TEXT NOT NULL,
+        qty_sold INTEGER NOT NULL DEFAULT 0,
+        gross_revenue_inr REAL NOT NULL DEFAULT 0.0,
+        discount_inr REAL NOT NULL DEFAULT 0.0,
+        net_revenue_inr REAL NOT NULL DEFAULT 0.0,
+        order_count INTEGER NOT NULL DEFAULT 0,
+        data_source TEXT NOT NULL DEFAULT 'real_qr_orders',
+        is_synthetic INTEGER NOT NULL DEFAULT 0,
+        updated_at_utc TEXT NOT NULL,
+        PRIMARY KEY (sale_date, outlet_id, menu_item_id)
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS real_sales_order_links (
+        order_id TEXT PRIMARY KEY,
+        sale_date TEXT NOT NULL,
+        outlet_id TEXT NOT NULL,
+        status_at_sync TEXT NOT NULL,
+        synced_at_utc TEXT NOT NULL,
+        FOREIGN KEY (order_id) REFERENCES customer_orders (order_id) ON DELETE CASCADE
+    );
+    """,
     "CREATE INDEX IF NOT EXISTS idx_cust_orders_outlet ON customer_orders (outlet_id, created_at_utc DESC);",
     "CREATE INDEX IF NOT EXISTS idx_mgr_notif_outlet ON manager_notifications (outlet_id, is_read, created_at_utc DESC);",
     "CREATE INDEX IF NOT EXISTS idx_sel_events_debounce ON customer_selection_events (outlet_id, session_id, menu_item_id, created_at_utc DESC);",
     "CREATE INDEX IF NOT EXISTS idx_cust_rl_bucket_time ON customer_rate_limits (bucket_key, hit_at_utc DESC);",
+    "CREATE INDEX IF NOT EXISTS idx_real_daily_sales_od ON real_daily_sales (outlet_id, sale_date DESC);",
 )
 
 
@@ -810,3 +838,173 @@ class CustomerOrderStore:
                 ).fetchone()[0]
             )
         return {"ok": True, "marked_read": updated, "unread_count": unread_count}
+
+    def sync_real_daily_sales(self, *, tz_name: str | None = None) -> dict[str, Any]:
+        """Atomically aggregate newly served/billed real QR orders into ``real_daily_sales`` EXACTLY ONCE.
+
+        - Counts ONLY orders with ``status IN ('served', 'billed')``.
+        - Excludes ``cancelled``, ``placed``, ``preparing``, and ``ready``.
+        - Uses the order's ``created_at_utc`` converted to ``KITCHENIQ_TIMEZONE`` (default ``Asia/Kolkata``)
+          as ``sale_date`` — never the time it was later served or billed!
+        - ``real_sales_order_links`` enforces exactly-once aggregation even across ``served -> billed``.
+        - Never touches synthetic or uploaded CSVs.
+        """
+        from src.orders.sales_progress import get_business_tz_name, order_created_date_local
+
+        tz_label = get_business_tz_name(tz_name)
+        now_str = _now_iso()
+        synced_orders = 0
+        synced_units = 0
+
+        with sqlite3.connect(self.sqlite_path) as conn:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA foreign_keys = ON;")
+            pending = conn.execute(
+                """
+                SELECT o.order_id, o.outlet_id, o.status, o.created_at_utc
+                FROM customer_orders o
+                LEFT JOIN real_sales_order_links l ON l.order_id = o.order_id
+                WHERE o.status IN ('served', 'billed') AND l.order_id IS NULL
+                ORDER BY o.created_at_utc ASC
+                """
+            ).fetchall()
+
+            for o in pending:
+                oid_row = str(o["order_id"])
+                outlet_id = str(o["outlet_id"])
+                status_now = str(o["status"])
+                sale_date = order_created_date_local(str(o["created_at_utc"]), tz_name=tz_label)
+
+                items = conn.execute(
+                    """
+                    SELECT menu_item_id, menu_item_name, qty,
+                           unit_regular_price_inr, unit_final_price_inr, line_total_inr
+                    FROM customer_order_items
+                    WHERE order_id = ?
+                    """,
+                    (oid_row,),
+                ).fetchall()
+
+                # Link first (PK prevents double-count even under concurrent calls)
+                cur = conn.execute(
+                    """
+                    INSERT OR IGNORE INTO real_sales_order_links
+                        (order_id, sale_date, outlet_id, status_at_sync, synced_at_utc)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (oid_row, sale_date, outlet_id, status_now, now_str),
+                )
+                if cur.rowcount == 0:
+                    continue
+
+                seen_dishes: set[str] = set()
+                for it in items:
+                    mid = str(it["menu_item_id"])
+                    mname = str(it["menu_item_name"])
+                    qty = int(it["qty"])
+                    gross = round(float(it["unit_regular_price_inr"]) * qty, 2)
+                    net = round(float(it["line_total_inr"]), 2)
+                    disc = round(max(0.0, gross - net), 2)
+                    inc_ord = 1 if mid not in seen_dishes else 0
+                    seen_dishes.add(mid)
+
+                    conn.execute(
+                        """
+                        INSERT INTO real_daily_sales
+                            (sale_date, outlet_id, menu_item_id, menu_item_name,
+                             qty_sold, gross_revenue_inr, discount_inr, net_revenue_inr,
+                             order_count, data_source, is_synthetic, updated_at_utc)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'real_qr_orders', 0, ?)
+                        ON CONFLICT (sale_date, outlet_id, menu_item_id) DO UPDATE SET
+                            qty_sold = qty_sold + excluded.qty_sold,
+                            gross_revenue_inr = ROUND(gross_revenue_inr + excluded.gross_revenue_inr, 2),
+                            discount_inr = ROUND(discount_inr + excluded.discount_inr, 2),
+                            net_revenue_inr = ROUND(net_revenue_inr + excluded.net_revenue_inr, 2),
+                            order_count = order_count + excluded.order_count,
+                            updated_at_utc = excluded.updated_at_utc
+                        """,
+                        (sale_date, outlet_id, mid, mname, qty, gross, disc, net, inc_ord, now_str),
+                    )
+                    synced_units += qty
+                synced_orders += 1
+
+            conn.commit()
+
+        return {
+            "synced_orders": synced_orders,
+            "synced_units": synced_units,
+            "timezone": tz_label,
+            "data_source": "real_qr_orders",
+            "is_synthetic": False,
+        }
+
+    def get_real_daily_sales(
+        self,
+        *,
+        outlet_id: str | None = None,
+        sale_date: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Read separate ``real_daily_sales`` rows (never mixed silently with synthetic data)."""
+        clauses: list[str] = []
+        params: list[Any] = []
+        if outlet_id:
+            clauses.append("outlet_id = ?")
+            params.append(outlet_id)
+        if sale_date:
+            clauses.append("sale_date = ?")
+            params.append(sale_date)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        with sqlite3.connect(self.sqlite_path) as conn:
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute(
+                f"""
+                SELECT sale_date, outlet_id, menu_item_id, menu_item_name,
+                       qty_sold, gross_revenue_inr, discount_inr, net_revenue_inr,
+                       order_count, data_source, is_synthetic, updated_at_utc
+                FROM real_daily_sales
+                {where}
+                ORDER BY sale_date DESC, outlet_id ASC, menu_item_id ASC
+                """,
+                tuple(params),
+            ).fetchall()
+        return [{**dict(r), "is_synthetic": bool(r["is_synthetic"])} for r in rows]
+
+    def get_today_order_stats(
+        self,
+        *,
+        outlet_id: str,
+        sale_date: str,
+        tz_name: str | None = None,
+    ) -> dict[str, int]:
+        """Count distinct served/billed orders & open in-kitchen orders created on ``sale_date``."""
+        from src.orders.sales_progress import order_created_date_local
+
+        real_count = 0
+        open_count = 0
+        open_units = 0
+        with sqlite3.connect(self.sqlite_path) as conn:
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute(
+                """
+                SELECT o.order_id, o.status, o.created_at_utc,
+                       COALESCE((SELECT SUM(qty) FROM customer_order_items i WHERE i.order_id = o.order_id), 0) AS total_qty
+                FROM customer_orders o
+                WHERE o.outlet_id = ? AND o.status != 'cancelled'
+                """,
+                (outlet_id,),
+            ).fetchall()
+            for r in rows:
+                o_date = order_created_date_local(str(r["created_at_utc"]), tz_name=tz_name)
+                if o_date != sale_date:
+                    continue
+                st = str(r["status"])
+                if st in ("served", "billed"):
+                    real_count += 1
+                elif st in ("placed", "preparing", "ready"):
+                    open_count += 1
+                    open_units += int(r["total_qty"] or 0)
+        return {
+            "real_order_count_today": real_count,
+            "open_orders_count": open_count,
+            "open_orders_units": open_units,
+        }

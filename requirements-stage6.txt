@@ -17,3 +17,4 @@ lightgbm==4.7.0
 pytest==9.2.0
 argon2-cffi==25.1.0
 argon2-cffi-bindings==26.2.0
+segno==1.6.6

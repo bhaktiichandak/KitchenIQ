@@ -1208,6 +1208,97 @@ export function billCafeCustomerOrder(
   });
 }
 
+export interface QrTableCard {
+  table_label: string;
+  table_slug: string;
+  url: string;
+  svg: string;
+}
+
+export interface QrTablesResponse {
+  outlet_id: string;
+  outlet_name: string;
+  base_url: string;
+  is_localhost: boolean;
+  base_url_source: string;
+  localhost_warning: string | null;
+  tables: QrTableCard[];
+}
+
+export interface RealDailySalesRow {
+  sale_date: string;
+  outlet_id: string;
+  menu_item_id: string;
+  menu_item_name: string;
+  qty_sold: number;
+  gross_revenue_inr: number;
+  discount_inr: number;
+  net_revenue_inr: number;
+  order_count: number;
+  data_source: string;
+  is_synthetic: boolean;
+}
+
+export interface RealDailySalesResponse {
+  outlet_id: string;
+  data_source: string;
+  is_synthetic: boolean;
+  distinct_days_count: number;
+  rows: RealDailySalesRow[];
+  sparse_day_lag_warning: string;
+}
+
+export interface SalesProgressResponse {
+  outlet_id: string;
+  sale_date: string;
+  timezone: string;
+  data_source: string;
+  is_synthetic: boolean;
+  sold_units_so_far: number;
+  sold_gross_revenue_inr: number;
+  sold_discount_inr: number;
+  sold_net_revenue_inr: number;
+  real_order_count_today: number;
+  open_orders_count: number;
+  open_orders_units: number;
+  forecast_units_p50: number;
+  forecast_units_p10: number;
+  forecast_units_p90: number;
+  forecast_revenue_p50_inr: number;
+  pct_of_full_day_units: number | null;
+  pct_of_full_day_revenue: number | null;
+  show_pace: boolean;
+  assumed_pace_pct_by_now: number | null;
+  expected_units_by_now_assumed: number | null;
+  pace_note: string | null;
+  curve_is_assumed: boolean;
+  curve_hours: string;
+  note: string;
+}
+
+export function getCafeQrTables(outletId: string): Promise<QrTablesResponse> {
+  return fetchJson(`/api/cafe/qr-tables?outlet_id=${encodeURIComponent(outletId)}`);
+}
+
+export function getCafeRealSales(outletId: string, saleDate?: string): Promise<RealDailySalesResponse> {
+  const qs = new URLSearchParams({ outlet_id: outletId });
+  if (saleDate) qs.set("sale_date", saleDate);
+  return fetchJson(`/api/cafe/real-sales?${qs.toString()}`);
+}
+
+export function syncCafeRealSales(): Promise<Record<string, unknown>> {
+  return fetchJson("/api/cafe/real-sales/sync", { method: "POST" });
+}
+
+export function getCafeSalesProgress(
+  outletId: string,
+  mode: "synthetic" | "uploaded" = "synthetic"
+): Promise<SalesProgressResponse> {
+  return fetchJson(
+    `/api/cafe/sales-progress?outlet_id=${encodeURIComponent(outletId)}&mode=${encodeURIComponent(mode)}`
+  );
+}
+
 export function askAssistant(question: string): Promise<AssistantResponse> {
   return fetchJson("/api/assistant/ask", {
     method: "POST",

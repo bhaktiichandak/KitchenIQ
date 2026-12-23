@@ -71,6 +71,8 @@ from src.ledger.supplier_emails import (
     SupplierEmailWorkflow,
     get_smtp_status,
 )
+from src.orders.qr import build_qr_tables_payload, validate_outlet_id
+from src.orders.sales_progress import compute_sales_progress, today_local_str
 from src.orders.store import (
     DEFAULT_ORDERS_DB,
     MAX_CUSTOMER_BODY_BYTES,
@@ -1229,6 +1231,10 @@ def create_app(
                 updated["stock_depleted"] = 1
                 updated["stock_depleted_qty"] = dep_qty
 
+        # Idempotent aggregation into separate real_daily_sales table (exact once per order)
+        if body.status == "served":
+            order_store.sync_real_daily_sales()
+
         return updated
 
     @app.post("/api/cafe/customer-orders/{order_id}/bill")
@@ -1244,13 +1250,111 @@ def create_app(
         _check_outlet(user, str(existing["outlet_id"]))
 
         try:
-            return order_store.generate_bill(
+            billed = order_store.generate_bill(
                 order_id=order_id,
                 payment_method=body.payment_method,
                 actor=user.username,
             )
+            order_store.sync_real_daily_sales()
+            return billed
         except OrderConflictError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.get("/api/cafe/qr-tables")
+    def get_cafe_qr_tables(
+        outlet_id: str = "OUT01",
+        user: AuthUser = Depends(require_roles("owner", "manager")),
+    ) -> dict[str, Any]:
+        """Printable QR table-tent SVGs (owner/manager, outlet-scoped). Encodes public URLs ONLY."""
+        try:
+            oid = validate_outlet_id(outlet_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        _check_outlet(user, oid)
+        outlets_df = read_csv_safe(config.SIMULATED_DATA_DIR / "outlets.csv")
+        hit = outlets_df.loc[outlets_df["outlet_id"] == oid]
+        outlet_name = str(hit["outlet_name"].iloc[0]) if not hit.empty else oid
+        try:
+            return build_qr_tables_payload(outlet_id=oid, outlet_name=outlet_name)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/cafe/real-sales")
+    def get_cafe_real_sales(
+        outlet_id: str = "OUT01",
+        sale_date: str | None = None,
+        user: AuthUser = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        """Return separate real_daily_sales table (never mixed silently with synthetic data)."""
+        _check_outlet(user, outlet_id)
+        order_store.sync_real_daily_sales()
+        rows = order_store.get_real_daily_sales(outlet_id=outlet_id, sale_date=sale_date)
+        distinct_days = sorted({str(r["sale_date"]) for r in rows})
+        return {
+            "outlet_id": outlet_id,
+            "data_source": "real_qr_orders",
+            "is_synthetic": False,
+            "distinct_days_count": len(distinct_days),
+            "rows": rows,
+            "sparse_day_lag_warning": (
+                "Forecast integration is OFF by default (include_real_orders=False). "
+                "The LightGBM model depends on lag_1, lag_7, lag_14, lag_28, and rolling averages; "
+                "sparse real-order days leave gaps that break lag features until continuous daily history exists."
+            ),
+        }
+
+    @app.post("/api/cafe/real-sales/sync")
+    def post_cafe_real_sales_sync(
+        user: AuthUser = Depends(require_roles("owner", "manager")),
+    ) -> dict[str, Any]:
+        """Idempotently aggregate newly served/billed real QR orders into real_daily_sales."""
+        return order_store.sync_real_daily_sales()
+
+    @app.get("/api/cafe/sales-progress")
+    def get_cafe_sales_progress(
+        outlet_id: str = "OUT01",
+        mode: Literal["synthetic", "uploaded"] = "synthetic",
+        user: AuthUser = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        """Compare real served/billed QR orders created today against today's full-day forecast."""
+        _check_outlet(user, outlet_id)
+        order_store.sync_real_daily_sales()
+        sale_date = today_local_str()
+        real_rows = order_store.get_real_daily_sales(outlet_id=outlet_id, sale_date=sale_date)
+        stats = order_store.get_today_order_stats(outlet_id=outlet_id, sale_date=sale_date)
+
+        src_dir = EXTENDED_SYNTH_DIR if mode == "synthetic" else EXTENDED_UPLOADED_DIR
+        fc_path = src_dir / "live_forecast_today.csv"
+        fc_p10 = 0.0
+        fc_p50 = 0.0
+        fc_p90 = 0.0
+        fc_rev = 0.0
+        if fc_path.exists():
+            fc_df = read_csv_safe(fc_path)
+            sub = fc_df.loc[fc_df["outlet_id"].astype(str) == outlet_id]
+            # Prefer matching local today; fallback to earliest forecast day if clock/file differ
+            sub_today = sub.loc[sub["date"].astype(str) == sale_date]
+            use = sub_today if not sub_today.empty else (
+                sub.loc[sub["date"].astype(str) == str(sub["date"].astype(str).min())] if not sub.empty else sub
+            )
+            if not use.empty:
+                fc_p10 = float(use["p10"].astype(float).sum())
+                fc_p50 = float(use["p50"].astype(float).sum())
+                fc_p90 = float(use["p90"].astype(float).sum())
+                fc_rev = float(use["revenue_p50_inr"].astype(float).sum())
+
+        return compute_sales_progress(
+            outlet_id=outlet_id,
+            real_rows_today=real_rows,
+            real_order_count_today=stats["real_order_count_today"],
+            open_orders_count=stats["open_orders_count"],
+            open_orders_units=stats["open_orders_units"],
+            forecast_units_p50=fc_p50,
+            forecast_revenue_p50_inr=fc_rev,
+            forecast_units_p10=fc_p10,
+            forecast_units_p90=fc_p90,
+            sale_date=sale_date,
+        )
 
     def _build_menu_for_outlet(
         *,

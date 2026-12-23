@@ -95,6 +95,8 @@ export default function MenuPage({
   refreshTick,
   onNavigate,
   publicCustomerOnly = false,
+  initialTableLabel,
+  deepLinkActive = false,
 }: {
   outletId: string;
   mode: "synthetic" | "uploaded";
@@ -102,6 +104,8 @@ export default function MenuPage({
   refreshTick: number;
   onNavigate: (s: Screen) => void;
   publicCustomerOnly?: boolean;
+  initialTableLabel?: string;
+  deepLinkActive?: boolean;
 }) {
   const { showToast } = useToast();
   const canManage = !publicCustomerOnly && (userRole === "owner" || userRole === "manager");
@@ -118,7 +122,12 @@ export default function MenuPage({
 
   // Customer ordering state (browser tracks only dish name + qty; server owns all pricing & GST)
   const [sessionId] = useState<string>(() => getCustomerSessionId());
-  const [tableLabel, setTableLabel] = useState<string>("Table 1");
+  const [tableLabel, setTableLabel] = useState<string>(initialTableLabel || "Table 1");
+  useEffect(() => {
+    if (initialTableLabel) {
+      setTableLabel(initialTableLabel);
+    }
+  }, [initialTableLabel]);
   const [customerName, setCustomerName] = useState<string>("");
   const [cart, setCart] = useState<Record<string, number>>({});
   const [cartOpen, setCartOpen] = useState(false);
@@ -412,6 +421,11 @@ export default function MenuPage({
             </div>
           )}
 
+          {!publicCustomerOnly && canManage && view === "manager" && (
+            <Button size="sm" variant="secondary" onClick={() => onNavigate("qr-tables")}>
+              Table QR codes
+            </Button>
+          )}
           {view === "customer" && (
             <>
               <Button size="sm" variant="secondary" onClick={handleFullscreen}>
@@ -686,6 +700,11 @@ export default function MenuPage({
                 />
               </label>
               <div className="text-[11px] text-slate-500 pb-1">
+                {deepLinkActive ? (
+                  <span className="inline-flex items-center gap-1.5 font-medium text-indigo-700 mr-2">
+                    <Badge tone="info">Preselected: {tableLabel} · {outletId}</Badge>
+                  </span>
+                ) : null}
                 Select dishes to notify the kitchen &amp; place your order.
               </div>
             </div>

@@ -1,5 +1,7 @@
 ﻿param(
     [switch]$NoBrowser,
+    [switch]$Lan,
+    [string]$LanIp = "",
     [string]$OutletId = "OUT01"
 )
 
@@ -9,6 +11,35 @@ Set-Location $Root
 
 $BackendUrl = "http://127.0.0.1:8000"
 $FrontendUrl = "http://127.0.0.1:5173"
+$PhoneBaseUrl = ""
+
+if ($Lan) {
+    if (-not $LanIp) {
+        $detected = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+            Where-Object {
+                $_.IPAddress -notlike "127.*" -and
+                $_.IPAddress -notlike "169.254.*" -and
+                $_.InterfaceAlias -notlike "*Loopback*" -and
+                $_.InterfaceAlias -notlike "*vEthernet*"
+            } |
+            Sort-Object InterfaceMetric |
+            Select-Object -First 1 -ExpandProperty IPAddress
+        $LanIp = if ($detected) { [string]$detected } else { "" }
+    }
+    if (-not $LanIp) {
+        Write-Host "  ERROR: Could not detect a Wi-Fi/LAN IPv4 address. Pass -LanIp <ip> explicitly." -ForegroundColor Red
+        exit 1
+    }
+    $PhoneBaseUrl = "http://${LanIp}:5173"
+    Write-Host ""
+    Write-Host "  !!! LAN MODE SECURITY WARNING !!!" -ForegroundColor Yellow
+    Write-Host "  LAN mode exposes the ENTIRE Vite app — INCLUDING the staff login page —" -ForegroundColor Yellow
+    Write-Host "  to everyone on this Wi-Fi network, NOT only the customer menu." -ForegroundColor Yellow
+    Write-Host "  Use a phone hotspot or trusted private network for demos." -ForegroundColor Yellow
+    Write-Host "  NEVER use LAN mode on public Wi-Fi." -ForegroundColor Red
+    Write-Host "  Firewall: Allow TCP port 5173 on your Private/Wi-Fi profile only if prompted." -ForegroundColor Yellow
+    Write-Host ""
+}
 
 function Test-UrlOk([string]$Url) {
     try {
@@ -87,7 +118,11 @@ if (Test-UrlOk "$BackendUrl/api/health") {
     Write-Host "  [OK] Backend already running at $BackendUrl" -ForegroundColor Green
 } else {
     Write-Host "  Starting backend server at $BackendUrl ..." -ForegroundColor Cyan
-    $backendArgs = "-NoExit -Command `"Set-Location '$Root'; & '$PythonExe' -m uvicorn src.api.main:app --host 127.0.0.1 --port 8000`""
+    $envPrefix = ""
+    if ($Lan -and $PhoneBaseUrl) {
+        $envPrefix = "`$env:KITCHENIQ_ALLOWED_ORIGINS='$PhoneBaseUrl'; `$env:KITCHENIQ_PUBLIC_BASE_URL='$PhoneBaseUrl'; "
+    }
+    $backendArgs = "-NoExit -Command `"Set-Location '$Root'; $envPrefix& '$PythonExe' -m uvicorn src.api.main:app --host 127.0.0.1 --port 8000`""
     Start-Process -FilePath "powershell.exe" -ArgumentList $backendArgs -WindowStyle Minimized | Out-Null
 
     $ready = $false
@@ -110,7 +145,8 @@ if (Test-UrlOk "$FrontendUrl/") {
     Write-Host "  [OK] Frontend already running at $FrontendUrl" -ForegroundColor Green
 } else {
     Write-Host "  Starting frontend server at $FrontendUrl ..." -ForegroundColor Cyan
-    $frontendArgs = "-NoExit -Command `"Set-Location '$FrontendDir'; & '$($NpmCmd.Source)' run dev`""
+    $viteCmd = if ($Lan) { "& '$($NpmCmd.Source)' run dev -- --host 0.0.0.0 --port 5173" } else { "& '$($NpmCmd.Source)' run dev" }
+    $frontendArgs = "-NoExit -Command `"Set-Location '$FrontendDir'; $viteCmd`""
     Start-Process -FilePath "powershell.exe" -ArgumentList $frontendArgs -WindowStyle Minimized | Out-Null
 
     $frontReady = $false
@@ -137,6 +173,12 @@ Write-Host ""
 Write-Host "KitchenIQ is running!" -ForegroundColor Green
 Write-Host "  Dashboard : $FrontendUrl"
 Write-Host "  API       : $BackendUrl"
+if ($Lan -and $PhoneBaseUrl) {
+    Write-Host "  Phone URL : $PhoneBaseUrl/menu/$OutletId/table-1  (LAN mode — HTTP only)" -ForegroundColor Cyan
+    Write-Host "  QR Base   : $PhoneBaseUrl  (Open Menu -> Table QR codes to print)" -ForegroundColor Cyan
+} else {
+    Write-Host "  Mode      : Localhost only (pass -Lan to expose for phone testing on a hotspot/trusted Wi-Fi)"
+}
 Write-Host "  Tip       : Sign in as owner and click 'Load demo data' if stock is empty."
 Write-Host "  Add users : .\$PythonExe -m src.auth.cli create-user --username <name> --role manager --outlets OUT01"
 Write-Host "  To stop   : close the two minimized PowerShell server windows."

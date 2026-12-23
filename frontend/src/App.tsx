@@ -23,6 +23,7 @@ import TodayPage from "./pages/TodayPage";
 import OrdersPage from "./pages/OrdersPage";
 import StockPage from "./pages/StockPage";
 import MenuPage from "./pages/MenuPage";
+import QrTablesPage from "./pages/QrTablesPage";
 import CustomerOrdersPage from "./pages/CustomerOrdersPage";
 import AssistantPage from "./pages/AssistantPage";
 import OverviewPage from "./pages/OverviewPage";
@@ -38,6 +39,7 @@ export type Screen =
   | "orders"
   | "stock"
   | "menu"
+  | "qr-tables"
   | "ask"
   | "insights"
   | "replay-overview"
@@ -45,6 +47,43 @@ export type Screen =
   | "replay-escalations"
   | "replay-approvals"
   | "model-accuracy";
+
+const VALID_OUTLETS = new Set(["OUT01", "OUT02", "OUT03", "OUT04", "OUT05"]);
+const KNOWN_TABLE_SLUGS: Record<string, string> = {
+  "walk-in": "Walk-in",
+  "takeaway": "Takeaway",
+  ...Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`table-${i + 1}`, `Table ${i + 1}`])),
+};
+
+function parsePublicMenuRoute(pathname: string): {
+  matched: boolean;
+  outletId?: string;
+  tableLabel?: string;
+  invalidOutlet?: string;
+} {
+  const clean = pathname.replace(/\/+$/, "");
+  const m = clean.match(/^\/menu\/([^/]+)(?:\/([^/]+))?$/i);
+  if (!m) return { matched: false };
+  const rawOutlet = decodeURIComponent(m[1]).toUpperCase();
+  if (!VALID_OUTLETS.has(rawOutlet)) {
+    return { matched: true, invalidOutlet: rawOutlet };
+  }
+  if (!m[2]) {
+    return { matched: true, outletId: rawOutlet, tableLabel: "Table 1" };
+  }
+  const rawSlug = decodeURIComponent(m[2]).trim().toLowerCase();
+  const tableLabel =
+    KNOWN_TABLE_SLUGS[rawSlug] ??
+    rawSlug
+      .replace(/[^a-z0-9-]+/g, "-")
+      .split("-")
+      .filter(Boolean)
+      .map((p) => p.charAt(0).toUpperCase() + p.slice(1))
+      .join(" ")
+      .slice(0, 40) ??
+    "Table 1";
+  return { matched: true, outletId: rawOutlet, tableLabel: tableLabel || "Table 1" };
+}
 
 const PRIMARY_NAV: { id: Screen; label: string; shortLabel: string; icon: string }[] = [
   { id: "today", label: "Today", shortLabel: "Today", icon: "◉" },
@@ -66,12 +105,13 @@ const ADVANCED_NAV: { id: Screen; label: string; sub: string; ownerOnly?: boolea
 
 function AppShell() {
   const { showToast } = useToast();
-  const [authLoading, setAuthLoading] = useState(true);
+  const [deepLink] = useState(() => parsePublicMenuRoute(window.location.pathname));
+  const [authLoading, setAuthLoading] = useState(!deepLink.matched);
   const [user, setUser] = useState<AuthUser | null>(null);
-  const [publicMenuMode, setPublicMenuMode] = useState(false);
+  const [publicMenuMode, setPublicMenuMode] = useState(deepLink.matched);
 
   const [screen, setScreen] = useState<Screen>("today");
-  const [outletId, setOutletId] = useState("OUT01");
+  const [outletId, setOutletId] = useState(deepLink.outletId ?? "OUT01");
   const [mode, setMode] = useState<"synthetic" | "uploaded">("synthetic");
   const [dataset, setDataset] = useState<DatasetName>("warmup");
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -102,8 +142,9 @@ function AppShell() {
     return () => setUnauthorizedHandler(null);
   }, []);
 
-  // Check active session on boot
+  // Check active session on boot (skip auth gate entirely for public /menu/... QR deep links)
   useEffect(() => {
+    if (deepLink.matched) return;
     let cancelled = false;
     getAuthMe()
       .then((res) => {
@@ -226,24 +267,45 @@ function AppShell() {
     );
   }
 
-  // Public read-only Customer Menu accessible without login
+  // Public read-only Customer Menu accessible without login (via button OR /menu/:outlet/:table QR deep link)
   if (!user && publicMenuMode) {
     return (
       <div className="min-h-screen bg-slate-50">
         <div className="no-print bg-white border-b border-slate-200 px-4 sm:px-6 py-2.5 flex items-center justify-between gap-2">
           <span className="text-sm font-semibold text-slate-900">KitchenIQ</span>
-          <Button size="sm" variant="secondary" onClick={() => setPublicMenuMode(false)}>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => {
+              if (deepLink.matched) {
+                window.history.pushState({}, "", "/");
+              }
+              setPublicMenuMode(false);
+              setAuthLoading(false);
+            }}
+          >
             ← Back to sign in
           </Button>
         </div>
         <div className="max-w-5xl mx-auto px-4 sm:px-6 py-5">
-          <MenuPage
-            outletId={outletId}
-            mode={mode}
-            refreshTick={refreshTick}
-            onNavigate={() => undefined}
-            publicCustomerOnly
-          />
+          {deepLink.invalidOutlet ? (
+            <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-center space-y-2">
+              <h1 className="text-lg font-bold text-red-900">Unknown outlet link</h1>
+              <p className="text-xs text-red-800">
+                Outlet code <code>{deepLink.invalidOutlet}</code> is not valid. Please scan a current table QR code.
+              </p>
+            </div>
+          ) : (
+            <MenuPage
+              outletId={deepLink.outletId ?? outletId}
+              mode={mode}
+              refreshTick={refreshTick}
+              onNavigate={() => undefined}
+              publicCustomerOnly
+              initialTableLabel={deepLink.tableLabel}
+              deepLinkActive={Boolean(deepLink.matched && deepLink.tableLabel)}
+            />
+          )}
         </div>
       </div>
     );
@@ -605,6 +667,9 @@ function AppShell() {
               refreshTick={refreshTick}
               onNavigate={navigate}
             />
+          )}
+          {screen === "qr-tables" && user.role !== "staff" && (
+            <QrTablesPage outletId={outletId} onBack={() => navigate("menu")} />
           )}
           {screen === "ask" && (
             <AssistantPage outletId={outletId} mode={mode} />

@@ -50,11 +50,19 @@ Older historical backtest replay (`2025-12-01`–`2025-12-28`), policy evaluatio
 - **Today Active Offers & single-counted shortage checks:** `Today` displays an **`Active offers`** panel plus a non-mutating **`With approved offer — assumption`** card beside the unchanged normal forecast. `src/ledger/shortage_risk.py` adds approved, unexpired, in-stock offer extra ingredient use **once** per `(dish_id, date)` (including partner ingredients).
 - **Customer view (`GET /api/customer/menu`):** Strict read-only public whitelist endpoint (full-screen & printable via `@media print`). Highlights active specials at the top with old price crossed out, new price, valid-until date, and **`Limited`** tag. Zero `"expiry"`, ingredient, cost, stock, uplift, or forecast data appears in the JSON or DOM.
 
-### 1.5 Customer Menu Ordering, Live Manager Notifications & Billing (`src/orders/store.py`, `frontend/src/pages/CustomerOrdersPage.tsx`)
+### 1.5 Customer QR Ordering, Deep Links, Real Daily Sales & Billing (`src/orders/`, `frontend/src/pages/QrTablesPage.tsx`, `CustomerOrdersPage.tsx`)
+- **Public deep links (no login):** `/menu/<OUTLET_ID>/<table-slug>` (e.g. `/menu/OUT01/table-5`, `/menu/OUT01/walk-in`, `/menu/OUT01/takeaway`) opens the public Customer Menu directly with outlet and table preselected. Invalid outlet codes show a safe inline error.
+- **Printable Table QR Codes (`Menu → Table QR codes`, `owner`/`manager`):** Uses pure-Python **`segno==1.6.6`** (zero extra dependencies) to render crisp inline SVG table-tent cards (`Walk-in`, `Table 1`–`Table 12`, `Takeaway`). Each QR embeds **only** the public URL (`<KITCHENIQ_PUBLIC_BASE_URL>/menu/<OUTLET>/<slug>`) — zero tokens, names, emails, prices, or internal data.
+  - Displays the active **`QR Base URL`** prominently.
+  - **Localhost print guard:** Refuses to print while `base_url` is still `127.0.0.1` / `localhost` unless you explicitly check the confirmation box acknowledging phones cannot reach localhost.
 - **Public Customer Menu ordering:** Customers pick a table/pickup label and optional name, select dishes with **`Add` / `− qty +`** (unavailable dishes disabled), review the cart, and click **`Place order`**. **All prices, approved offer discounts, and 5% GST (`2.5% CGST + 2.5% SGST`) are computed strictly on the server** — client-supplied price fields are rejected (`HTTP 422`).
 - **Live manager notifications:** Selecting a dish immediately emits a debounced (`10s` per dish) **`item_selected`** notification; placing an order emits **`order_placed`**; paying a bill emits **`bill_paid`**. Managers/staff see a live polling notification bell (`GET /api/cafe/notifications`, every `4s`) with unread badge, dropdown, toast alert, and **`Mark all read`**.
 - **Live Orders & GST billing (`Live Orders` tab):** Track customer orders through **`placed → preparing → ready → served → billed`** (or **`cancelled`**). Marking an order **`served`** runs **idempotent FEFO stock depletion** from unexpired batches only (expired batches are never touched). Any outlet-scoped `owner`, `manager`, or `staff` can generate a sequential **`INV-xxxx`** GST invoice and record simulated local payment (`UPI` / `Cash` / `Card` — no real payment gateway or card storage) with a full-screen printable receipt. Double-billing and invalid transitions return `HTTP 409`.
-- **Customer order tracker & privacy:** Token-gated `GET /api/customer/orders/{id}?token=...` shows live progress and printable GST bill with a strict public whitelist (zero cost, margin, batch, ingredient, forecast, `menu_item_id`, or `"expiry"` data).
+- **Separate Real Daily Sales Table (`real_daily_sales`):** Served and billed orders are aggregated **exactly once** (tracked via `real_sales_order_links`) per `(sale_date, outlet_id, menu_item_id)`, explicitly labelled `data_source = 'real_qr_orders'` (`is_synthetic = 0`). **`cancelled` and open in-kitchen orders are excluded.**
+  - **Consistent business timezone:** `sale_date` is ALWAYS derived from the order's **`created_at_utc`** converted to `KITCHENIQ_TIMEZONE` (default **`Asia/Kolkata`**, UTC+05:30) — never the time it was later served or billed.
+  - **Never mixed silently with forecasts:** Real orders stay separate from `data/raw/`, `data/extended/synthetic/`, and `data/extended/uploaded/`. Integration into `live_engine.py` is strictly behind an explicit opt-in switch (`include_real_orders=False` by default). **Sparse-day gap problem:** LightGBM depends on `lag_1`, `lag_7`, `lag_14`, `lag_28`, and rolling averages; scattered real-order days leave gaps that break lag features until continuous daily history exists (e.g. ≥ 28 consecutive days).
+- **`Sold so far today` vs full-day forecast (`Today` screen, `GET /api/cafe/sales-progress`):** Compact progress bar comparing real served/billed QR orders created today against today's full-day `P50` forecast (plus open in-kitchen order count). Uses a configurable **assumed hourly curve** (`KITCHENIQ_HOURLY_CURVE_JSON`; default `10:00–22:00` since historical CSVs are daily-only). **The pace note and tick mark stay completely hidden until at least 1 real served/billed order exists today**, and no cause is ever claimed.
+- **Customer order tracker & privacy:** Token-gated `GET /api/customer/orders/{id}?token=...` shows live progress and printable GST bill with a strict public whitelist (zero cost, margin, batch, ingredient, forecast, `menu_item_id`, `real_daily_sales`, or `"expiry"` data).
 
 ### 1.6 Login, Roles & Account CLI (`src/auth/`)
 - **Three roles:**
@@ -109,6 +117,15 @@ Older historical backtest replay (`2025-12-01`–`2025-12-28`), policy evaluatio
 #### Manager Q&A (Today) — Expected Plates, Lag Comparisons & LightGBM TreeSHAP Contributions
 ![Manager Q&A with TreeSHAP bar chart](docs/screenshots/14_stage8_manager_qa.png)
 
+#### QR Ordering — Printable Table QR Codes (with Localhost Print Guard)
+![Printable Table QR Codes with localhost guard](docs/screenshots/16_qr_tables_localhost_guard.png)
+
+#### QR Ordering — Public Deep-Link Customer Menu (`/menu/OUT01/table-5`, No Login)
+![Customer Menu deep link Table 5](docs/screenshots/17_qr_deep_link_table5.png)
+
+#### Today — `Sold so far today` vs Full-Day Forecast (Real QR Orders + Assumed Pace)
+![Today Sold so far progress card](docs/screenshots/18_today_sold_so_far.png)
+
 #### Policy & Supplier Search — Cleanly Rendered Tables & Citations (`SUP01..SUP08`)
 ![Policy and Supplier Search clean markdown tables](docs/screenshots/15_stage8_supplier_rag.png)
 
@@ -125,7 +142,7 @@ No admin rights or global installs are required. Run commands inside `<project-r
 python -m venv venv
 .\venv\Scripts\python.exe -m pip install -r requirements-stage6.txt
 
-# Automated test suite (111 tests: parity, anti-leakage, causality, ledger, batches, emails, agentic PO email & grounding guard, PO qty edit, CSV import, insights, TreeSHAP Q&A, supplier RAG, Menu, customer ordering/notifications/GST billing/privacy, security hardening/CSRF/rate limits/RBAC, single-counted shortage demand, auth, API)
+# Automated test suite (116 tests: parity, anti-leakage, causality, ledger, batches, emails, agentic PO email & grounding guard, PO qty edit, CSV import, insights, TreeSHAP Q&A, supplier RAG, Menu, QR deep links, printable table QRs, real_daily_sales exact-once & midnight TZ, sales progress, customer ordering/notifications/GST billing/privacy, security hardening/CSRF/rate limits/RBAC, single-counted shortage demand, auth, API)
 .\venv\Scripts\python.exe -m pytest -q tests/
 ```
 
@@ -181,6 +198,29 @@ Invoke-RestMethod -Method Post "http://127.0.0.1:8000/api/ledger/seed-demo?outle
 This creates synthetic DEMO opening stock dated `today - 3 days`, automatically runs **3 days of idempotent sales depletion** + `2.0 kg` DEMO Paneer waste, leaves **4 near-shortage items** (`Chicken`, `Paneer`, `Milk`, `Cabbage`), **1 near-expiry surplus Cream batch** (feeding Expiry Offers), and **1 pre-expired Milk batch** (`3.50 L`, strictly excluded).
 
 *(Optional SMTP test-mode setup: copy `.env.example` to `.env` — never commit `.env` — and fill in `KITCHENIQ_SMTP_HOST`, `KITCHENIQ_SMTP_PORT`, `KITCHENIQ_SMTP_USER`, `KITCHENIQ_SMTP_PASS`, `KITCHENIQ_SMTP_FROM`, and `KITCHENIQ_TEST_EMAIL_TO`. Until then, all supplier emails remain strictly in dry-run preview mode.)*
+
+### 2.5 Phone Testing on Wi-Fi / Hotspot (Optional LAN Mode)
+
+Default startup (`.\start-kitchen-iq.ps1`) binds strictly to **`127.0.0.1` (localhost only)**.
+
+> **LAN MODE SECURITY WARNING:**
+> `.\start-kitchen-iq.ps1 -Lan` exposes the **ENTIRE Vite app — INCLUDING the staff login page — to everyone on that Wi-Fi network**, not only the customer menu.
+> - **Recommended for demos:** use a **phone hotspot** or trusted private home network.
+> - **NEVER use LAN mode on public Wi-Fi** (cafes, airports, shared office guest networks).
+> - **Firewall:** if Windows Firewall prompts, allow TCP port **`5173`** on your **Private** profile only.
+
+```powershell
+# Auto-detect your PC's Wi-Fi IPv4, set KITCHENIQ_ALLOWED_ORIGINS & KITCHENIQ_PUBLIC_BASE_URL, and start Vite on 0.0.0.0:5173
+.\start-kitchen-iq.ps1 -Lan
+
+# Or specify your IP explicitly (e.g. phone hotspot IP)
+.\start-kitchen-iq.ps1 -Lan -LanIp 192.168.43.10 -OutletId OUT01
+```
+
+Then:
+1. On your PC, open **`Menu → Table QR codes`** — verify the green **`QR Base URL`** shows `http://<YOUR_WIFI_IP>:5173` (not `127.0.0.1`), then print or display the table-tent cards.
+2. On your phone (same hotspot/Wi-Fi), scan a QR code or open **`http://<YOUR_WIFI_IP>:5173/menu/OUT01/table-5`** — the public menu opens with `OUT01` and `Table 5` preselected (**no login**).
+3. Place an order on the phone → watch the bell notification & **`Live Orders`** on the PC → advance **`preparing → ready → served`** → check **`Today → Sold so far today`** and **`Stock`** FEFO deduction.
 
 ---
 

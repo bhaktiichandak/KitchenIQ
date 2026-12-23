@@ -15,6 +15,7 @@ import {
   type CafeMenuResponse,
   type ExpiryOffersResponse,
   type LedgerResponse,
+  type SalesProgressResponse,
   type ShortageActionRow,
   type UserRole,
   createEmailDraft,
@@ -23,6 +24,7 @@ import {
   getCafeActions,
   getCafeLive,
   getCafeMenu,
+  getCafeSalesProgress,
   getExpiryOffers,
   getLedger,
   seedDemoLedger,
@@ -75,6 +77,7 @@ export default function TodayPage({
   const [expiry, setExpiry] = useState<ExpiryOffersResponse | null>(null);
   const [ledger, setLedger] = useState<LedgerResponse | null>(null);
   const [menu, setMenu] = useState<CafeMenuResponse | null>(null);
+  const [salesProgress, setSalesProgress] = useState<SalesProgressResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -84,18 +87,20 @@ export default function TodayPage({
   async function loadAll() {
     setError(null);
     try {
-      const [liveRes, actRes, expRes, ledRes, menuRes] = await Promise.all([
+      const [liveRes, actRes, expRes, ledRes, menuRes, progRes] = await Promise.all([
         getCafeLive(outletId, mode),
         getCafeActions(outletId, mode),
         getExpiryOffers(outletId, mode),
         getLedger(outletId),
         getCafeMenu(outletId, mode).catch(() => null),
+        getCafeSalesProgress(outletId, mode).catch(() => null),
       ]);
       setLive(liveRes);
       setActions(actRes);
       setExpiry(expRes);
       setLedger(ledRes);
       setMenu(menuRes);
+      setSalesProgress(progRes);
     } catch (err) {
       setError(friendlyError(err));
     } finally {
@@ -403,6 +408,60 @@ export default function TodayPage({
           </div>
         )}
       </header>
+
+      {/* Compact Sold-So-Far-Today vs Full-Day Forecast Card */}
+      {salesProgress && (
+        <section className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-600">
+                Sold so far today vs full-day forecast
+              </h2>
+              <Badge tone="success">Real served/billed QR orders</Badge>
+            </div>
+            <div className="text-xs text-slate-600 tabular-nums">
+              <strong className="text-slate-900">{salesProgress.sold_units_so_far}</strong>
+              {" / "}
+              {Math.round(salesProgress.forecast_units_p50)} plates
+              {salesProgress.pct_of_full_day_units !== null ? ` (${formatNum(salesProgress.pct_of_full_day_units, 1)}%)` : ""}
+              {" · "}
+              <strong className="text-slate-900">{formatInr(salesProgress.sold_net_revenue_inr)}</strong>
+              {" / "}
+              {formatInr(salesProgress.forecast_revenue_p50_inr)}
+            </div>
+          </div>
+
+          <div className="relative h-3 rounded-full bg-slate-100 overflow-visible border border-slate-200/80">
+            <div
+              className="h-full rounded-full bg-emerald-600 transition-all"
+              style={{
+                width: `${Math.min(100, Math.max(0, salesProgress.pct_of_full_day_units ?? 0))}%`,
+              }}
+            />
+            {salesProgress.show_pace && salesProgress.assumed_pace_pct_by_now !== null && (
+              <div
+                title={`Assumed pace by now: ${salesProgress.assumed_pace_pct_by_now}% (assumed curve ${salesProgress.curve_hours})`}
+                className="absolute -top-1 -bottom-1 w-0.5 bg-slate-900"
+                style={{ left: `${Math.min(100, Math.max(0, salesProgress.assumed_pace_pct_by_now))}%` }}
+              />
+            )}
+          </div>
+
+          <div className="text-[11px] text-slate-500 space-y-1">
+            <p>
+              {salesProgress.real_order_count_today === 0
+                ? "No served or billed QR orders recorded today yet."
+                : `${salesProgress.real_order_count_today} served/billed order${salesProgress.real_order_count_today === 1 ? "" : "s"} counted (excludes cancelled orders).`}
+              {salesProgress.open_orders_count > 0
+                ? ` ${salesProgress.open_orders_count} open order${salesProgress.open_orders_count === 1 ? "" : "s"} (${salesProgress.open_orders_units} plates) still in kitchen.`
+                : ""}
+            </p>
+            {salesProgress.show_pace && salesProgress.pace_note && (
+              <p className="text-slate-700 font-medium">{salesProgress.pace_note}</p>
+            )}
+          </div>
+        </section>
+      )}
 
       {/* Compact stale-data notice */}
       {live.meta.is_stale && (
