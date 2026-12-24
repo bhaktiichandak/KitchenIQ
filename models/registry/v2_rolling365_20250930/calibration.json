@@ -1,0 +1,6 @@
+{
+  "padding_units": 0.507307,
+  "target_coverage": 0.8,
+  "method": "sort quantiles then widen bounds and clip lower at zero",
+  "fitted_at_utc": "2026-12-24T06:22:32.922034+00:00"
+}

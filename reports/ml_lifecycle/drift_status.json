@@ -1,0 +1,431 @@
+{
+  "as_of_date": "2025-12-31",
+  "window_days": 28,
+  "thresholds": {
+    "alert_wape_pct": 30.0,
+    "alert_abs_bias_plates": 5.0,
+    "alert_min_coverage_pct": 70.0,
+    "fallback_consecutive_days": 5
+  },
+  "latest": {
+    "rolling_wape_pct": 18.85,
+    "rolling_lag7_wape_pct": 30.79,
+    "rolling_bias_plates": -0.46,
+    "rolling_coverage_pct": 80.23,
+    "consecutive_days_worse_than_lag7": 0,
+    "max_consecutive_worse_days": 0
+  },
+  "alert_active": false,
+  "alert_reasons": [],
+  "fallback_to_baseline": false,
+  "recommended_model": "active_lightgbm",
+  "series": [
+    {
+      "date": "2025-11-17",
+      "rolling_wape_pct": 19.71,
+      "rolling_lag7_wape_pct": 34.51,
+      "rolling_bias": 0.125,
+      "rolling_coverage_pct": 80.2,
+      "worse_than_lag7": false,
+      "consecutive_worse_days": 0
+    },
+    {
+      "date": "2025-11-18",
+      "rolling_wape_pct": 19.39,
+      "rolling_lag7_wape_pct": 33.63,
+      "rolling_bias": 0.095,
+      "rolling_coverage_pct": 80.54,
+      "worse_than_lag7": false,
+      "consecutive_worse_days": 0
+    },
+    {
+      "date": "2025-11-19",
+      "rolling_wape_pct": 19.32,
+      "rolling_lag7_wape_pct": 32.75,
+      "rolling_bias": 0.114,
+      "rolling_coverage_pct": 80.23,
+      "worse_than_lag7": false,
+      "consecutive_worse_days": 0
+    },
+    {
+      "date": "2025-11-20",
+      "rolling_wape_pct": 19.17,
+      "rolling_lag7_wape_pct": 32.58,
+      "rolling_bias": -0.064,
+      "rolling_coverage_pct": 80.0,
+      "worse_than_lag7": false,
+      "consecutive_worse_days": 0
+    },
+    {
+      "date": "2025-11-21",
+      "rolling_wape_pct": 19.02,
+      "rolling_lag7_wape_pct": 32.14,
+      "rolling_bias": -0.243,
+      "rolling_coverage_pct": 80.2,
+      "worse_than_lag7": false,
+      "consecutive_worse_days": 0
+    },
+    {
+      "date": "2025-11-22",
+      "rolling_wape_pct": 19.08,
+      "rolling_lag7_wape_pct": 31.97,
+      "rolling_bias": -0.384,
+      "rolling_coverage_pct": 80.14,
+      "worse_than_lag7": false,
+      "consecutive_worse_days": 0
+    },
+    {
+      "date": "2025-11-23",
+      "rolling_wape_pct": 19.11,
+      "rolling_lag7_wape_pct": 32.64,
+      "rolling_bias": -0.415,
+      "rolling_coverage_pct": 80.34,
+      "worse_than_lag7": false,
+      "consecutive_worse_days": 0
+    },
+    {
+      "date": "2025-11-24",
+      "rolling_wape_pct": 19.17,
+      "rolling_lag7_wape_pct": 32.44,
+      "rolling_bias": -0.469,
+      "rolling_coverage_pct": 80.23,
+      "worse_than_lag7": false,
+      "consecutive_worse_days": 0
+    },
+    {
+      "date": "2025-11-25",
+      "rolling_wape_pct": 19.02,
+      "rolling_lag7_wape_pct": 30.64,
+      "rolling_bias": -0.572,
+      "rolling_coverage_pct": 80.69,
+      "worse_than_lag7": false,
+      "consecutive_worse_days": 0
+    },
+    {
+      "date": "2025-11-26",
+      "rolling_wape_pct": 18.9,
+      "rolling_lag7_wape_pct": 30.0,
+      "rolling_bias": -0.688,
+      "rolling_coverage_pct": 80.66,
+      "worse_than_lag7": false,
+      "consecutive_worse_days": 0
+    },
+    {
+      "date": "2025-11-27",
+      "rolling_wape_pct": 18.89,
+      "rolling_lag7_wape_pct": 29.65,
+      "rolling_bias": -0.706,
+      "rolling_coverage_pct": 80.63,
+      "worse_than_lag7": false,
+      "consecutive_worse_days": 0
+    },
+    {
+      "date": "2025-11-28",
+      "rolling_wape_pct": 18.76,
+      "rolling_lag7_wape_pct": 29.07,
+      "rolling_bias": -0.789,
+      "rolling_coverage_pct": 80.89,
+      "worse_than_lag7": false,
+      "consecutive_worse_days": 0
+    },
+    {
+      "date": "2025-11-29",
+      "rolling_wape_pct": 18.45,
+      "rolling_lag7_wape_pct": 28.49,
+      "rolling_bias": -0.905,
+      "rolling_coverage_pct": 81.11,
+      "worse_than_lag7": false,
+      "consecutive_worse_days": 0
+    },
+    {
+      "date": "2025-11-30",
+      "rolling_wape_pct": 18.21,
+      "rolling_lag7_wape_pct": 28.51,
+      "rolling_bias": -0.914,
+      "rolling_coverage_pct": 81.43,
+      "worse_than_lag7": false,
+      "consecutive_worse_days": 0
+    },
+    {
+      "date": "2025-12-01",
+      "rolling_wape_pct": 18.18,
+      "rolling_lag7_wape_pct": 28.38,
+      "rolling_bias": -0.927,
+      "rolling_coverage_pct": 81.4,
+      "worse_than_lag7": false,
+      "consecutive_worse_days": 0
+    },
+    {
+      "date": "2025-12-02",
+      "rolling_wape_pct": 17.99,
+      "rolling_lag7_wape_pct": 28.0,
+      "rolling_bias": -0.891,
+      "rolling_coverage_pct": 81.86,
+      "worse_than_lag7": false,
+      "consecutive_worse_days": 0
+    },
+    {
+      "date": "2025-12-03",
+      "rolling_wape_pct": 17.99,
+      "rolling_lag7_wape_pct": 27.73,
+      "rolling_bias": -1.037,
+      "rolling_coverage_pct": 81.46,
+      "worse_than_lag7": false,
+      "consecutive_worse_days": 0
+    },
+    {
+      "date": "2025-12-04",
+      "rolling_wape_pct": 18.02,
+      "rolling_lag7_wape_pct": 27.49,
+      "rolling_bias": -1.137,
+      "rolling_coverage_pct": 81.2,
+      "worse_than_lag7": false,
+      "consecutive_worse_days": 0
+    },
+    {
+      "date": "2025-12-05",
+      "rolling_wape_pct": 17.97,
+      "rolling_lag7_wape_pct": 27.68,
+      "rolling_bias": -1.156,
+      "rolling_coverage_pct": 81.29,
+      "worse_than_lag7": false,
+      "consecutive_worse_days": 0
+    },
+    {
+      "date": "2025-12-06",
+      "rolling_wape_pct": 18.0,
+      "rolling_lag7_wape_pct": 27.29,
+      "rolling_bias": -1.095,
+      "rolling_coverage_pct": 81.37,
+      "worse_than_lag7": false,
+      "consecutive_worse_days": 0
+    },
+    {
+      "date": "2025-12-07",
+      "rolling_wape_pct": 18.01,
+      "rolling_lag7_wape_pct": 27.46,
+      "rolling_bias": -0.915,
+      "rolling_coverage_pct": 81.86,
+      "worse_than_lag7": false,
+      "consecutive_worse_days": 0
+    },
+    {
+      "date": "2025-12-08",
+      "rolling_wape_pct": 18.09,
+      "rolling_lag7_wape_pct": 27.57,
+      "rolling_bias": -0.758,
+      "rolling_coverage_pct": 81.8,
+      "worse_than_lag7": false,
+      "consecutive_worse_days": 0
+    },
+    {
+      "date": "2025-12-09",
+      "rolling_wape_pct": 18.21,
+      "rolling_lag7_wape_pct": 26.99,
+      "rolling_bias": -0.647,
+      "rolling_coverage_pct": 81.63,
+      "worse_than_lag7": false,
+      "consecutive_worse_days": 0
+    },
+    {
+      "date": "2025-12-10",
+      "rolling_wape_pct": 18.17,
+      "rolling_lag7_wape_pct": 27.24,
+      "rolling_bias": -0.534,
+      "rolling_coverage_pct": 81.77,
+      "worse_than_lag7": false,
+      "consecutive_worse_days": 0
+    },
+    {
+      "date": "2025-12-11",
+      "rolling_wape_pct": 18.3,
+      "rolling_lag7_wape_pct": 27.28,
+      "rolling_bias": -0.653,
+      "rolling_coverage_pct": 81.6,
+      "worse_than_lag7": false,
+      "consecutive_worse_days": 0
+    },
+    {
+      "date": "2025-12-12",
+      "rolling_wape_pct": 18.37,
+      "rolling_lag7_wape_pct": 27.69,
+      "rolling_bias": -0.671,
+      "rolling_coverage_pct": 81.31,
+      "worse_than_lag7": false,
+      "consecutive_worse_days": 0
+    },
+    {
+      "date": "2025-12-13",
+      "rolling_wape_pct": 18.29,
+      "rolling_lag7_wape_pct": 27.57,
+      "rolling_bias": -0.696,
+      "rolling_coverage_pct": 81.46,
+      "worse_than_lag7": false,
+      "consecutive_worse_days": 0
+    },
+    {
+      "date": "2025-12-14",
+      "rolling_wape_pct": 18.29,
+      "rolling_lag7_wape_pct": 27.57,
+      "rolling_bias": -0.75,
+      "rolling_coverage_pct": 81.26,
+      "worse_than_lag7": false,
+      "consecutive_worse_days": 0
+    },
+    {
+      "date": "2025-12-15",
+      "rolling_wape_pct": 18.2,
+      "rolling_lag7_wape_pct": 27.66,
+      "rolling_bias": -0.672,
+      "rolling_coverage_pct": 81.31,
+      "worse_than_lag7": false,
+      "consecutive_worse_days": 0
+    },
+    {
+      "date": "2025-12-16",
+      "rolling_wape_pct": 18.34,
+      "rolling_lag7_wape_pct": 27.18,
+      "rolling_bias": -0.65,
+      "rolling_coverage_pct": 81.09,
+      "worse_than_lag7": false,
+      "consecutive_worse_days": 0
+    },
+    {
+      "date": "2025-12-17",
+      "rolling_wape_pct": 18.41,
+      "rolling_lag7_wape_pct": 27.25,
+      "rolling_bias": -0.626,
+      "rolling_coverage_pct": 80.86,
+      "worse_than_lag7": false,
+      "consecutive_worse_days": 0
+    },
+    {
+      "date": "2025-12-18",
+      "rolling_wape_pct": 18.48,
+      "rolling_lag7_wape_pct": 27.53,
+      "rolling_bias": -0.573,
+      "rolling_coverage_pct": 80.74,
+      "worse_than_lag7": false,
+      "consecutive_worse_days": 0
+    },
+    {
+      "date": "2025-12-19",
+      "rolling_wape_pct": 18.46,
+      "rolling_lag7_wape_pct": 28.42,
+      "rolling_bias": -0.436,
+      "rolling_coverage_pct": 81.09,
+      "worse_than_lag7": false,
+      "consecutive_worse_days": 0
+    },
+    {
+      "date": "2025-12-20",
+      "rolling_wape_pct": 18.4,
+      "rolling_lag7_wape_pct": 29.16,
+      "rolling_bias": -0.339,
+      "rolling_coverage_pct": 81.31,
+      "worse_than_lag7": false,
+      "consecutive_worse_days": 0
+    },
+    {
+      "date": "2025-12-21",
+      "rolling_wape_pct": 18.32,
+      "rolling_lag7_wape_pct": 28.29,
+      "rolling_bias": -0.476,
+      "rolling_coverage_pct": 81.11,
+      "worse_than_lag7": false,
+      "consecutive_worse_days": 0
+    },
+    {
+      "date": "2025-12-22",
+      "rolling_wape_pct": 18.29,
+      "rolling_lag7_wape_pct": 28.11,
+      "rolling_bias": -0.682,
+      "rolling_coverage_pct": 80.83,
+      "worse_than_lag7": false,
+      "consecutive_worse_days": 0
+    },
+    {
+      "date": "2025-12-23",
+      "rolling_wape_pct": 18.42,
+      "rolling_lag7_wape_pct": 28.2,
+      "rolling_bias": -0.752,
+      "rolling_coverage_pct": 80.54,
+      "worse_than_lag7": false,
+      "consecutive_worse_days": 0
+    },
+    {
+      "date": "2025-12-24",
+      "rolling_wape_pct": 18.45,
+      "rolling_lag7_wape_pct": 28.68,
+      "rolling_bias": -0.855,
+      "rolling_coverage_pct": 80.54,
+      "worse_than_lag7": false,
+      "consecutive_worse_days": 0
+    },
+    {
+      "date": "2025-12-25",
+      "rolling_wape_pct": 18.44,
+      "rolling_lag7_wape_pct": 28.91,
+      "rolling_bias": -0.894,
+      "rolling_coverage_pct": 80.63,
+      "worse_than_lag7": false,
+      "consecutive_worse_days": 0
+    },
+    {
+      "date": "2025-12-26",
+      "rolling_wape_pct": 18.61,
+      "rolling_lag7_wape_pct": 29.34,
+      "rolling_bias": -0.754,
+      "rolling_coverage_pct": 80.46,
+      "worse_than_lag7": false,
+      "consecutive_worse_days": 0
+    },
+    {
+      "date": "2025-12-27",
+      "rolling_wape_pct": 18.86,
+      "rolling_lag7_wape_pct": 29.67,
+      "rolling_bias": -0.803,
+      "rolling_coverage_pct": 80.23,
+      "worse_than_lag7": false,
+      "consecutive_worse_days": 0
+    },
+    {
+      "date": "2025-12-28",
+      "rolling_wape_pct": 18.92,
+      "rolling_lag7_wape_pct": 30.15,
+      "rolling_bias": -0.817,
+      "rolling_coverage_pct": 80.29,
+      "worse_than_lag7": false,
+      "consecutive_worse_days": 0
+    },
+    {
+      "date": "2025-12-29",
+      "rolling_wape_pct": 18.9,
+      "rolling_lag7_wape_pct": 30.56,
+      "rolling_bias": -0.833,
+      "rolling_coverage_pct": 80.2,
+      "worse_than_lag7": false,
+      "consecutive_worse_days": 0
+    },
+    {
+      "date": "2025-12-30",
+      "rolling_wape_pct": 18.87,
+      "rolling_lag7_wape_pct": 30.51,
+      "rolling_bias": -0.731,
+      "rolling_coverage_pct": 80.0,
+      "worse_than_lag7": false,
+      "consecutive_worse_days": 0
+    },
+    {
+      "date": "2025-12-31",
+      "rolling_wape_pct": 18.85,
+      "rolling_lag7_wape_pct": 30.79,
+      "rolling_bias": -0.46,
+      "rolling_coverage_pct": 80.23,
+      "worse_than_lag7": false,
+      "consecutive_worse_days": 0
+    }
+  ],
+  "data_source": "Real 2024-2025 held-out slice (2025-10-01 to 2025-12-31)",
+  "model_evaluated": "with_time_index"
+}

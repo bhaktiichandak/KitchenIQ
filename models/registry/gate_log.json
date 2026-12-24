@@ -1,0 +1,20 @@
+[
+  {
+    "timestamp_utc": "2026-12-24T06:22:32.967034+00:00",
+    "champion_version": "v1_expanding_20250930",
+    "challenger_version": "v2_rolling365_20250930",
+    "promote": false,
+    "champion_wape_pct": 18.94,
+    "challenger_wape_pct": 19.3,
+    "wape_improvement_pp": -0.36,
+    "challenger_coverage_pct": 80.0,
+    "required_improvement_pp": 0.5,
+    "allowed_coverage_band_pct": [
+      75.0,
+      85.0
+    ],
+    "reasons": [
+      "WAPE improvement -0.36 pp is below required margin +0.50 pp (champion 18.94% vs challenger 19.30%)."
+    ]
+  }
+]

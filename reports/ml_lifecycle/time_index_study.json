@@ -1,0 +1,54 @@
+{
+  "with_time_index": {
+    "n_rows": 11500,
+    "wape_pct": 19.1,
+    "mae": 7.024,
+    "bias_plates": -0.003,
+    "coverage_pct": 80.25,
+    "mean_width": 22.46
+  },
+  "without_time_index": {
+    "n_rows": 11500,
+    "wape_pct": 19.27,
+    "mae": 7.087,
+    "bias_plates": -0.13,
+    "coverage_pct": 81.3,
+    "mean_width": 22.47
+  },
+  "winner": "with_time_index",
+  "extrapolation_sweep": [
+    {
+      "time_index": 610,
+      "mean_pred_plates": 29.583
+    },
+    {
+      "time_index": 640,
+      "mean_pred_plates": 29.583
+    },
+    {
+      "time_index": 680,
+      "mean_pred_plates": 29.583
+    },
+    {
+      "time_index": 730,
+      "mean_pred_plates": 29.583
+    },
+    {
+      "time_index": 800,
+      "mean_pred_plates": 29.583
+    },
+    {
+      "time_index": 900,
+      "mean_pred_plates": 29.583
+    },
+    {
+      "time_index": 1000,
+      "mean_pred_plates": 29.583
+    },
+    {
+      "time_index": 1095,
+      "mean_pred_plates": 29.583
+    }
+  ],
+  "behavior_note": "LightGBM tree splits saturate flat at the rightmost leaf beyond training max time_index rather than extrapolating linearly."
+}

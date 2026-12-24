@@ -33,6 +33,8 @@ from src.agent.manager_assistant.tools import ManagerAssistantToolbox
 from src.agent.po_email_agent import get_llm_status
 from src.agent.tools import ApprovalConflictError, KitchenIQTools
 from src.env_loader import load_local_env
+from src.lifecycle import config as lc_config
+from src.lifecycle.registry import get_active_pointer, list_versions
 from src.town.overview import build_town_overview
 from src.town.seed_town_demo import seed_town_demo_ledger
 from src.transfers.evaluate import run_benefit_simulations
@@ -2049,6 +2051,38 @@ def create_app(
         user: AuthUser = Depends(require_roles("owner", "network_manager")),
     ) -> dict[str, Any]:
         return run_monte_carlo_transfer_eval(n_draws=n_draws, seed=seed)
+
+    @app.get("/api/lifecycle/status")
+    def get_lifecycle_status(
+        user: AuthUser = Depends(require_roles("owner", "network_manager")),
+    ) -> dict[str, Any]:
+        """Read-only ML lifecycle, drift monitor, and champion/challenger status."""
+        drift_path = lc_config.LIFECYCLE_REPORTS_DIR / "drift_status.json"
+        ti_path = lc_config.LIFECYCLE_REPORTS_DIR / "time_index_study.json"
+        ro_path = lc_config.LIFECYCLE_REPORTS_DIR / "rolling_origin.json"
+        sh_path = lc_config.LIFECYCLE_REPORTS_DIR / "shock_study.json"
+        gate_log_path = lc_config.GATE_LOG_JSON
+
+        drift = json.loads(drift_path.read_text(encoding="utf-8")) if drift_path.exists() else None
+        ti = json.loads(ti_path.read_text(encoding="utf-8")) if ti_path.exists() else None
+        ro = json.loads(ro_path.read_text(encoding="utf-8")) if ro_path.exists() else None
+        sh = json.loads(sh_path.read_text(encoding="utf-8")) if sh_path.exists() else None
+        gate_log = json.loads(gate_log_path.read_text(encoding="utf-8")) if gate_log_path.exists() else []
+        ptr = get_active_pointer()
+        versions = list_versions()
+        active_manifest = next((v for v in versions if v.get("version_id") == ptr.get("active_version")), None)
+
+        return {
+            "active_pointer": ptr,
+            "active_manifest": active_manifest,
+            "versions_count": len(versions),
+            "gate_log": gate_log[-5:],
+            "drift": drift,
+            "time_index_winner": ti.get("winner") if ti else None,
+            "rolling_origin_summary": ro.get("summary_mean_wape_pct") if ro else None,
+            "shock_disclaimer": sh.get("disclaimer") if sh else None,
+            "note": "Real 2024-2025 data only. Earlier hyperparameter tuning used all of 2024-2025; gains on synthetic shocks prove nothing about real accuracy.",
+        }
 
     @app.get("/api/transfers")
     def get_transfers(

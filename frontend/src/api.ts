@@ -1652,6 +1652,31 @@ export function postTransferReceive(id: string, receipts: { source_batch_id: num
   return fetchJson(`/api/transfers/${encodeURIComponent(id)}/receive`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ receipts, note }) });
 }
 
+export interface LifecycleStatusResponse {
+  active_pointer: { active_version: string | null; previous_version: string | null; reason?: string; updated_at_utc?: string | null };
+  active_manifest: { version_id: string; window_type: string; train_start: string; train_end: string; val_end: string; val_metrics?: { wape_pct: number; coverage_pct: number; bias_plates: number } } | null;
+  versions_count: number;
+  time_index_winner: string | null;
+  rolling_origin_summary: { frozen: number; expanding: number; rolling365: number } | null;
+  drift: {
+    as_of_date: string;
+    window_days: number;
+    data_source?: string;
+    model_evaluated?: string;
+    thresholds: { alert_wape_pct: number; alert_abs_bias_plates: number; alert_min_coverage_pct: number; fallback_consecutive_days: number };
+    latest: { rolling_wape_pct: number; rolling_lag7_wape_pct: number; rolling_bias_plates: number; rolling_coverage_pct: number; consecutive_days_worse_than_lag7: number };
+    alert_active: boolean;
+    alert_reasons: string[];
+    fallback_to_baseline: boolean;
+    recommended_model: string;
+  } | null;
+  note: string;
+}
+
+export function getLifecycleStatus(): Promise<LifecycleStatusResponse> {
+  return fetchJson("/api/lifecycle/status");
+}
+
 export function askAssistant(question: string): Promise<AssistantResponse> {
   return fetchJson("/api/assistant/ask", {
     method: "POST",

@@ -1,0 +1,91 @@
+{
+  "months": [
+    {
+      "month": "2025-04",
+      "frozen_wape_pct": 18.79,
+      "frozen_cov_pct": 78.35,
+      "expanding_wape_pct": 18.79,
+      "expanding_cov_pct": 78.35,
+      "rolling365_wape_pct": 18.95,
+      "rolling365_cov_pct": 79.81
+    },
+    {
+      "month": "2025-05",
+      "frozen_wape_pct": 19.27,
+      "frozen_cov_pct": 76.13,
+      "expanding_wape_pct": 19.19,
+      "expanding_cov_pct": 78.92,
+      "rolling365_wape_pct": 19.05,
+      "rolling365_cov_pct": 79.46
+    },
+    {
+      "month": "2025-06",
+      "frozen_wape_pct": 18.81,
+      "frozen_cov_pct": 77.36,
+      "expanding_wape_pct": 18.91,
+      "expanding_cov_pct": 80.51,
+      "rolling365_wape_pct": 19.03,
+      "rolling365_cov_pct": 80.32
+    },
+    {
+      "month": "2025-07",
+      "frozen_wape_pct": 18.49,
+      "frozen_cov_pct": 78.5,
+      "expanding_wape_pct": 18.33,
+      "expanding_cov_pct": 81.52,
+      "rolling365_wape_pct": 18.53,
+      "rolling365_cov_pct": 81.68
+    },
+    {
+      "month": "2025-08",
+      "frozen_wape_pct": 18.52,
+      "frozen_cov_pct": 77.83,
+      "expanding_wape_pct": 18.42,
+      "expanding_cov_pct": 78.61,
+      "rolling365_wape_pct": 18.59,
+      "rolling365_cov_pct": 78.48
+    },
+    {
+      "month": "2025-09",
+      "frozen_wape_pct": 18.68,
+      "frozen_cov_pct": 79.65,
+      "expanding_wape_pct": 18.62,
+      "expanding_cov_pct": 81.07,
+      "rolling365_wape_pct": 18.82,
+      "rolling365_cov_pct": 81.6
+    },
+    {
+      "month": "2025-10",
+      "frozen_wape_pct": 19.92,
+      "frozen_cov_pct": 78.79,
+      "expanding_wape_pct": 19.98,
+      "expanding_cov_pct": 79.48,
+      "rolling365_wape_pct": 20.25,
+      "rolling365_cov_pct": 81.03
+    },
+    {
+      "month": "2025-11",
+      "frozen_wape_pct": 18.74,
+      "frozen_cov_pct": 78.99,
+      "expanding_wape_pct": 18.97,
+      "expanding_cov_pct": 80.83,
+      "rolling365_wape_pct": 19.44,
+      "rolling365_cov_pct": 71.92
+    },
+    {
+      "month": "2025-12",
+      "frozen_wape_pct": 18.97,
+      "frozen_cov_pct": 78.63,
+      "expanding_wape_pct": 19.04,
+      "expanding_cov_pct": 80.26,
+      "rolling365_wape_pct": 19.13,
+      "rolling365_cov_pct": 81.03
+    }
+  ],
+  "summary_mean_wape_pct": {
+    "frozen": 18.91,
+    "expanding": 18.92,
+    "rolling365": 19.09
+  },
+  "note": "Real 2024-2025 data only. Earlier hyperparameter tuning used all of 2024-2025; only relative comparisons are meaningful."
+}

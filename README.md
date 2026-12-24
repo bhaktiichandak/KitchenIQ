@@ -100,7 +100,41 @@ Older historical backtest replay (`2025-12-01`–`2025-12-28`), policy evaluatio
     | **Net benefit (`GM + waste − transport`)** | **`−₹3,816.22`** | `−₹4,600.18` | `−₹9,581.50` | `+₹2,502.99` |
   - **Honest takeaway:** Average transfers/draw = **`45.72`**; transfers helped in **only `19.5%` of draws** (`net > 0`). **Waste was essentially NOT reduced** (median `₹0.00`, mean `₹2.19`) because fresh `baseline_sS` stock starts with natural shelf life and `expiry_buffer_days = 2d` blocks soon-expiring batches. Without hand-made imbalances or a minimum cost-benefit filter, synthetic transport cost (`₹11,901.58`) **outweighs** gross margin saved (`₹8,083.17`) on average. No parameters were tuned.
 
-### 1.8 Login, Roles & Account CLI (`src/auth/`)
+### 1.8 ML Lifecycle, Shock-Year Study, Drift Monitor & Champion/Challenger (`src/lifecycle/`)
+> **Methodological Disclaimers (Read First):**
+> - **Synthetic gains ≠ real accuracy:** Gains measured on synthetic shock copies or synthetic continuations prove **nothing** about real-world accuracy.
+> - **Hyperparameter tuning caveat:** Earlier hyperparameter tuning used **all of `2024–2025`**, so absolute scores on `2024–2025` are slightly optimistic; **only comparisons between strategies on the same data are meaningful**.
+> - **Short post-recovery window:** With two years of raw data (`2024–2025`), the "next normal year" after a 2025 shock can only be tested for about **4 months** (`2025-09-01` → `2025-12-31`).
+> - **Frozen artifacts untouched:** `models/optimized/*`, `data/raw/*`, and `data/processed/*` were never modified; new versioned models live under `models/registry/` and study outputs under `reports/ml_lifecycle/`.
+
+- **Shock-Year Study (real `2024–2025` copy: 13m normal `2024-01..2025-01`, shock `2025-02..2025-05`, recovery `2025-06..2025-08`, post-normal 4m `2025-09..2025-12`):**
+  - Causal online detector uses **only past errors (`< d`)**: detected `-40%` and `-60%` shocks in **`4` days** (`2025-02-05`); `-20%` stayed below trigger threshold (`no detection`). *(Pre-shock false-positive rate was not measured because `no_handling` predictions started on `2025-02-01`.)*
+  - **`-40%` gradual recovery (WAPE % / P10–P90 coverage %):**
+    - `no_handling`: shock `22.93%` (`83.37%`) · recovery `20.07%` (`79.34%`) · post-normal `19.87%` (`82.41%`)
+    - `disruption_flag_oracle`: shock `22.93%` · recovery `19.95%` · post-normal `19.72%`
+    - `disruption_flag_detected`: shock `22.86%` · recovery `19.95%` · post-normal `19.72%`
+    - `downweight_shock (0.25)`: shock `22.83%` · recovery `19.84%` · post-normal **`19.67%`**
+    - `both_detected`: shock **`22.76%`** (`84.01%`) · recovery **`19.72%`** (`80.45%`) · post-normal `19.68%` (`82.60%`)
+  - **Spread across other shocks:**
+    - `-20%` gradual: shock `19.69%` (`no_handling`) vs `19.58%` (`downweight_shock`) — tiny gap (`0.11 pp`).
+    - `-60%` gradual: recovery `21.88%` (`no_handling`) vs **`20.61%`** (`both_detected` / `both_oracle`) — **`1.27 pp` gain** during recovery!
+    - `-40%` sudden: recovery `21.32%` (`no_handling`) vs **`21.07%`** (`disruption_flag`) — small gap (`0.25 pp`).
+  - Charts: [shock_comparison.png](reports/ml_lifecycle/shock_comparison.png), [rolling_origin.png](reports/ml_lifecycle/rolling_origin.png), [time_index_study.png](reports/ml_lifecycle/time_index_study.png) · UI card: [25_model_health_drift.png](docs/screenshots/25_model_health_drift.png).
+- **Rolling-Origin Monthly Lifecycle (`2025-04` → `2025-12`, 9 months):**
+  - Frozen (`2025-03-31`): mean WAPE **`18.91%`** · Monthly expanding: **`18.92%`** · Monthly rolling `365d`: **`19.09%`**.
+- **`time_index` Extrapolation Study (`2025-10` → `2025-12` held-out):**
+  - `with_time_index`: **`19.10%`** WAPE (`80.25%` cov, bias `-0.003`) — **kept (winner)**.
+  - `without_time_index`: `19.27%` WAPE (`81.30%` cov, bias `-0.130`).
+  - Out-of-range sweep (`time_index = 610 → 1095`): mean prediction stays **flat at `29.583` plates** (tree splits saturate rather than extrapolating linearly).
+- **Drift Monitor & Automatic Baseline Fallback (`src/lifecycle/drift.py`, shown on `Town Dashboard`):**
+  - Thresholds in `src/lifecycle/config.py`: alert on rolling 28d `WAPE > 30%`, `|bias| > 5 plates`, or `coverage < 70%`; **fallback to `fallback_lag_7`** when model rolling WAPE exceeds `lag_7` rolling WAPE on the exact same days for **`N = 5` consecutive days**.
+  - Current real `2025-10..2025-12` status: WAPE **`18.85%`** vs `lag_7` **`30.79%`**, bias **`-0.46`**, coverage **`80.23%`**, `0` worse days → **Healthy** (`alert_active=False`, `fallback_to_baseline=False`).
+- **Champion/Challenger Gate & Rollback (`models/registry/`):**
+  - `v1_expanding_20250930` active (`WAPE 18.94%`, `coverage 80.0%`).
+  - `v2_rolling365_20250930` **rejected** (`WAPE 19.30%`, `-0.36 pp` vs required `+0.50 pp` margin).
+  - CLI: `.\venv\Scripts\python.exe -m src.lifecycle.train --window-type expanding|rolling` · `.\venv\Scripts\python.exe -m src.lifecycle.registry list|rollback`.
+
+### 1.9 Login, Roles & Account CLI (`src/auth/`)
 - **Four roles:**
   - **`owner`:** Full access across all 5 outlets (`OUT01–OUT05`), Town Dashboard, demo seeding, Dec 2025 Replay overview, and historical replay approvals.
   - **`network_manager`:** Read-only Town Dashboard and cross-outlet read-only views across all 5 outlets. Blocked (`HTTP 403`) from every write, approve, reject, order, send, waste, bill, upload, and seed endpoint. Existing `auth_v1.sqlite` databases are safely migrated (timestamped `.bak` copy created first; all users and password hashes preserved unchanged).

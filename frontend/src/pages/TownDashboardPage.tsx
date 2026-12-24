@@ -9,9 +9,11 @@ import {
   YAxis,
 } from "recharts";
 import {
+  type LifecycleStatusResponse,
   type TownOverviewResponse,
   type UserRole,
   formatInr,
+  getLifecycleStatus,
   getTownOverview,
   postTownSeedDemo,
 } from "../api";
@@ -89,6 +91,7 @@ export default function TownDashboardPage({
 }: TownDashboardPageProps) {
   const { showToast } = useToast();
   const [data, setData] = useState<TownOverviewResponse | null>(null);
+  const [lifecycle, setLifecycle] = useState<LifecycleStatusResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [onlyImbalanced, setOnlyImbalanced] = useState(true);
@@ -101,8 +104,12 @@ export default function TownDashboardPage({
     setLoading(true);
     setError(null);
     try {
-      const res = await getTownOverview(mode);
+      const [res, lcRes] = await Promise.all([
+        getTownOverview(mode),
+        getLifecycleStatus().catch(() => null),
+      ]);
       setData(res);
+      setLifecycle(lcRes);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load Town Dashboard.");
     } finally {
@@ -466,6 +473,67 @@ export default function TownDashboardPage({
       </section>
 
       {/* 3. Priority Alerts Across All Outlets */}
+      {lifecycle?.drift && (
+        <section className="bg-white rounded-xl border border-slate-200 p-4 space-y-2.5 shadow-2xs">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">Model Health &amp; Drift (2024–2025 Held-Out)</h2>
+              <p className="text-[11px] text-slate-500">
+                Active version: <strong>{lifecycle.active_pointer.active_version ?? "—"}</strong>
+                {lifecycle.active_manifest ? ` (${lifecycle.active_manifest.window_type}, ${lifecycle.active_manifest.train_start} → ${lifecycle.active_manifest.train_end})` : ""}
+                {" · "}Source: {lifecycle.drift.data_source}
+              </p>
+            </div>
+            <span
+              className={`px-2.5 py-1 rounded-full text-[11px] font-semibold shrink-0 ${
+                lifecycle.drift.fallback_to_baseline
+                  ? "bg-red-100 text-red-800"
+                  : lifecycle.drift.alert_active
+                    ? "bg-amber-100 text-amber-800"
+                    : "bg-emerald-100 text-emerald-800"
+              }`}
+            >
+              {lifecycle.drift.fallback_to_baseline
+                ? "Fallback: same-weekday baseline"
+                : lifecycle.drift.alert_active
+                  ? "Drift alert"
+                  : "Healthy"}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs tabular-nums">
+            <div className="rounded-lg bg-slate-50 p-2.5 border border-slate-100">
+              <div className="text-[10px] text-slate-500">Rolling {lifecycle.drift.window_days}d WAPE</div>
+              <div className="font-bold text-slate-900">{lifecycle.drift.latest.rolling_wape_pct}%</div>
+              <div className="text-[10px] text-slate-500">Alert &gt; {lifecycle.drift.thresholds.alert_wape_pct}%</div>
+            </div>
+            <div className="rounded-lg bg-slate-50 p-2.5 border border-slate-100">
+              <div className="text-[10px] text-slate-500">Baseline (lag_7) WAPE</div>
+              <div className="font-bold text-slate-900">{lifecycle.drift.latest.rolling_lag7_wape_pct}%</div>
+              <div className="text-[10px] text-slate-500">
+                Worse streak: {lifecycle.drift.latest.consecutive_days_worse_than_lag7}/{lifecycle.drift.thresholds.fallback_consecutive_days}d
+              </div>
+            </div>
+            <div className="rounded-lg bg-slate-50 p-2.5 border border-slate-100">
+              <div className="text-[10px] text-slate-500">Rolling Bias</div>
+              <div className="font-bold text-slate-900">{lifecycle.drift.latest.rolling_bias_plates} plates</div>
+              <div className="text-[10px] text-slate-500">Alert |bias| &gt; {lifecycle.drift.thresholds.alert_abs_bias_plates}</div>
+            </div>
+            <div className="rounded-lg bg-slate-50 p-2.5 border border-slate-100">
+              <div className="text-[10px] text-slate-500">P10–P90 Coverage</div>
+              <div className="font-bold text-slate-900">{lifecycle.drift.latest.rolling_coverage_pct}%</div>
+              <div className="text-[10px] text-slate-500">Alert &lt; {lifecycle.drift.thresholds.alert_min_coverage_pct}%</div>
+            </div>
+          </div>
+
+          {lifecycle.drift.alert_reasons.length > 0 && (
+            <div className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5">
+              {lifecycle.drift.alert_reasons.join(" · ")}
+            </div>
+          )}
+        </section>
+      )}
+
       {(data.open_transfer_requests_count !== undefined || data.in_transit_transfers_count !== undefined) && (
         <section className="bg-white rounded-xl border border-slate-200 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 shadow-2xs">
           <div className="space-y-1">
