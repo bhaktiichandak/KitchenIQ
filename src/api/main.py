@@ -35,6 +35,10 @@ from src.agent.tools import ApprovalConflictError, KitchenIQTools
 from src.env_loader import load_local_env
 from src.town.overview import build_town_overview
 from src.town.seed_town_demo import seed_town_demo_ledger
+from src.transfers.evaluate import run_benefit_simulations
+from src.transfers.policy import load_ingredient_meta, load_transfer_routes
+from src.transfers.store import TransferConflictError, TransferStore, TransferValidationError
+from src.transfers.suggestions import generate_transfer_suggestions
 
 load_local_env()
 from src.auth.store import (
@@ -304,6 +308,46 @@ class TownDemoSeedRequest(BaseModel):
     confirm: bool = False
 
 
+class TransferPreferredBatchInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source_batch_id: int
+    qty: float = Field(..., gt=0)
+
+
+class TransferCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    from_outlet_id: str = Field(..., min_length=1, max_length=20)
+    to_outlet_id: str = Field(..., min_length=1, max_length=20)
+    ingredient_id: str = Field(..., min_length=1, max_length=20)
+    requested_qty: float = Field(..., gt=0)
+    source_type: Literal["suggestion", "manual"] = "manual"
+    reason: str = Field(default="", max_length=300)
+    preferred_batches: list[TransferPreferredBatchInput] | None = None
+
+
+class TransferApproveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    approved_qty: float | None = Field(default=None, gt=0)
+    reason: str = Field(default="", max_length=240)
+
+
+class TransferNoteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: str = Field(default="", max_length=240)
+
+
+class TransferBatchReceiptInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source_batch_id: int
+    received_qty: float = Field(..., ge=0)
+
+
+class TransferReceiveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    receipts: list[TransferBatchReceiptInput]
+    note: str = Field(default="", max_length=240)
+
+
 def _clean_value(v: Any) -> Any:
     """Convert NaN/Inf floats to JSON-safe None."""
     if isinstance(v, float) and (math.isnan(v) or math.isinf(v)):
@@ -336,6 +380,7 @@ def create_app(
     tools = KitchenIQTools(sqlite_path=db_path, dataset_version="v3_warmup")
     assistant = KitchenIQAssistant(tools=tools, llm_client=MockOfflineLLMClient())
     ledger = StockLedger(sqlite_path=l_path)
+    transfer_store = TransferStore(ledger=ledger)
     email_wf = SupplierEmailWorkflow(sqlite_path=l_path)
     auth_store = AuthStore(sqlite_path=a_path)
     order_store = CustomerOrderStore(sqlite_path=o_path)
@@ -438,6 +483,7 @@ def create_app(
     app.state.mgr_toolbox = mgr_toolbox
     app.state.mgr_assistant = mgr_assistant
     app.state.ledger = ledger
+    app.state.transfer_store = transfer_store
     app.state.auth_store = auth_store
 
     def get_current_user(request: Request) -> AuthUser:
@@ -1920,12 +1966,210 @@ def create_app(
         user: AuthUser = Depends(require_roles("owner", "network_manager")),
     ) -> dict[str, Any]:
         """Read-only multi-outlet Town Dashboard overview (owner and network_manager only)."""
-        return build_town_overview(
+        ov = build_town_overview(
             ledger=ledger,
             order_store=order_store,
             approvals_db_path=db_path,
             mode=mode,
         )
+        open_tr = transfer_store.list_transfers(allowed_outlets=None)
+        active_tr = [t for t in open_tr if t["status"] in ("requested", "approved", "in_transit")]
+        ov["open_transfer_requests_count"] = sum(1 for t in active_tr if t["status"] in ("requested", "approved"))
+        ov["in_transit_transfers_count"] = sum(1 for t in active_tr if t["status"] == "in_transit")
+        ov["open_transfers"] = [
+            {
+                "transfer_id": t["transfer_id"],
+                "from_outlet_id": t["from_outlet_id"],
+                "to_outlet_id": t["to_outlet_id"],
+                "ingredient_name": t["ingredient_name"],
+                "qty": t["shipped_qty"] if t["status"] == "in_transit" else (t["approved_qty"] or t["requested_qty"]),
+                "unit": t["unit"],
+                "status": t["status"],
+                "expected_arrival_date": t["expected_arrival_date"],
+            }
+            for t in active_tr[:10]
+        ]
+        return ov
+
+    # ── Inter-Outlet Stock Sharing (Transfers) ────────────────────────────────
+
+    @app.get("/api/transfers/meta")
+    def get_transfers_meta(
+        user: AuthUser = Depends(require_roles("owner", "network_manager", "manager")),
+    ) -> dict[str, Any]:
+        routes = [
+            {
+                "from_outlet_id": r.from_outlet_id,
+                "to_outlet_id": r.to_outlet_id,
+                "distance_km": r.distance_km,
+                "cost_per_unit": r.cost_per_unit,
+                "fixed_cost": r.fixed_cost,
+                "lead_time_days": r.lead_time_days,
+                "cold_chain_allowed": r.cold_chain_allowed,
+                "is_synthetic": r.is_synthetic,
+            }
+            for r in load_transfer_routes().values()
+        ]
+        ings = list(load_ingredient_meta().values())
+        ings.sort(key=lambda x: x["ingredient_name"])
+        return {
+            "routes": routes,
+            "ingredients": ings,
+            "assumptions_note": "Transport cost and lead time are SYNTHETIC ASSUMPTIONS from transfer_costs.csv.",
+        }
+
+    @app.get("/api/transfers/suggestions")
+    def get_transfer_suggestions(
+        outlet_id: str | None = None,
+        mode: Literal["synthetic", "uploaded"] = "synthetic",
+        user: AuthUser = Depends(require_roles("owner", "network_manager", "manager")),
+    ) -> dict[str, Any]:
+        if outlet_id:
+            _check_outlet(user, outlet_id)
+        f_oid = outlet_id if outlet_id else (None if user.role in ("owner", "network_manager") else user.outlets[0])
+        return generate_transfer_suggestions(
+            ledger=ledger,
+            approvals_db_path=db_path,
+            mode=mode,
+            active_transfer_pairs=transfer_store.active_pairs(),
+            filter_outlet_id=f_oid,
+        )
+
+    @app.get("/api/transfers/benefit-simulation")
+    def get_transfer_benefit_simulation(
+        user: AuthUser = Depends(require_roles("owner", "network_manager")),
+    ) -> dict[str, Any]:
+        return run_benefit_simulations()
+
+    @app.get("/api/transfers")
+    def get_transfers(
+        status: str = "all",
+        user: AuthUser = Depends(require_roles("owner", "network_manager", "manager")),
+    ) -> dict[str, Any]:
+        allowed = None if user.role in ("owner", "network_manager") else list(user.outlets)
+        rows = transfer_store.list_transfers(allowed_outlets=allowed, status=status)
+        return {"transfers": rows}
+
+    @app.post("/api/transfers/request")
+    def post_transfer_request(
+        body: TransferCreateRequest,
+        user: AuthUser = Depends(require_roles("owner", "manager")),
+    ) -> dict[str, Any]:
+        # Receiver manager (or owner) initiates the request
+        _check_outlet(user, body.to_outlet_id)
+        try:
+            pref = [p.model_dump() for p in body.preferred_batches] if body.preferred_batches else None
+            return transfer_store.create_request(
+                from_outlet_id=body.from_outlet_id,
+                to_outlet_id=body.to_outlet_id,
+                ingredient_id=body.ingredient_id,
+                requested_qty=body.requested_qty,
+                actor=user.username,
+                actor_role=user.role,
+                source_type=body.source_type,
+                reason=body.reason,
+                preferred_batches=pref,
+            )
+        except TransferConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except TransferValidationError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/transfers/{transfer_id}/approve")
+    def post_transfer_approve(
+        transfer_id: str,
+        body: TransferApproveRequest,
+        user: AuthUser = Depends(require_roles("owner", "manager")),
+    ) -> dict[str, Any]:
+        try:
+            existing = transfer_store.get_transfer(transfer_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        _check_outlet(user, existing["from_outlet_id"])
+        try:
+            return transfer_store.approve(
+                transfer_id=transfer_id, actor=user.username, actor_role=user.role,
+                approved_qty=body.approved_qty, reason=body.reason,
+            )
+        except TransferConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except TransferValidationError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/transfers/{transfer_id}/reject")
+    def post_transfer_reject(
+        transfer_id: str,
+        body: TransferNoteRequest,
+        user: AuthUser = Depends(require_roles("owner", "manager")),
+    ) -> dict[str, Any]:
+        try:
+            existing = transfer_store.get_transfer(transfer_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        _check_outlet(user, existing["from_outlet_id"])
+        try:
+            return transfer_store.reject(
+                transfer_id=transfer_id, actor=user.username, actor_role=user.role, reason=body.reason,
+            )
+        except TransferConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/api/transfers/{transfer_id}/cancel")
+    def post_transfer_cancel(
+        transfer_id: str,
+        body: TransferNoteRequest,
+        user: AuthUser = Depends(require_roles("owner", "manager")),
+    ) -> dict[str, Any]:
+        try:
+            existing = transfer_store.get_transfer(transfer_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        _check_outlet(user, existing["to_outlet_id"])
+        try:
+            return transfer_store.cancel(
+                transfer_id=transfer_id, actor=user.username, actor_role=user.role, reason=body.reason,
+            )
+        except TransferConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/api/transfers/{transfer_id}/dispatch")
+    def post_transfer_dispatch(
+        transfer_id: str,
+        body: TransferNoteRequest,
+        user: AuthUser = Depends(require_roles("owner", "manager")),
+    ) -> dict[str, Any]:
+        try:
+            existing = transfer_store.get_transfer(transfer_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        _check_outlet(user, existing["from_outlet_id"])
+        try:
+            return transfer_store.dispatch(
+                transfer_id=transfer_id, actor=user.username, actor_role=user.role, note=body.reason,
+            )
+        except TransferConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/api/transfers/{transfer_id}/receive")
+    def post_transfer_receive(
+        transfer_id: str,
+        body: TransferReceiveRequest,
+        user: AuthUser = Depends(require_roles("owner", "manager")),
+    ) -> dict[str, Any]:
+        try:
+            existing = transfer_store.get_transfer(transfer_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        _check_outlet(user, existing["to_outlet_id"])
+        try:
+            return transfer_store.receive(
+                transfer_id=transfer_id, actor=user.username, actor_role=user.role,
+                receipts=[r.model_dump() for r in body.receipts], note=body.note,
+            )
+        except TransferConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except TransferValidationError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/town/seed-demo")
     def post_town_seed_demo(

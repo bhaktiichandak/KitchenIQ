@@ -33,6 +33,7 @@ import RecommendationsPage from "./pages/RecommendationsPage";
 import ModelAccuracyPage from "./pages/ModelAccuracyPage";
 import InsightsPage from "./pages/InsightsPage";
 import TownDashboardPage from "./pages/TownDashboardPage";
+import TransfersPage from "./pages/TransfersPage";
 
 export type Screen =
   | "town"
@@ -40,6 +41,7 @@ export type Screen =
   | "live-orders"
   | "orders"
   | "stock"
+  | "transfers"
   | "menu"
   | "qr-tables"
   | "ask"
@@ -87,12 +89,13 @@ function parsePublicMenuRoute(pathname: string): {
   return { matched: true, outletId: rawOutlet, tableLabel: tableLabel || "Table 1" };
 }
 
-const PRIMARY_NAV: { id: Screen; label: string; shortLabel: string; icon: string; townRolesOnly?: boolean }[] = [
+const PRIMARY_NAV: { id: Screen; label: string; shortLabel: string; icon: string; townRolesOnly?: boolean; hideForStaff?: boolean }[] = [
   { id: "town", label: "Town Dashboard", shortLabel: "Town", icon: "⊞", townRolesOnly: true },
   { id: "today", label: "Today", shortLabel: "Today", icon: "◉" },
   { id: "live-orders", label: "Live Orders", shortLabel: "Live", icon: "🛎" },
   { id: "orders", label: "Orders", shortLabel: "Orders", icon: "▤" },
   { id: "stock", label: "Stock", shortLabel: "Stock", icon: "◫" },
+  { id: "transfers", label: "Transfers", shortLabel: "Share", icon: "⇄", hideForStaff: true },
   { id: "menu", label: "Menu", shortLabel: "Menu", icon: "☰" },
   { id: "ask", label: "Ask", shortLabel: "Ask", icon: "?" },
 ];
@@ -327,7 +330,11 @@ function AppShell() {
   }
 
   const isTownRole = user.role === "owner" || user.role === "network_manager";
-  const visiblePrimaryNav = PRIMARY_NAV.filter((item) => !item.townRolesOnly || isTownRole);
+  const visiblePrimaryNav = PRIMARY_NAV.filter((item) => {
+    if (item.townRolesOnly && !isTownRole) return false;
+    if (item.hideForStaff && user.role === "staff") return false;
+    return true;
+  });
   const visibleAdvanced = ADVANCED_NAV.filter((item) => {
     if (user.role === "staff") return false;
     if (item.ownerOnly && user.role !== "owner") return false;
@@ -677,6 +684,16 @@ function AppShell() {
               refreshTick={refreshTick}
               onDataChanged={triggerRefresh}
               onModeChange={setMode}
+            />
+          )}
+          {screen === "transfers" && user.role !== "staff" && (
+            <TransfersPage
+              outletId={outletId}
+              userRole={user.role}
+              userOutlets={user.outlets}
+              mode={mode}
+              refreshTick={refreshTick}
+              onDataChanged={triggerRefresh}
             />
           )}
           {screen === "menu" && (

@@ -17,6 +17,7 @@ DESIGN INVARIANTS:
 
 from __future__ import annotations
 
+import shutil
 import sqlite3
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -34,7 +35,8 @@ LEDGER_DDL: tuple[str, ...] = (
     CREATE TABLE IF NOT EXISTS stock_ledger_events (
         event_id INTEGER PRIMARY KEY AUTOINCREMENT,
         event_type TEXT NOT NULL CHECK (event_type IN (
-            'opening_count', 'delivery', 'sales_depletion', 'waste', 'physical_count_correction'
+            'opening_count', 'delivery', 'sales_depletion', 'waste',
+            'physical_count_correction', 'transfer_out', 'transfer_in', 'transfer_loss'
         )),
         event_date TEXT NOT NULL,
         outlet_id TEXT NOT NULL,
@@ -121,6 +123,77 @@ class StockLedger:
             if "batch_code" not in cols:
                 conn.execute("ALTER TABLE ledger_batches ADD COLUMN batch_code TEXT")
             conn.commit()
+        self._migrate_event_types_if_needed()
+
+    def _migrate_event_types_if_needed(self) -> Path | None:
+        """Safely extend stock_ledger_events CHECK constraint for transfer event types.
+
+        Always creates a timestamped backup copy BEFORE modifying schema and preserves
+        every existing row and event_type byte-for-byte unchanged.
+        """
+        with sqlite3.connect(self.sqlite_path) as conn:
+            row = conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='stock_ledger_events'"
+            ).fetchone()
+            ddl = str(row[0] or "") if row else ""
+            if not ddl or "'transfer_out'" in ddl:
+                return None
+
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        backup_path = self.sqlite_path.with_name(f"{self.sqlite_path.name}.bak.{stamp}")
+        shutil.copy2(self.sqlite_path, backup_path)
+
+        with sqlite3.connect(self.sqlite_path) as conn:
+            conn.execute("PRAGMA foreign_keys = OFF;")
+            try:
+                conn.execute("BEGIN IMMEDIATE;")
+                conn.execute(
+                    """
+                    CREATE TABLE stock_ledger_events_new (
+                        event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        event_type TEXT NOT NULL CHECK (event_type IN (
+                            'opening_count', 'delivery', 'sales_depletion', 'waste',
+                            'physical_count_correction', 'transfer_out', 'transfer_in', 'transfer_loss'
+                        )),
+                        event_date TEXT NOT NULL,
+                        outlet_id TEXT NOT NULL,
+                        ingredient_id TEXT NOT NULL,
+                        qty_delta REAL NOT NULL,
+                        unit TEXT NOT NULL,
+                        expiry_date TEXT,
+                        variance_qty REAL,
+                        po_id TEXT,
+                        note TEXT NOT NULL DEFAULT '',
+                        actor TEXT NOT NULL DEFAULT 'system',
+                        is_demo INTEGER NOT NULL DEFAULT 0,
+                        timestamp_utc TEXT NOT NULL
+                    );
+                    """
+                )
+                conn.execute(
+                    """
+                    INSERT INTO stock_ledger_events_new (
+                        event_id, event_type, event_date, outlet_id, ingredient_id, qty_delta,
+                        unit, expiry_date, variance_qty, po_id, note, actor, is_demo, timestamp_utc
+                    )
+                    SELECT
+                        event_id, event_type, event_date, outlet_id, ingredient_id, qty_delta,
+                        unit, expiry_date, variance_qty, po_id, note, actor, is_demo, timestamp_utc
+                    FROM stock_ledger_events;
+                    """
+                )
+                conn.execute("DROP TABLE stock_ledger_events;")
+                conn.execute("ALTER TABLE stock_ledger_events_new RENAME TO stock_ledger_events;")
+                conn.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_ledger_events_oi ON stock_ledger_events (outlet_id, ingredient_id, event_date);"
+                )
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                conn.execute("PRAGMA foreign_keys = ON;")
+        return backup_path
 
     def has_stock_data(self, outlet_id: str | None = None) -> bool:
         with sqlite3.connect(self.sqlite_path) as conn:

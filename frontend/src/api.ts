@@ -1436,6 +1436,18 @@ export interface TownOverviewResponse {
   priority_alerts: TownAlertRow[];
   ingredient_matrix: TownIngredientRow[];
   sources: Record<string, string>;
+  open_transfer_requests_count?: number;
+  in_transit_transfers_count?: number;
+  open_transfers?: {
+    transfer_id: string;
+    from_outlet_id: string;
+    to_outlet_id: string;
+    ingredient_name: string;
+    qty: number;
+    unit: string;
+    status: string;
+    expected_arrival_date: string;
+  }[];
 }
 
 export function getTownOverview(mode: "synthetic" | "uploaded" = "synthetic"): Promise<TownOverviewResponse> {
@@ -1448,6 +1460,159 @@ export function postTownSeedDemo(): Promise<{ status: string; backup_path: strin
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ confirm: true }),
   });
+}
+
+export interface TransferBatchRow {
+  source_batch_id: number;
+  batch_code: string;
+  expiry_date: string;
+  days_left?: number;
+  qty?: number;
+  allocated_qty?: number;
+  shipped_qty?: number;
+  received_qty?: number;
+  loss_qty?: number;
+  expired_on_arrival_qty?: number;
+  receiver_need_before_expiry?: number;
+}
+
+export interface TransferSuggestionRow {
+  suggestion_id: string;
+  trigger_type: "shortage" | "near_expiry";
+  from_outlet_id: string;
+  to_outlet_id: string;
+  ingredient_id: string;
+  ingredient_name: string;
+  unit: string;
+  storage_category: string;
+  requires_cold_chain: boolean;
+  suggested_qty: number;
+  batches: TransferBatchRow[];
+  donor_usable_qty: number;
+  donor_daily_need: number;
+  donor_min_keep_qty: number;
+  donor_surplus_qty: number;
+  donor_max_transferable_qty: number;
+  est_stock_value_inr: number;
+  est_transport_cost_inr: number;
+  lead_time_days: number;
+  expected_arrival_date: string;
+  arithmetic: string;
+  is_synthetic_assumption: boolean;
+}
+
+export interface TransferSuggestionsResponse {
+  as_of_date: string;
+  policy: Record<string, number>;
+  assumptions_note: string;
+  suggestions: TransferSuggestionRow[];
+  rejected_candidates: { from_outlet_id: string; to_outlet_id: string; ingredient_name: string; batch_code?: string; expiry_date?: string; reason: string }[];
+  skipped_open_transfers: { to_outlet_id: string; ingredient_id: string; ingredient_name: string; reason: string }[];
+}
+
+export interface TransferRecord {
+  transfer_id: string;
+  from_outlet_id: string;
+  to_outlet_id: string;
+  ingredient_id: string;
+  ingredient_name: string;
+  unit: string;
+  requires_cold_chain: boolean;
+  source_type: "suggestion" | "manual";
+  requested_qty: number;
+  approved_qty: number | null;
+  shipped_qty: number;
+  received_qty: number;
+  loss_qty: number;
+  expired_on_arrival_qty: number;
+  status: "requested" | "approved" | "in_transit" | "received" | "rejected" | "cancelled";
+  est_transport_cost_inr: number;
+  lead_time_days: number;
+  expected_arrival_date: string;
+  requested_by: string;
+  approved_by: string | null;
+  dispatched_by: string | null;
+  received_by: string | null;
+  reason: string;
+  batches: TransferBatchRow[];
+  audit_log: { audit_id: number; from_status: string | null; to_status: string; actor: string; actor_role: string; qty: number | null; note: string; timestamp_utc: string }[];
+}
+
+export interface TransferBenefitLayout {
+  layout_key: string;
+  layout_label: string;
+  transfers_planned: number;
+  transport_cost_inr: number;
+  without_transfers: { waste_qty: number; waste_inr: number; stockout_qty: number; stockout_inr: number; stockout_events: number };
+  with_transfers: { waste_qty: number; waste_inr: number; stockout_qty: number; stockout_inr: number; stockout_events: number };
+  waste_saved_inr: number;
+  stockout_saved_inr: number;
+  gross_savings_inr: number;
+  net_benefit_inr: number;
+  transport_cost_outweighs_savings: boolean;
+  verdict: string;
+  per_outlet: {
+    outlet_id: string;
+    no_transfer_waste_inr: number;
+    with_transfer_waste_inr: number;
+    no_transfer_stockout_inr: number;
+    with_transfer_stockout_inr: number;
+    no_transfer_stockout_events: number;
+    with_transfer_stockout_events: number;
+  }[];
+}
+
+export interface TransferBenefitResponse {
+  as_of_date: string;
+  horizon_days: number;
+  is_synthetic: boolean;
+  disclaimer: string;
+  layouts: TransferBenefitLayout[];
+}
+
+export interface TransfersMetaResponse {
+  routes: { from_outlet_id: string; to_outlet_id: string; distance_km: number; cost_per_unit: number; fixed_cost: number; lead_time_days: number; cold_chain_allowed: boolean; is_synthetic: boolean }[];
+  ingredients: { ingredient_id: string; ingredient_name: string; unit: string; storage_category: string; requires_cold_chain: boolean; unit_cost_inr: number }[];
+  assumptions_note: string;
+}
+
+export function getTransfersMeta(): Promise<TransfersMetaResponse> {
+  return fetchJson("/api/transfers/meta");
+}
+export function getTransferSuggestions(mode: "synthetic" | "uploaded" = "synthetic"): Promise<TransferSuggestionsResponse> {
+  return fetchJson(`/api/transfers/suggestions?mode=${encodeURIComponent(mode)}`);
+}
+export function getTransfersList(status = "all"): Promise<{ transfers: TransferRecord[] }> {
+  return fetchJson(`/api/transfers?status=${encodeURIComponent(status)}`);
+}
+export function getTransferBenefitSim(): Promise<TransferBenefitResponse> {
+  return fetchJson("/api/transfers/benefit-simulation");
+}
+export function postTransferRequest(payload: {
+  from_outlet_id: string;
+  to_outlet_id: string;
+  ingredient_id: string;
+  requested_qty: number;
+  source_type?: "suggestion" | "manual";
+  reason?: string;
+  preferred_batches?: { source_batch_id: number; qty: number }[];
+}): Promise<TransferRecord> {
+  return fetchJson("/api/transfers/request", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+}
+export function postTransferApprove(id: string, approved_qty?: number, reason = ""): Promise<TransferRecord> {
+  return fetchJson(`/api/transfers/${encodeURIComponent(id)}/approve`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ approved_qty: approved_qty ?? null, reason }) });
+}
+export function postTransferReject(id: string, reason = ""): Promise<TransferRecord> {
+  return fetchJson(`/api/transfers/${encodeURIComponent(id)}/reject`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reason }) });
+}
+export function postTransferCancel(id: string, reason = ""): Promise<TransferRecord> {
+  return fetchJson(`/api/transfers/${encodeURIComponent(id)}/cancel`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reason }) });
+}
+export function postTransferDispatch(id: string, reason = ""): Promise<TransferRecord> {
+  return fetchJson(`/api/transfers/${encodeURIComponent(id)}/dispatch`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reason }) });
+}
+export function postTransferReceive(id: string, receipts: { source_batch_id: number; received_qty: number }[], note = ""): Promise<TransferRecord> {
+  return fetchJson(`/api/transfers/${encodeURIComponent(id)}/receive`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ receipts, note }) });
 }
 
 export function askAssistant(question: string): Promise<AssistantResponse> {

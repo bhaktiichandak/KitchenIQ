@@ -466,6 +466,30 @@ export default function TownDashboardPage({
       </section>
 
       {/* 3. Priority Alerts Across All Outlets */}
+      {(data.open_transfer_requests_count !== undefined || data.in_transit_transfers_count !== undefined) && (
+        <section className="bg-white rounded-xl border border-slate-200 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 shadow-2xs">
+          <div className="space-y-1">
+            <h2 className="text-sm font-bold text-slate-900">Outlet Transfers</h2>
+            <p className="text-xs text-slate-600">
+              <strong>{data.open_transfer_requests_count ?? 0}</strong> open request(s) ·{" "}
+              <strong>{data.in_transit_transfers_count ?? 0}</strong> in transit across town.
+            </p>
+            {(data.open_transfers ?? []).length > 0 && (
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {(data.open_transfers ?? []).slice(0, 4).map((tr) => (
+                  <span key={tr.transfer_id} className="px-2 py-0.5 rounded-full text-[11px] bg-slate-100 border border-slate-200 text-slate-700">
+                    {tr.from_outlet_id} → {tr.to_outlet_id}: {tr.qty} {tr.unit} {tr.ingredient_name} ({tr.status.replace("_", " ")})
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+          <Button size="sm" variant="secondary" onClick={() => onOpenOutletScreen("OUT01", "transfers")}>
+            Open Transfers →
+          </Button>
+        </section>
+      )}
+
       <section className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-2xs">
         <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between gap-2">
           <div>

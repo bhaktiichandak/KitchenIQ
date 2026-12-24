@@ -78,7 +78,18 @@ Older historical backtest replay (`2025-12-01`–`2025-12-28`), policy evaluatio
 - **Owner-triggered DEMO town seed (`src/town/seed_town_demo.py`):** Seeds distinct synthetic DEMO stock profiles across `OUT01–OUT05` only when explicitly triggered by the owner (`POST /api/town/seed-demo` with confirmation modal, or CLI `.\venv\Scripts\python.exe -m src.town.seed_town_demo --confirm`). Always backs up `ledger_v1.sqlite` first (`.bak.<timestamp>`) and refuses (`HTTP 409`) to overwrite any real/non-demo stock rows.
   > **Display-only disclaimer:** The hand-made demo imbalances across outlets are **for display only**. They are **NOT evidence that stock sharing reduces waste**; that will be measured separately on real operational data.
 
-### 1.7 Login, Roles & Account CLI (`src/auth/`)
+### 1.7 Outlet Stock Sharing / Transfers (`src/transfers/`, `frontend/src/pages/TransfersPage.tsx`)
+- **Batch-level suggestions (`GET /api/transfers/suggestions`):** Matches shortages and near-expiry batches (`0–3d`) using `policy_parameters.csv` (`min_donor_cover_days_after_transfer = 2.5d`, `max_transfer_share_of_surplus = 0.60`, `expiry_buffer_days = 2d`). Original `expiry_date` and `batch_code` travel with every batch; batches expiring before arrival buffer or before the receiver's P50 forecast can consume them are **rejected** with explicit reasons. Never creates duplicate suggestions when `(to_outlet_id, ingredient_id)` already has an open or in-transit transfer.
+- **Cold-chain & synthetic assumptions:** Chilled/frozen items display **`requires cold chain`** and are blocked on routes where `cold_chain_allowed = 0` (`HTTP 400`). Transport cost (`₹250` fixed + per-unit) and lead time (`0–1` days) from `transfer_costs.csv` are explicitly labelled **synthetic assumptions**.
+- **Strict human-controlled workflow:** `requested → approved (donor) → in_transit (donor ships; stock leaves donor HERE) → received (receiver confirms, partial allowed; usable stock enters receiver HERE)` or `rejected` / `cancelled`. `owner` can act for any outlet; `network_manager` is strictly **read-only** (`HTTP 403` on every write). Edge cases handled & tested: stock changed after approval (`409`), qty above remaining (`400`/`409`), double approval/dispatch/receipt (`409`), partial receipt recorded as `transfer_loss`, and **expired on arrival** excluded from usable stock (logged as `waste`).
+- **Safe `ledger_v1.sqlite` migration:** Extending `stock_ledger_events` with `transfer_out`, `transfer_in`, and `transfer_loss` backs up the DB first (`*.sqlite.bak.<timestamp>`, gitignored) and preserves every existing row and `event_type` unchanged.
+- **3-Layout Benefit Simulation (`src/transfers/evaluate.py`, synthetic data & hand-made imbalances):** Identical 7-day P50 demand and identical opening stock for Run A (no transfers) vs Run B (policy-compliant transfers):
+  - **`primary_demo`:** `7` transfers · Waste `₹27,957.14 → ₹27,957.14` · Stock-outs `₹527,353.71 → ₹451,397.12` · Transport `₹2,808.44` · Net **`₹73,148.15`** *(cost does not outweigh savings)*
+  - **`alt_demo`:** `5` transfers · Waste `₹5,515.77 → ₹5,515.77` · Stock-outs `₹424,350.99 → ₹401,555.33` · Transport `₹1,953.46` · Net **`₹20,842.20`** *(cost does not outweigh savings)*
+  - **`balanced_no_imbalance`:** `0` transfers · Waste `₹0.00 → ₹0.00` · Stock-outs `₹186,559.75 → ₹186,559.75` · Transport `₹0.00` · Net **`₹0.00`**
+  - *Note:* In both imbalanced demo layouts, **all** simulated savings came from preventing stock-outs (`₹0` waste saved, because short-life near-expiry batches missed `expiry_buffer_days = 2`). These numbers are synthetic PoC simulations, **not** real-world validated ROI.
+
+### 1.8 Login, Roles & Account CLI (`src/auth/`)
 - **Four roles:**
   - **`owner`:** Full access across all 5 outlets (`OUT01–OUT05`), Town Dashboard, demo seeding, Dec 2025 Replay overview, and historical replay approvals.
   - **`network_manager`:** Read-only Town Dashboard and cross-outlet read-only views across all 5 outlets. Blocked (`HTTP 403`) from every write, approve, reject, order, send, waste, bill, upload, and seed endpoint. Existing `auth_v1.sqlite` databases are safely migrated (timestamped `.bak` copy created first; all users and password hashes preserved unchanged).
@@ -143,6 +154,11 @@ Older historical backtest replay (`2025-12-01`–`2025-12-28`), policy evaluatio
 
 #### Today — `Sold so far today` vs Full-Day Forecast (Real QR Orders + Assumed Pace)
 ![Today Sold so far progress card](docs/screenshots/18_today_sold_so_far.png)
+
+#### Outlet Stock Sharing — Suggestions, Workflow & 3-Layout Benefit Check
+![Transfers suggestions and cold-chain badges](docs/screenshots/23_transfers_suggestions.png)
+
+![Transfers 3-layout benefit simulation](docs/screenshots/24_transfers_benefit.png)
 
 #### Main (Town) Dashboard — Owner / `network_manager` (Desktop & Mobile)
 ![Town Dashboard desktop](docs/screenshots/21_town_dashboard_desktop.png)
