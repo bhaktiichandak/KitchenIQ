@@ -108,7 +108,10 @@ Older historical backtest replay (`2025-12-01`–`2025-12-28`), policy evaluatio
 > - **Frozen artifacts untouched:** `models/optimized/*`, `data/raw/*`, and `data/processed/*` were never modified; new versioned models live under `models/registry/` and study outputs under `reports/ml_lifecycle/`.
 
 - **Shock-Year Study (real `2024–2025` copy: 13m normal `2024-01..2025-01`, shock `2025-02..2025-05`, recovery `2025-06..2025-08`, post-normal 4m `2025-09..2025-12`):**
-  - Causal online detector uses **only past errors (`< d`)**: detected `-40%` and `-60%` shocks in **`4` days** (`2025-02-05`); `-20%` stayed below trigger threshold (`no detection`). *(Pre-shock false-positive rate was not measured because `no_handling` predictions started on `2025-02-01`.)*
+  - Causal online detector uses **only past errors (`< d`)**: detected `-40%` and `-60%` shocks in **`4` days** (`2025-02-05`); `-20%` stayed below trigger threshold (`no detection`).
+  - **False positive rate ([detector_fpr.json](reports/ml_lifecycle/detector_fpr.json), unchanged thresholds: `7d` window, `bias < -18%`, `WAPE > 32%`, `2d` confirm):**
+    - Normal pre-shock (`2024-10-04..2025-01-31`, `120` days): **`0.0` alarms / 100 days** (`0` alarm days, `0` episodes).
+    - No-shock control (`2025-02-01..2025-05-31`, `120` days): **`0.0` alarms / 100 days** (`0` alarm days, `0` episodes).
   - **`-40%` gradual recovery (WAPE % / P10–P90 coverage %):**
     - `no_handling`: shock `22.93%` (`83.37%`) · recovery `20.07%` (`79.34%`) · post-normal `19.87%` (`82.41%`)
     - `disruption_flag_oracle`: shock `22.93%` · recovery `19.95%` · post-normal `19.72%`

@@ -184,3 +184,19 @@ def test_frozen_files_untouched_and_lifecycle_api_rbac(tmp_path: Path) -> None:
     assert mgr.get("/api/lifecycle/status").status_code == 403
     assert net_mgr.get("/api/lifecycle/status").status_code == 200
     assert owner.get("/api/lifecycle/status").status_code == 200
+
+
+def test_detector_fpr_alarm_counting() -> None:
+    from src.lifecycle.detector_fpr import _summarize_alarms
+
+    # 10 days with 2 distinct alarm episodes (days 2-3 and day 7) -> 3 alarm days, 2 episodes
+    flags = {
+        f"2025-02-{i:02d}": (1.0 if i in (2, 3, 7) else 0.0)
+        for i in range(1, 11)
+    }
+    res = _summarize_alarms(flags, "2025-02-01", "2025-02-10")
+    assert res["total_days"] == 10
+    assert res["alarm_days"] == 3
+    assert res["alarm_episodes"] == 2
+    assert res["alarm_days_per_100_days"] == pytest.approx(30.0)
+    assert res["alarm_episodes_per_100_days"] == pytest.approx(20.0)

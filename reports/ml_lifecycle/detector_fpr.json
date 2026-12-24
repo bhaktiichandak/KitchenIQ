@@ -1,0 +1,33 @@
+{
+  "detector_thresholds": {
+    "window_days": 7,
+    "bias_drop_pct": -18.0,
+    "wape_trigger_pct": 32.0,
+    "confirm_days": 2
+  },
+  "normal_pre_shock": {
+    "start_date": "2024-10-04",
+    "end_date": "2025-01-31",
+    "total_days": 120,
+    "alarm_days": 0,
+    "alarm_episodes": 0,
+    "alarm_days_per_100_days": 0.0,
+    "alarm_episodes_per_100_days": 0.0,
+    "false_positive_rate_pct": 0.0,
+    "first_alarm_date": null,
+    "sample_alarm_dates": []
+  },
+  "no_shock_control": {
+    "start_date": "2025-02-01",
+    "end_date": "2025-05-31",
+    "total_days": 120,
+    "alarm_days": 0,
+    "alarm_episodes": 0,
+    "alarm_days_per_100_days": 0.0,
+    "alarm_episodes_per_100_days": 0.0,
+    "false_positive_rate_pct": 0.0,
+    "first_alarm_date": null,
+    "sample_alarm_dates": []
+  },
+  "note": "Real unshocked 2024-2025 forecast_features.csv; strictly causal monthly retraining before each month."
+}
