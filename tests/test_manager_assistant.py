@@ -393,3 +393,68 @@ def test_gemini_two_turn_preserves_thought_signature_and_extra_fields(monkeypatc
     assert "Missing thought_signature" in formatted
     assert fake_secret not in formatted
     assert "x-goog-api-key" not in formatted.lower()
+
+
+def test_http_retry_backoff_on_429_and_5xx_and_busy_fallback_message(tmp_path: Path, monkeypatch) -> None:
+    import httpx
+
+    sleeps: list[float] = []
+    monkeypatch.setattr(asst_provider.time, "sleep", lambda s: sleeps.append(s))
+
+    # 1. 429 then 503 then 200 -> succeeds after 2 retries (max 2!)
+    attempts = {"n": 0}
+    req = httpx.Request("POST", "https://example.test/m")
+
+    def _flaky_then_ok(url, headers=None, json=None, timeout=None):
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            return httpx.Response(429, json={"error": {"message": "Rate limit"}}, request=req)
+        if attempts["n"] == 2:
+            return httpx.Response(503, json={"error": {"message": "Unavailable"}}, request=req)
+        return httpx.Response(200, json={"ok": True}, request=req)
+
+    monkeypatch.setattr(asst_provider.httpx, "post", _flaky_then_ok)
+    resp = asst_provider._post_with_retry("https://example.test/m", headers={}, json_body={}, backoff_base_s=1.0)
+    assert resp.status_code == 200
+    assert attempts["n"] == 3
+    assert sleeps == [1.0, 2.0]
+
+    # 2. Always 429 -> stops after max 2 retries (3 total attempts)
+    attempts["n"] = 0
+    sleeps.clear()
+
+    def _always_429(url, headers=None, json=None, timeout=None):
+        attempts["n"] += 1
+        return httpx.Response(429, json={"error": {"message": "Quota exceeded"}}, request=req)
+
+    monkeypatch.setattr(asst_provider.httpx, "post", _always_429)
+    with pytest.raises(httpx.HTTPStatusError) as exc_info:
+        asst_provider._post_with_retry("https://example.test/m", headers={}, json_body={}, backoff_base_s=0.5)
+    assert attempts["n"] == 3
+    assert sleeps == [0.5, 1.0]
+    assert asst_provider.is_retryable_llm_error(exc_info.value) is True
+
+    # 3. Non-retryable 400 -> NO retry (1 attempt only!)
+    attempts["n"] = 0
+    sleeps.clear()
+
+    def _bad_400(url, headers=None, json=None, timeout=None):
+        attempts["n"] += 1
+        return httpx.Response(400, json={"error": {"message": "Bad request"}}, request=req)
+
+    monkeypatch.setattr(asst_provider.httpx, "post", _bad_400)
+    with pytest.raises(httpx.HTTPStatusError):
+        asst_provider._post_with_retry("https://example.test/m", headers={}, json_body={}, backoff_base_s=0.5)
+    assert attempts["n"] == 1
+    assert sleeps == []
+
+    # 4. Runner shows clear user-facing "AI is busy, showing a verified summary." on exhausted 429
+    app, _, _, _, _ = _make_clients(tmp_path)
+    owner_user = AuthUser(user_id=1, username="own", display_name="Owner", role="owner", outlets=["OUT01"], is_active=True)
+
+    def _raise_429(**kwargs):
+        raise httpx.HTTPStatusError("429 Too Many Requests", request=req, response=httpx.Response(429, json={"error": {"message": "Quota"}}, request=req))
+
+    res = app.state.mgr_assistant.ask(message="What is today's forecast?", user=owner_user, outlet_id="OUT01", llm_caller=_raise_429)
+    assert res["fallback_used"] is True
+    assert "AI is busy, showing a verified summary" in (res["fallback_reason"] or "")

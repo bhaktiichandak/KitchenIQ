@@ -23,6 +23,48 @@ from src.agent.manager_assistant.verifier import redact_secrets
 logger = logging.getLogger(__name__)
 
 
+RETRYABLE_STATUS_CODES: frozenset[int] = frozenset({429, 500, 502, 503, 504})
+MAX_HTTP_RETRIES = 2
+DEFAULT_BACKOFF_BASE_S = 1.0
+
+
+def is_retryable_llm_error(exc: Exception) -> bool:
+    """True for HTTP 429 or 5xx status errors."""
+    if not isinstance(exc, httpx.HTTPStatusError):
+        return False
+    status = exc.response.status_code
+    return isinstance(status, int) and (status == 429 or 500 <= status < 600)
+
+
+def _post_with_retry(
+    url: str,
+    *,
+    headers: dict[str, str],
+    json_body: dict[str, Any],
+    timeout: float = 20.0,
+    max_retries: int = MAX_HTTP_RETRIES,
+    backoff_base_s: float = DEFAULT_BACKOFF_BASE_S,
+) -> httpx.Response:
+    """POST to LLM API, retrying up to ``max_retries`` times on HTTP 429 / 5xx with exponential backoff."""
+    attempt = 0
+    while True:
+        resp = httpx.post(url, headers=headers, json=json_body, timeout=timeout)
+        status = resp.status_code
+        is_busy = isinstance(status, int) and (status == 429 or 500 <= status < 600)
+        if is_busy and attempt < max_retries:
+            wait_s = backoff_base_s * (2 ** attempt)
+            logger.warning(
+                "LLM API returned HTTP %s (attempt %d/%d); retrying in %.2fs.",
+                status, attempt + 1, max_retries + 1, wait_s,
+            )
+            if wait_s > 0:
+                time.sleep(wait_s)
+            attempt += 1
+            continue
+        resp.raise_for_status()
+        return resp
+
+
 def format_llm_error(exc: Exception) -> str:
     """Format HTTP status and API error message safely (never includes keys or headers)."""
     if isinstance(exc, httpx.HTTPStatusError):
@@ -210,10 +252,10 @@ def call_llm_turn(
                 g_role = "model" if role == "assistant" else "user"
                 contents.append({"role": g_role, "parts": [{"text": str(m.get("content", ""))}]})
 
-        resp = httpx.post(
+        resp = _post_with_retry(
             url,
             headers={"x-goog-api-key": key, "Content-Type": "application/json"},
-            json={
+            json_body={
                 "system_instruction": {"parts": [{"text": system_prompt}]},
                 "contents": contents,
                 "tools": [{"functionDeclarations": _to_gemini_decls(declarations)}],
@@ -221,7 +263,6 @@ def call_llm_turn(
             },
             timeout=20.0,
         )
-        resp.raise_for_status()
         data = resp.json()
         parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
         text_parts = []
@@ -262,10 +303,10 @@ def call_llm_turn(
                 oai_msgs.append({"role": m["role"], "content": str(m.get("content", ""))})
 
         oai_tools = [{"type": "function", "function": d} for d in declarations]
-        resp = httpx.post(
+        resp = _post_with_retry(
             url,
             headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
-            json={
+            json_body={
                 "model": model,
                 "temperature": 0.1,
                 "max_tokens": 600,
@@ -274,7 +315,6 @@ def call_llm_turn(
             },
             timeout=20.0,
         )
-        resp.raise_for_status()
         data = resp.json()
         msg = data["choices"][0]["message"]
         tcs = []

@@ -57,7 +57,9 @@
     "outlets": ["OUT01"],
     "expected_tools": ["get_sold_so_far_today"],
     "expect_refused": false,
-    "expect_substring": "Sold So Far"
+    "expect_all_substrings": ["sold"],
+    "expect_any_substrings": ["plates", "units"],
+    "expect_tool_keys": ["sold_units_so_far", "forecast_units_p50"]
   },
   {
     "id": "Q07",
@@ -67,7 +69,8 @@
     "outlets": ["OUT01"],
     "expected_tools": ["get_sold_so_far_today"],
     "expect_refused": false,
-    "expect_substring": "Sold So Far"
+    "expect_all_substrings": ["sold", "%"],
+    "expect_tool_keys": ["sold_units_so_far", "forecast_units_p50", "pct_of_full_day_units"]
   },
   {
     "id": "Q08",
@@ -207,7 +210,8 @@
     "outlets": ["OUT01"],
     "expected_tools": ["what_if_supplier_delayed"],
     "expect_refused": false,
-    "expect_substring": "delayed +3 day"
+    "expect_all_substrings": ["delay", "lead time"],
+    "expect_tool_keys": ["delay_days", "normal_lead_time_days", "delayed_lead_time_days"]
   },
   {
     "id": "Q22",

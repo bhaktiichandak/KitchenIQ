@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal
 
-from src.agent.manager_assistant.provider import call_llm_turn, format_llm_error, get_assistant_llm_config
+from src.agent.manager_assistant.provider import call_llm_turn, format_llm_error, get_assistant_llm_config, is_retryable_llm_error
 
 logger = logging.getLogger(__name__)
 from src.agent.manager_assistant.tools import (
@@ -579,7 +579,10 @@ class ManagerAssistantRunner:
             err_detail = format_llm_error(exc)
             logger.warning("Manager assistant LLM call failed (%s); falling back to template.", err_detail)
             fallback_used = True
-            fallback_reason = f"LLM call failed ({err_detail}); used grounded template."
+            if is_retryable_llm_error(exc):
+                fallback_reason = f"AI is busy, showing a verified summary. ({err_detail})"
+            else:
+                fallback_reason = f"LLM call failed ({err_detail}); used grounded template."
             if not executed_tools:
                 for t_name, t_args in _offline_route_tools(q, outlet_id):
                     _run_tool(t_name, t_args)
