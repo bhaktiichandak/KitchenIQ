@@ -88,6 +88,17 @@ Older historical backtest replay (`2025-12-01`–`2025-12-28`), policy evaluatio
   - **`alt_demo`:** `5` transfers · Waste `₹5,515.77 → ₹5,515.77` · Stock-outs `₹424,350.99 → ₹401,555.33` · Transport `₹1,953.46` · Net **`₹20,842.20`** *(cost does not outweigh savings)*
   - **`balanced_no_imbalance`:** `0` transfers · Waste `₹0.00 → ₹0.00` · Stock-outs `₹186,559.75 → ₹186,559.75` · Transport `₹0.00` · Net **`₹0.00`**
   - *Note:* In both imbalanced demo layouts, **all** simulated savings came from preventing stock-outs (`₹0` waste saved, because short-life near-expiry batches missed `expiry_buffer_days = 2`). These numbers are synthetic PoC simulations, **not** real-world validated ROI.
+- **Monte Carlo Evaluation — NO Hand-Made Imbalances (`src/transfers/monte_carlo.py`, `GET /api/transfers/monte-carlo`):**
+  - `200` paired draws (`seed=42`, `7`-day horizon, **synthetic proof-of-concept data**). Each outlet starts at its exact frozen **`baseline_sS`** stock from its own forecast; realized demand resamples **`28` joint signed backtest residual vectors** (`actual − p50`, mean bias `+2.229` plates) from `recursive_forecast_backtest.csv`. Same draws & opening stock for Run A (no transfers) vs Run B (policy transfers).
+  - | Metric (`With − Without`) | Mean | Median | P10 | P90 |
+    | :--- | ---: | ---: | ---: | ---: |
+    | Stock-outs avoided (plates) | `49.00` | `45.09` | `15.00` | `89.25` |
+    | **Lost gross margin avoided (MAIN)** | **`₹8,083.17`** | `₹6,560.42` | `₹2,050.01` | `₹15,107.92` |
+    | Lost revenue avoided *(separate)* | `₹9,984.77` | `₹7,931.24` | `₹2,394.29` | `₹18,664.86` |
+    | Waste saved | `₹2.19` | `₹0.00` | `₹0.00` | `₹0.00` |
+    | Transport cost *(synthetic ₹250 fixed +/unit)* | `₹11,901.58` | `₹11,706.40` | `₹9,820.48` | `₹14,277.19` |
+    | **Net benefit (`GM + waste − transport`)** | **`−₹3,816.22`** | `−₹4,600.18` | `−₹9,581.50` | `+₹2,502.99` |
+  - **Honest takeaway:** Average transfers/draw = **`45.72`**; transfers helped in **only `19.5%` of draws** (`net > 0`). **Waste was essentially NOT reduced** (median `₹0.00`, mean `₹2.19`) because fresh `baseline_sS` stock starts with natural shelf life and `expiry_buffer_days = 2d` blocks soon-expiring batches. Without hand-made imbalances or a minimum cost-benefit filter, synthetic transport cost (`₹11,901.58`) **outweighs** gross margin saved (`₹8,083.17`) on average. No parameters were tuned.
 
 ### 1.8 Login, Roles & Account CLI (`src/auth/`)
 - **Four roles:**

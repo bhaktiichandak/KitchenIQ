@@ -1585,6 +1585,43 @@ export function getTransferSuggestions(mode: "synthetic" | "uploaded" = "synthet
 export function getTransfersList(status = "all"): Promise<{ transfers: TransferRecord[] }> {
   return fetchJson(`/api/transfers?status=${encodeURIComponent(status)}`);
 }
+export interface MonteCarloSummary {
+  mean: number;
+  median: number;
+  p10: number;
+  p90: number;
+}
+
+export interface TransferMonteCarloResponse {
+  is_synthetic: boolean;
+  seed: number;
+  n_draws: number;
+  horizon_days: number;
+  as_of_date: string;
+  residual_source: string;
+  residual_vector_count: number;
+  residual_mean_bias_plates: number;
+  opening_stock_policy: string;
+  avg_transfers_per_draw: number;
+  share_of_draws_helped: number;
+  share_of_draws_helped_pct: number;
+  valuation_note: string;
+  waste_explanation: string;
+  metrics: {
+    stockouts_avoided_units: MonteCarloSummary;
+    stockouts_avoided_gross_margin_inr: MonteCarloSummary;
+    stockouts_avoided_revenue_inr: MonteCarloSummary;
+    waste_saved_inr: MonteCarloSummary;
+    transport_cost_inr: MonteCarloSummary;
+    net_benefit_inr: MonteCarloSummary;
+  };
+  disclaimer: string;
+}
+
+export function getTransferMonteCarlo(nDraws = 200, seed = 42): Promise<TransferMonteCarloResponse> {
+  return fetchJson(`/api/transfers/monte-carlo?n_draws=${encodeURIComponent(nDraws)}&seed=${encodeURIComponent(seed)}`);
+}
+
 export function getTransferBenefitSim(): Promise<TransferBenefitResponse> {
   return fetchJson("/api/transfers/benefit-simulation");
 }

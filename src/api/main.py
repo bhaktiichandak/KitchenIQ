@@ -36,6 +36,7 @@ from src.env_loader import load_local_env
 from src.town.overview import build_town_overview
 from src.town.seed_town_demo import seed_town_demo_ledger
 from src.transfers.evaluate import run_benefit_simulations
+from src.transfers.monte_carlo import run_monte_carlo_transfer_eval
 from src.transfers.policy import load_ingredient_meta, load_transfer_routes
 from src.transfers.store import TransferConflictError, TransferStore, TransferValidationError
 from src.transfers.suggestions import generate_transfer_suggestions
@@ -2040,6 +2041,14 @@ def create_app(
         user: AuthUser = Depends(require_roles("owner", "network_manager")),
     ) -> dict[str, Any]:
         return run_benefit_simulations()
+
+    @app.get("/api/transfers/monte-carlo")
+    def get_transfer_monte_carlo(
+        n_draws: int = Query(default=200, ge=10, le=500),
+        seed: int = Query(default=42),
+        user: AuthUser = Depends(require_roles("owner", "network_manager")),
+    ) -> dict[str, Any]:
+        return run_monte_carlo_transfer_eval(n_draws=n_draws, seed=seed)
 
     @app.get("/api/transfers")
     def get_transfers(

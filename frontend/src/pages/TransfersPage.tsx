@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import {
   type TransferBenefitResponse,
+  type TransferMonteCarloResponse,
   type TransferRecord,
   type TransferSuggestionRow,
   type TransferSuggestionsResponse,
@@ -9,6 +10,7 @@ import {
   type UserRole,
   formatInr,
   getTransferBenefitSim,
+  getTransferMonteCarlo,
   getTransferSuggestions,
   getTransfersList,
   getTransfersMeta,
@@ -59,6 +61,7 @@ export default function TransfersPage({
   const [sugs, setSugs] = useState<TransferSuggestionsResponse | null>(null);
   const [transfers, setTransfers] = useState<TransferRecord[]>([]);
   const [benefit, setBenefit] = useState<TransferBenefitResponse | null>(null);
+  const [mc, setMc] = useState<TransferMonteCarloResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
 
@@ -82,8 +85,12 @@ export default function TransfersPage({
       setSugs(sRes);
       setTransfers(tRes.transfers);
       if (canSeeBenefit) {
-        const bRes = await getTransferBenefitSim();
+        const [bRes, mcRes] = await Promise.all([
+          getTransferBenefitSim(),
+          getTransferMonteCarlo(200, 42),
+        ]);
         setBenefit(bRes);
+        setMc(mcRes);
       }
     } catch (e) {
       showToast(e instanceof Error ? e.message : "Failed to load transfers.", "error");
@@ -494,6 +501,90 @@ export default function TransfersPage({
           <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950">
             <strong>Synthetic Measurement Notice:</strong> {benefit.disclaimer}
           </div>
+
+          {mc && (
+            <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3 shadow-2xs">
+              <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900">
+                    Monte Carlo Evaluation (No Hand-Made Imbalances · {mc.n_draws} draws · seed {mc.seed})
+                  </h2>
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    {mc.opening_stock_policy}. Avg transfers/draw: <strong>{mc.avg_transfers_per_draw}</strong> · Draws where transfers helped:{" "}
+                    <strong>{mc.share_of_draws_helped_pct}%</strong>.
+                  </p>
+                </div>
+                <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800 shrink-0">
+                  Synthetic
+                </span>
+              </div>
+
+              <div className="text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+                <strong>Waste result:</strong> {mc.waste_explanation}
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead className="bg-slate-50 text-slate-600 text-left border-b border-slate-200">
+                    <tr>
+                      <th className="px-3 py-2 font-semibold">Metric (With − Without)</th>
+                      <th className="px-3 py-2 font-semibold text-right">Mean</th>
+                      <th className="px-3 py-2 font-semibold text-right">Median</th>
+                      <th className="px-3 py-2 font-semibold text-right">P10</th>
+                      <th className="px-3 py-2 font-semibold text-right">P90</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 tabular-nums">
+                    <tr>
+                      <td className="px-3 py-2 font-medium text-slate-900">Stock-outs avoided (plates)</td>
+                      <td className="px-3 py-2 text-right">{mc.metrics.stockouts_avoided_units.mean.toFixed(1)}</td>
+                      <td className="px-3 py-2 text-right">{mc.metrics.stockouts_avoided_units.median.toFixed(1)}</td>
+                      <td className="px-3 py-2 text-right">{mc.metrics.stockouts_avoided_units.p10.toFixed(1)}</td>
+                      <td className="px-3 py-2 text-right">{mc.metrics.stockouts_avoided_units.p90.toFixed(1)}</td>
+                    </tr>
+                    <tr className="bg-indigo-50/40">
+                      <td className="px-3 py-2 font-semibold text-indigo-950">Lost gross margin avoided (MAIN)</td>
+                      <td className="px-3 py-2 text-right font-semibold">{formatInr(mc.metrics.stockouts_avoided_gross_margin_inr.mean)}</td>
+                      <td className="px-3 py-2 text-right">{formatInr(mc.metrics.stockouts_avoided_gross_margin_inr.median)}</td>
+                      <td className="px-3 py-2 text-right">{formatInr(mc.metrics.stockouts_avoided_gross_margin_inr.p10)}</td>
+                      <td className="px-3 py-2 text-right">{formatInr(mc.metrics.stockouts_avoided_gross_margin_inr.p90)}</td>
+                    </tr>
+                    <tr>
+                      <td className="px-3 py-2 text-slate-700">Lost revenue avoided (separate)</td>
+                      <td className="px-3 py-2 text-right">{formatInr(mc.metrics.stockouts_avoided_revenue_inr.mean)}</td>
+                      <td className="px-3 py-2 text-right">{formatInr(mc.metrics.stockouts_avoided_revenue_inr.median)}</td>
+                      <td className="px-3 py-2 text-right">{formatInr(mc.metrics.stockouts_avoided_revenue_inr.p10)}</td>
+                      <td className="px-3 py-2 text-right">{formatInr(mc.metrics.stockouts_avoided_revenue_inr.p90)}</td>
+                    </tr>
+                    <tr>
+                      <td className="px-3 py-2 text-slate-700">Waste saved</td>
+                      <td className="px-3 py-2 text-right">{formatInr(mc.metrics.waste_saved_inr.mean)}</td>
+                      <td className="px-3 py-2 text-right">{formatInr(mc.metrics.waste_saved_inr.median)}</td>
+                      <td className="px-3 py-2 text-right">{formatInr(mc.metrics.waste_saved_inr.p10)}</td>
+                      <td className="px-3 py-2 text-right">{formatInr(mc.metrics.waste_saved_inr.p90)}</td>
+                    </tr>
+                    <tr>
+                      <td className="px-3 py-2 text-slate-700">Transport cost (synthetic)</td>
+                      <td className="px-3 py-2 text-right">{formatInr(mc.metrics.transport_cost_inr.mean)}</td>
+                      <td className="px-3 py-2 text-right">{formatInr(mc.metrics.transport_cost_inr.median)}</td>
+                      <td className="px-3 py-2 text-right">{formatInr(mc.metrics.transport_cost_inr.p10)}</td>
+                      <td className="px-3 py-2 text-right">{formatInr(mc.metrics.transport_cost_inr.p90)}</td>
+                    </tr>
+                    <tr className="bg-slate-50 font-semibold">
+                      <td className="px-3 py-2 text-slate-900">Net benefit (GM + waste − transport)</td>
+                      <td className="px-3 py-2 text-right">{formatInr(mc.metrics.net_benefit_inr.mean)}</td>
+                      <td className="px-3 py-2 text-right">{formatInr(mc.metrics.net_benefit_inr.median)}</td>
+                      <td className="px-3 py-2 text-right">{formatInr(mc.metrics.net_benefit_inr.p10)}</td>
+                      <td className="px-3 py-2 text-right">{formatInr(mc.metrics.net_benefit_inr.p90)}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <div className="text-[10px] text-slate-500">
+                Source: {mc.residual_source} ({mc.residual_vector_count} joint residual vectors; mean bias {mc.residual_mean_bias_plates} plates). {mc.valuation_note}
+              </div>
+            </div>
+          )}
 
           {benefit.layouts.map((lay) => {
             const chartData = [
