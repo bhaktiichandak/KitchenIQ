@@ -12,10 +12,13 @@ import {
 import {
   type IntradayAnomalyLogRow,
   type IntradayDetectorEvalResponse,
+  type IntradayNoonEvalResponse,
   type IntradayReplanResponse,
+  type NoonScenarioCard,
   type UserRole,
   getIntradayAnomalies,
   getIntradayDetectorEval,
+  getIntradayNoonEval,
   getIntradayReplan,
   postIntradayAnomalyReason,
   postIntradayDemoClear,
@@ -40,6 +43,122 @@ const REASON_OPTIONS: ("event" | "weather" | "promo" | "other")[] = [
   "other",
 ];
 
+function ScenarioColumnCard({
+  card,
+  sameDayNote,
+}: {
+  card: NoonScenarioCard;
+  sameDayNote: string;
+}) {
+  const isAssumption = card.is_assumption;
+  return (
+    <div
+      data-testid={isAssumption ? "scenario-pace-continues" : "scenario-back-to-normal"}
+      className="bg-white rounded-xl border border-slate-200 p-4 flex flex-col gap-3 min-w-0"
+    >
+      <div className="flex items-start justify-between gap-2 flex-wrap">
+        <div className="min-w-0">
+          <h3 className="text-sm font-bold text-slate-900">{card.label}</h3>
+          {card.assumption_note && (
+            <p className="text-[11px] text-amber-800 mt-0.5">{card.assumption_note}</p>
+          )}
+        </div>
+        <Badge tone={isAssumption ? "warning" : "info"}>{card.badge}</Badge>
+      </div>
+
+      <div className="grid grid-cols-2 gap-2.5 tabular-nums">
+        <div className="rounded-lg bg-slate-50 border border-slate-200 p-2.5">
+          <div className="text-[11px] text-slate-500">Remaining units</div>
+          <div className="text-base font-bold text-slate-900">{card.remaining_units}</div>
+          <div className="text-[10px] text-slate-500">
+            80% band: {card.remaining_band_low}–{card.remaining_band_high}
+          </div>
+        </div>
+        <div className="rounded-lg bg-slate-50 border border-slate-200 p-2.5">
+          <div className="text-[11px] text-slate-500">Projected day total</div>
+          <div className="text-base font-bold text-slate-900">{card.day_total_p50}</div>
+          <div className="text-[10px] text-slate-500">
+            Pace mult.: <strong>×{card.multiplier.toFixed(2)}</strong>
+          </div>
+        </div>
+      </div>
+
+      <div className="space-y-1.5">
+        <div className="text-[11px] font-semibold text-slate-700">Remaining prep (top dishes)</div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 text-left">
+              <tr>
+                <th className="px-2 py-1">Dish</th>
+                <th className="px-2 py-1 text-right">Plates</th>
+                {isAssumption && <th className="px-2 py-1 text-right">Δ</th>}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 tabular-nums">
+              {card.prep_rows.slice(0, 5).map((r) => (
+                <tr key={r.menu_item_id}>
+                  <td className="px-2 py-1 font-medium text-slate-900 truncate max-w-[160px]">{r.menu_item_name}</td>
+                  <td className="px-2 py-1 text-right text-slate-800 font-semibold">{r.remaining_plates}</td>
+                  {isAssumption && (
+                    <td
+                      className={`px-2 py-1 text-right font-semibold ${
+                        (r.delta_vs_morning ?? 0) > 0
+                          ? "text-emerald-700"
+                          : (r.delta_vs_morning ?? 0) < 0
+                            ? "text-amber-700"
+                            : "text-slate-400"
+                      }`}
+                    >
+                      {(r.delta_vs_morning ?? 0) > 0 ? "+" : ""}
+                      {r.delta_vs_morning ?? 0}
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div className="space-y-1.5 mt-auto">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-semibold text-slate-700">
+            Projected run-outs ({card.shortages_count})
+          </span>
+        </div>
+        {card.shortages.length === 0 ? (
+          <div className="rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-2 text-[11px] text-emerald-900">
+            No ingredient shortages projected under this scenario (if stock is loaded).
+          </div>
+        ) : (
+          <div className="space-y-1.5">
+            {card.shortages.slice(0, 4).map((s) => (
+              <div
+                key={s.ingredient_id}
+                className="rounded-lg border border-red-200 bg-red-50/50 px-2.5 py-2 text-[11px] space-y-0.5"
+              >
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="font-semibold text-red-900">
+                    {s.ingredient_name} (−{s.shortfall_qty} {s.unit})
+                  </span>
+                  <span className="text-red-700 font-medium tabular-nums">
+                    {s.estimated_runout_hour ? `Est. out ${s.estimated_runout_hour}` : "Short now"}
+                  </span>
+                </div>
+                {!s.can_arrive_today && (
+                  <div className="text-[10px] text-amber-900 leading-snug">
+                    Supplier {s.primary_supplier_id} ({s.lead_time_days}d): {s.same_day_note ?? sameDayNote}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function IntradayReplanPanel({
   outletId,
   mode,
@@ -53,6 +172,8 @@ export default function IntradayReplanPanel({
   const [data, setData] = useState<IntradayReplanResponse | null>(null);
   const [anomalies, setAnomalies] = useState<IntradayAnomalyLogRow[]>([]);
   const [detEval, setDetEval] = useState<IntradayDetectorEvalResponse | null>(null);
+  const [noonEval, setNoonEval] = useState<IntradayNoonEvalResponse | null>(null);
+  const [showCostlyOverride, setShowCostlyOverride] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
 
@@ -62,14 +183,16 @@ export default function IntradayReplanPanel({
   const load = useCallback(async (src: "real" | "demo") => {
     setLoading(true);
     try {
-      const [rep, anom, ev] = await Promise.all([
+      const [rep, anom, ev, ne] = await Promise.all([
         getIntradayReplan(outletId, mode, src),
         getIntradayAnomalies(outletId),
         getIntradayDetectorEval().catch(() => ({ available: false })),
+        getIntradayNoonEval().catch(() => ({ available: false })),
       ]);
       setData(rep);
       setAnomalies(anom.anomalies);
       setDetEval(ev);
+      setNoonEval(ne);
     } catch (e) {
       showToast(e instanceof Error ? e.message : "Failed to load intraday replan.", "error");
     } finally {
@@ -81,17 +204,18 @@ export default function IntradayReplanPanel({
     void load(source);
   }, [load, source]);
 
-  async function handleSeedDemo(scenario: "busy_day" | "slow_day") {
+  async function handleSeedDemo(scenario: "busy_day" | "slow_day", throughHour = 15) {
     setBusy(true);
     try {
       const res = await postIntradayDemoSeed({
         outlet_id: outletId,
         scenario,
-        through_hour: 15,
+        through_hour: throughHour,
         mode,
         confirm: true,
       });
-      showToast(`Seeded DEMO ${scenario.replace("_", " ")} (${res.total_units} plates across isolated demo table).`, "success");
+      const label = throughHour === 13 ? `${scenario.replace("_", " ")} (noon 14:00)` : scenario.replace("_", " ");
+      showToast(`Seeded DEMO ${label} (${res.total_units} plates across isolated demo table).`, "success");
       setSource("demo");
       await load("demo");
     } catch (e) {
@@ -130,6 +254,8 @@ export default function IntradayReplanPanel({
   }
 
   const mvr = data?.morning_vs_revised;
+  const ns = data?.noon_scenarios;
+  const costlyVisible = Boolean(ns?.costly_actions_unlocked_by_hard_alert || showCostlyOverride);
   const chartData = (data?.hourly ?? []).map((pt) => ({
     label: pt.label,
     Actual: pt.completed ? pt.cum_actual_units : null,
@@ -141,16 +267,17 @@ export default function IntradayReplanPanel({
   }));
 
   return (
-    <div className="space-y-4 pb-16 lg:pb-6">
+    <div className="space-y-4 pb-16 lg:pb-6 overflow-x-hidden">
       {/* Honesty / Scope Banner */}
       <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950 space-y-1">
         <div className="font-semibold">
-          Phase 1 — Intraday Replan (Read-Only Proposals · Model Unchanged)
+          Phase 1b — Scenario-Based Noon View &amp; Hard Alert (Read-Only · Model Unchanged)
         </div>
         <p>
-          <strong>Nowcast accuracy cannot be validated until real hourly data exists; the demo only shows behaviour.</strong>{" "}
-          The detector's noise model is the simulation's own, so false-alarm and delay figures are best-case. No real QR orders have been tested.{" "}
-          Staffing and kitchen capacity are not modelled. Never claims a cause for demand changes. Every order, offer, or transfer requires manager approval.
+          <strong>Detection and correction are limited within one day.</strong>{" "}
+          Results are on synthetic data and are best-case. No cause is claimed for demand changes.{" "}
+          <strong>No real QR orders have been tested.</strong>{" "}
+          Staffing and kitchen capacity are not modelled. Every order, offer, or transfer requires explicit manager approval.
         </p>
       </div>
 
@@ -189,10 +316,13 @@ export default function IntradayReplanPanel({
 
         {canManage && (
           <div className="flex flex-wrap gap-1.5">
-            <Button size="sm" variant="secondary" disabled={busy} onClick={() => void handleSeedDemo("busy_day")}>
+            <Button size="sm" variant="secondary" disabled={busy} onClick={() => void handleSeedDemo("busy_day", 13)}>
+              Seed Noon Busy (14:00)
+            </Button>
+            <Button size="sm" variant="secondary" disabled={busy} onClick={() => void handleSeedDemo("busy_day", 15)}>
               Seed Busy Day
             </Button>
-            <Button size="sm" variant="secondary" disabled={busy} onClick={() => void handleSeedDemo("slow_day")}>
+            <Button size="sm" variant="secondary" disabled={busy} onClick={() => void handleSeedDemo("slow_day", 15)}>
               Seed Slow Day
             </Button>
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => void handleClearDemo()}>
@@ -219,10 +349,10 @@ export default function IntradayReplanPanel({
           {/* KPI Summary Strip */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <div className="bg-white rounded-xl border border-slate-200 p-3.5">
-              <div className="text-[11px] font-medium text-slate-500">Status (Outlet Total)</div>
+              <div className="text-[11px] font-medium text-slate-500">Hard Alert (6h Rule)</div>
               <div className="mt-1 flex items-center gap-1.5 flex-wrap">
                 <span className={`text-sm font-bold ${data.is_outlier ? "text-red-700" : "text-emerald-700"}`}>
-                  {data.is_outlier ? `Outlier (${data.outlier_direction})` : "On Track"}
+                  {data.is_outlier ? `Alert (${data.outlier_direction})` : "Not Triggered"}
                 </span>
                 <Badge tone={data.confidence === "high" ? "success" : data.confidence === "medium" ? "info" : "warning"}>
                   {data.confidence} conf.
@@ -247,34 +377,112 @@ export default function IntradayReplanPanel({
             </div>
 
             <div className="bg-white rounded-xl border border-slate-200 p-3.5">
-              <div className="text-[11px] font-medium text-slate-500">Morning → Revised Day</div>
+              <div className="text-[11px] font-medium text-slate-500">Morning → Hard-Alert Day</div>
               <div className="mt-1 text-lg font-bold text-slate-900 tabular-nums">
                 {data.morning_day_forecast_p50} → <span className="text-indigo-700">{data.revised_day_forecast_p50}</span>
               </div>
               <div className="text-[11px] text-slate-500 tabular-nums">
-                Multiplier: <strong>×{data.applied_multiplier}</strong> (bounds 0.60–1.60)
+                Hard mult.: <strong>×{data.applied_multiplier}</strong> (bounds 0.60–1.60)
               </div>
             </div>
 
             <div className="bg-white rounded-xl border border-slate-200 p-3.5">
-              <div className="text-[11px] font-medium text-slate-500">Remaining Hours Need</div>
-              <div className="mt-1 text-lg font-bold text-slate-900 tabular-nums">
-                {data.morning_remaining_units} → <span className="text-indigo-700">{data.revised_remaining_units}</span>
+              <div className="text-[11px] font-medium text-slate-500">Default View Mode</div>
+              <div className="mt-1 text-sm font-bold text-slate-900">
+                {ns?.display_mode === "corrected_default" ? "Corrected default" : "Two scenarios (equal)"}
               </div>
               <div className="text-[11px] text-slate-500">
-                {mvr?.remaining_hours_count ?? 0} hrs left · {mvr?.shortages_count ?? 0} shortage alert(s)
+                {noonEval?.decision_outcome
+                  ? `${noonEval.decision_outcome.qualifying_candidates_count}/16 passed Seed A`
+                  : "Pre-registered default"}
               </div>
             </div>
           </div>
 
-          {/* Cumulative Chart + Formula */}
+          {/* Phase 1b Equal-Prominence Noon Scenarios */}
+          {ns && (
+            <section className="space-y-3" data-testid="noon-scenarios-section">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900">
+                    Noon View — Two Scenarios (Equal Prominence · No Auto-Changes)
+                  </h2>
+                  <p className="text-[11px] text-slate-600">
+                    Shown whenever ≥ 2 completed hours have orders logged. Neither scenario changes the plan, stock, or orders automatically.
+                  </p>
+                </div>
+                <Badge tone="warning">
+                  {ns.hard_alert_active ? "6h Hard Alert active" : "Soft view · 6h hard alert not fired"}
+                </Badge>
+              </div>
+
+              {!ns.active ? (
+                <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs text-slate-600">
+                  Two-scenario noon view is waiting: <strong>{ns.inactive_reason}</strong> Keeping the morning plan unchanged.
+                </div>
+              ) : (
+                <>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
+                    <ScenarioColumnCard
+                      card={ns.back_to_normal}
+                      sameDayNote={ns.same_day_unmodelled_note}
+                    />
+                    <ScenarioColumnCard
+                      card={ns.pace_continues}
+                      sameDayNote={ns.same_day_unmodelled_note}
+                    />
+                  </div>
+
+                  {/* Same-day supply caveat banner when any shortage cannot arrive today */}
+                  {ns.same_day_supply_infeasible && (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950">
+                      <strong>Same-day supply note:</strong> {ns.same_day_unmodelled_note}
+                    </div>
+                  )}
+
+                  {/* Formula + Low-Regret Suggestions */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="rounded-xl bg-slate-50 border border-slate-200 px-3.5 py-3 text-[11px] text-slate-700 space-y-1">
+                      <div className="font-semibold text-slate-900">Pace Continues Formula (Assumption Only)</div>
+                      <code className="block break-words">{ns.formula}</code>
+                      <div className="text-slate-500">
+                        Opening stock levels in the pre-registered eval (1.05×, 1.15×, 1.30× mean day P50) are simulated assumptions.
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl bg-white border border-slate-200 px-3.5 py-3 text-xs space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-slate-900">Low-Regret Steps (Allowed in Soft View)</span>
+                        <Badge tone="success">Safe to check</Badge>
+                      </div>
+                      {ns.low_regret_suggestions.length === 0 ? (
+                        <div className="text-[11px] text-slate-500">
+                          No low-regret stock checks needed right now.
+                        </div>
+                      ) : (
+                        <ul className="space-y-1.5 text-[11px] text-slate-700">
+                          {ns.low_regret_suggestions.map((lr) => (
+                            <li key={lr.action_type} className="rounded-lg bg-emerald-50/60 border border-emerald-200 px-2.5 py-1.5">
+                              <strong>{lr.title}:</strong> {lr.detail}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  </div>
+                </>
+              )}
+            </section>
+          )}
+
+          {/* Cumulative Chart */}
           <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
               <h2 className="text-sm font-bold text-slate-900">
                 Cumulative Completed Hours — Actual vs Expected &amp; Overdispersed-Poisson Band
               </h2>
               <span className="text-[11px] text-slate-500">
-                Partial hours excluded · Outlier needs {data.config?.consecutive_hours_required ?? 2} consecutive hrs
+                Partial hours excluded · Hard alert needs {data.config?.consecutive_hours_required ?? 6} consecutive hrs
               </span>
             </div>
 
@@ -306,115 +514,100 @@ export default function IntradayReplanPanel({
                 </ComposedChart>
               </ResponsiveContainer>
             </div>
-
-            <div className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-[11px] text-slate-700 space-y-1">
-              <div>
-                <strong>Correction formula (bounded shrinkage, rest-of-day only):</strong>{" "}
-                <code>{data.formula}</code>
-              </div>
-              <div className="text-slate-500">
-                Band combines daily P10–P90 uncertainty + hourly overdispersed Poisson count noise (φ = {data.config?.overdispersion_phi ?? 1.5}).{" "}
-                {data.confidence_reason}
-              </div>
-            </div>
           </div>
 
-          {/* Morning vs Revised Side-by-Side Plan */}
+          {/* Gated Costly Actions (Offer / Emergency Transfer / Urgent Purchase) */}
           {mvr && (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              {/* Prep List */}
-              <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-2.5">
+            <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3" data-testid="costly-actions-section">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                 <div>
-                  <h3 className="text-sm font-bold text-slate-900">Morning vs Revised Prep (Remaining Hours)</h3>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Costly Actions (Offers, Emergency Transfers, Urgent Purchases)
+                  </h3>
                   <p className="text-[11px] text-slate-500">
-                    Per-dish ratios use extra shrinkage toward the outlet multiplier so noisy single dishes don't swing wildly.
+                    Manager approval required in Orders, Stock, or Transfers. Never executed automatically.
                   </p>
                 </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs">
-                    <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 text-left">
-                      <tr>
-                        <th className="px-2 py-1.5">Dish</th>
-                        <th className="px-2 py-1.5 text-right">Morning</th>
-                        <th className="px-2 py-1.5 text-right">Revised</th>
-                        <th className="px-2 py-1.5 text-right">Δ</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 tabular-nums">
-                      {mvr.prep_rows.slice(0, 8).map((r) => (
-                        <tr key={r.menu_item_id}>
-                          <td className="px-2 py-1.5 font-medium text-slate-900">{r.menu_item_name}</td>
-                          <td className="px-2 py-1.5 text-right text-slate-600">{r.morning_remaining_plates}</td>
-                          <td className="px-2 py-1.5 text-right font-semibold text-indigo-700">{r.revised_remaining_plates}</td>
-                          <td className={`px-2 py-1.5 text-right font-semibold ${r.delta_plates > 0 ? "text-emerald-700" : r.delta_plates < 0 ? "text-amber-700" : "text-slate-400"}`}>
-                            {r.delta_plates > 0 ? "+" : ""}{r.delta_plates}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                {!ns?.costly_actions_unlocked_by_hard_alert && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => setShowCostlyOverride((prev) => !prev)}
+                  >
+                    {showCostlyOverride ? "Hide costly options" : `Show costly options (${ns?.costly_actions_count ?? 0}) — manager choice`}
+                  </Button>
+                )}
               </div>
 
-              {/* Proposed Actions (approval required) */}
-              <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
-                <h3 className="text-sm font-bold text-slate-900">Proposed Actions (Manager Approval Required)</h3>
-
-                {mvr.urgent_order_drafts.length === 0 &&
-                  mvr.expiry_offer_suggestions.length === 0 &&
-                  mvr.emergency_transfer_suggestions.length === 0 && (
-                    <div className="text-xs text-slate-500 py-2">
-                      No urgent intraday actions proposed for the remaining hours.
+              {!costlyVisible ? (
+                <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-600">
+                  {ns?.costly_actions_gate_reason ??
+                    "Costly actions are hidden until the 6-hour hard alert fires, unless a manager chooses to review them."}
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {!ns?.costly_actions_unlocked_by_hard_alert && (
+                    <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900">
+                      <strong>Manager choice override:</strong> The 6-hour hard alert has NOT fired yet. Verify physical stock before taking any costly action.
                     </div>
                   )}
 
-                {mvr.urgent_order_drafts.length > 0 && (
-                  <div className="space-y-1.5">
-                    <div className="text-[11px] font-semibold text-slate-700">Ingredients at Risk Today ({mvr.urgent_order_drafts.length})</div>
-                    {mvr.urgent_order_drafts.slice(0, 4).map((s) => (
-                      <div key={s.ingredient_id} className="rounded-lg border border-red-200 bg-red-50/50 px-3 py-2 text-xs">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-semibold text-red-900">
-                            {s.ingredient_name} — short {s.shortfall_qty} {s.unit}
-                          </span>
-                          <span className="text-[11px] text-red-700 font-medium">
-                            {s.estimated_runout_hour ? `Est. out ${s.estimated_runout_hour}` : "Short now"}
-                          </span>
+                  {mvr.urgent_order_drafts.length === 0 &&
+                    mvr.expiry_offer_suggestions.length === 0 &&
+                    mvr.emergency_transfer_suggestions.length === 0 && (
+                      <div className="text-xs text-slate-500 py-1">
+                        No costly intraday actions proposed for the remaining hours.
+                      </div>
+                    )}
+
+                  {mvr.urgent_order_drafts.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-semibold text-slate-700">Ingredients at Risk Today ({mvr.urgent_order_drafts.length})</div>
+                      {mvr.urgent_order_drafts.slice(0, 4).map((s) => (
+                        <div key={s.ingredient_id} className="rounded-lg border border-red-200 bg-red-50/50 px-3 py-2 text-xs">
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <span className="font-semibold text-red-900">
+                              {s.ingredient_name} — short {s.shortfall_qty} {s.unit}
+                            </span>
+                            <span className="text-[11px] text-red-700 font-medium">
+                              {s.estimated_runout_hour ? `Est. out ${s.estimated_runout_hour}` : "Short now"}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-600 mt-0.5">{s.note}</div>
                         </div>
-                        <div className="text-[11px] text-slate-600 mt-0.5">{s.note}</div>
+                      ))}
+                      <div className="flex flex-wrap gap-2">
+                        <Button size="sm" variant="secondary" onClick={() => onNavigate("orders")}>Review in Orders</Button>
+                        <Button size="sm" variant="secondary" onClick={() => onNavigate("transfers")}>Review in Transfers</Button>
                       </div>
-                    ))}
-                    <div className="flex gap-2">
-                      <Button size="sm" variant="secondary" onClick={() => onNavigate("orders")}>Review in Orders</Button>
-                      <Button size="sm" variant="secondary" onClick={() => onNavigate("transfers")}>Review in Transfers</Button>
                     </div>
-                  </div>
-                )}
+                  )}
 
-                {mvr.expiry_offer_suggestions.length > 0 && (
-                  <div className="space-y-1.5">
-                    <div className="text-[11px] font-semibold text-slate-700">Near-Expiry Offer Proposals (Sales Behind)</div>
-                    {mvr.expiry_offer_suggestions.slice(0, 3).map((o) => (
-                      <div key={o.offer_id} className="rounded-lg border border-amber-200 bg-amber-50/60 px-3 py-2 text-xs">
-                        <strong>{o.ingredient_name}</strong> ({o.days_left}d left, {o.leftover_qty}) → {o.dish_name} {o.discount_pct}% off
-                      </div>
-                    ))}
-                    <Button size="sm" variant="secondary" onClick={() => onNavigate("stock")}>Review in Stock</Button>
-                  </div>
-                )}
+                  {mvr.expiry_offer_suggestions.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-semibold text-slate-700">Near-Expiry Offer Proposals (Sales Behind)</div>
+                      {mvr.expiry_offer_suggestions.slice(0, 3).map((o) => (
+                        <div key={o.offer_id} className="rounded-lg border border-amber-200 bg-amber-50/60 px-3 py-2 text-xs">
+                          <strong>{o.ingredient_name}</strong> ({o.days_left}d left, {o.leftover_qty}) → {o.dish_name} {o.discount_pct}% off
+                        </div>
+                      ))}
+                      <Button size="sm" variant="secondary" onClick={() => onNavigate("stock")}>Review in Stock</Button>
+                    </div>
+                  )}
 
-                {mvr.emergency_transfer_suggestions.length > 0 && (
-                  <div className="space-y-1.5">
-                    <div className="text-[11px] font-semibold text-slate-700">Emergency Transfer Candidates</div>
-                    {mvr.emergency_transfer_suggestions.slice(0, 3).map((t) => (
-                      <div key={t.suggestion_id} className="rounded-lg border border-sky-200 bg-sky-50/60 px-3 py-2 text-xs">
-                        <strong>{t.from_outlet_id} → {t.to_outlet_id}</strong>: {t.suggested_qty} {t.unit} {t.ingredient_name} (ETA {t.expected_arrival_date})
-                      </div>
-                    ))}
-                    <Button size="sm" variant="secondary" onClick={() => onNavigate("transfers")}>Open Transfers</Button>
-                  </div>
-                )}
-              </div>
+                  {mvr.emergency_transfer_suggestions.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-semibold text-slate-700">Emergency Transfer Candidates</div>
+                      {mvr.emergency_transfer_suggestions.slice(0, 3).map((t) => (
+                        <div key={t.suggestion_id} className="rounded-lg border border-sky-200 bg-sky-50/60 px-3 py-2 text-xs">
+                          <strong>{t.from_outlet_id} → {t.to_outlet_id}</strong>: {t.suggested_qty} {t.unit} {t.ingredient_name} (ETA {t.expected_arrival_date})
+                        </div>
+                      ))}
+                      <Button size="sm" variant="secondary" onClick={() => onNavigate("transfers")}>Open Transfers</Button>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -422,7 +615,7 @@ export default function IntradayReplanPanel({
           {detEval?.available && detEval.normal_days_fpr && detEval.busy_day_detection && detEval.slow_day_detection && (
             <div className="bg-slate-50 rounded-xl border border-slate-200 p-4 space-y-2 text-xs">
               <div className="flex items-center justify-between gap-2 flex-wrap">
-                <span className="font-bold text-slate-900">Simulated Detector Behaviour (Untuned Frozen Config)</span>
+                <span className="font-bold text-slate-900">Simulated Hard-Detector Behaviour (Untuned Frozen Config)</span>
                 <Badge tone="warning">Synthetic simulation</Badge>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 tabular-nums">

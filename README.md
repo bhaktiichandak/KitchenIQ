@@ -403,6 +403,32 @@ Accessible via **Today → Intraday Replan** (lazy-loaded so the default `Today`
   - Desktop Slow Day: [27_intraday_replan_slow_desktop.png](docs/screenshots/27_intraday_replan_slow_desktop.png)
   - Mobile Busy Day: [28_intraday_replan_mobile.png](docs/screenshots/28_intraday_replan_mobile.png)
 
+### 6b. Phase 1b: Scenario-Based Noon View (Pre-Registered · Hard Detector Unchanged)
+
+- **Frozen config committed ALONE before evaluation:** `src/intraday/noon_preregister_config.py` committed at **`5e1db46`** (`2026-12-28T17:50:34+05:30`); evaluation written to `reports/intraday/phase1b_noon_eval.json` at **`2026-12-28T17:52:14+05:30`**. The frozen 6-hour hard detector (`a_current_consec6_or`, `consecutive_hours_required = 6`) and all earlier Phase 1 JSON reports are unchanged.
+- **Data sources (strictly separated, never mixed):**
+  - *Synthetic simulation:* Seeds A (`101`), B (`202`), C (`303`), `1,000` normal days + `250` per shock (`0.6, 0.7, 1.3, 1.45` persistent; 3h morning `10:00–13:00` `1.50×` rush / `0.55×` rain transient), `3` shock mixes (`80/20`, `50/50`, `20/80`), `3` simulated opening stock levels (`1.05×`, `1.15×`, `1.30×` × mean outlet-day P50 `893.8`).
+  - *Real QR orders:* **`N/A — 0 real served/billed QR orders`** in `customer_orders_v1.sqlite`.
+- **Pre-registered decision rule (Seed A, `14:00` checkpoint):** Beat the morning plan only if rest-of-day WAPE is lower by **≥ `1.0` pp** on **normal days AND every shock mix (`80/20`, `50/50`, `20/80`)**, with a **95% paired bootstrap CI over days (`2,000` resamples) excluding zero**.
+  - **Outcome on Seed A (`101`): `0/16` candidates qualified → default stays `"two_scenarios_equal"` (equal prominence).**
+  - Every soft-start candidate (`2h`, `3h`, `4h`) **beat** the morning plan on normal days (`+2.36` to `+4.62` pp), `80/20` (`+6.86` to `+16.72` pp), and `50/50` (`+2.95` to `+4.50` pp), **but LOST on `20/80` (mostly transient morning rush/rain: `−0.98` to `−7.79` pp)** because extrapolating a temporary 3-hour rush/rain hurts rest-of-day error (`92.2%–93.8%` of transient days hurt for `start_4h_k030` across Seeds A/B/C). All four `hard_alert_only` candidates scored **`+0.00` pp** at `14:00` because the 6h hard alert cannot fire before `16:00`.
+- **Equal-prominence noon UI (`Today → Intraday Replan`):** Whenever `>= 2` completed hours have orders logged, both **`Back to Normal`** (morning forecast) and **`Pace Continues`** (**`ASSUMPTION — NOT a forecast`**, `k = 0.30`) are shown side by side with remaining units, 80% bands, top dish prep, and projected ingredient run-out times. Neither changes stock or orders automatically.
+  - **Low-regret steps** (*check physical stock*, *prepare draft order — no send*) are allowed in the soft view.
+  - **Costly actions** (*expiry offers*, *emergency transfers*, *urgent purchases*) remain **hidden** until the 6-hour hard alert fires, unless a manager explicitly clicks **"Show costly options — manager choice"**.
+  - **Same-day feasibility:** Where supplier lead time prevents arriving today, the UI displays: *"Cannot arrive today; same-day supply (local market, same-day delivery) is not modelled, so the realistic same-day actions are prep changes, offers, and transfers."*
+- **Key stock-level trade-off (simulated assumption, `start_4h_k030` across Seeds A/B/C):**
+  - `1.05×` (`938.5`): FW ever `10.11–11.40` / `@14:00` `4.83–6.78` per 100 no-run-out normal days · Precision `92.1%–92.6%`, Recall `100.0%` (`0.0%` never named, `0.3%–0.4%` named after run-out) · vs hard alert: **`a=532–547` (median `2.0h` earlier), `b=521–556` scenario-only, `c=0`, `d=0`**.
+  - `1.15×` (`1027.9`): FW ever `2.66–4.38` / `@14:00` `0.69–1.61` per 100 · Precision `76.3%–77.1%`, Recall `100.0%` (`0.0%` never named, `0.4%–0.6%` after) · vs hard alert: **`a=489–512` (median `2.0h` earlier), `b=172–176`, `c=0`, `d=0`**.
+  - `1.30×` (`1161.9`): FW ever `0.10–0.30` / `@14:00` `0.00–0.10` per 100 · Precision `89.2%–91.2%`, Recall `100.0%` (`0.0%` never named, `1.8%–3.0%` after) · vs hard alert: **`a=367–390` (median `2.0h` earlier), `b=4–6`, `c=0`, `d=0`**.
+- **Warm latency (`GET /api/intraday/replan`, `n=120` warm calls each, mtime + write-version cached):**
+  - `source=real`: **`54.08 → 7.67 ms` p50 (`−85.8%`)** | **`60.95 → 11.29 ms` p95 (`−81.5%`)**
+  - `source=demo`: **`54.73 → 8.06 ms` p50 (`−85.3%`)** | **`63.23 → 11.61 ms` p95 (`−81.6%`)**
+- **Limitations:** Detection and correction are limited within one day. Opening stock levels (`1.05× / 1.15× / 1.30×`) are simulated assumptions. Noise model is the simulation's own, so false-alarm and lead-time figures are best-case. No cause is claimed. **No real QR orders have been tested.**
+- **Re-run:** `.\venv\Scripts\python.exe -m src.intraday.noon_eval`
+- **Screenshots:**
+  - Desktop Noon View (`1280×800`): [33_phase1b_noon_scenarios_desktop.png](docs/screenshots/33_phase1b_noon_scenarios_desktop.png)
+  - Mobile Noon View (`390×844`): [34_phase1b_noon_scenarios_mobile.png](docs/screenshots/34_phase1b_noon_scenarios_mobile.png)
+
 ---
 
 ## 7. Phase 2: Uncertainty-Aware Planning (`2.1`, `2.2`, `2.5` · `baseline_sS` Unchanged)

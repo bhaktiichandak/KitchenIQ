@@ -2286,9 +2286,49 @@ def create_app(
         source: Literal["real", "demo"] = "real",
         user: AuthUser = Depends(get_current_user),
     ) -> dict[str, Any]:
+        from datetime import datetime, timezone
+        from zoneinfo import ZoneInfo
+        from src.orders.sales_progress import get_business_tz_name
+        from src.intraday.scenarios import PHASE1B_EVAL_PATH
+
         _check_outlet(user, outlet_id)
-        return compute_intraday_replan(
-            outlet_id=outlet_id,
+        oid = outlet_id.strip().upper()
+        now_local = datetime.now(timezone.utc).astimezone(ZoneInfo(get_business_tz_name()))
+        fc_dir = EXTENDED_SYNTH_DIR if mode == "synthetic" else EXTENDED_UPLOADED_DIR
+
+        def _sig(path: Path) -> tuple[int, int]:
+            try:
+                st = path.stat()
+                return (int(st.st_mtime_ns), int(st.st_size))
+            except OSError:
+                return (0, 0)
+
+        cache: dict[tuple[Any, ...], dict[str, Any]] = getattr(app.state, "_intraday_replan_cache", None) or {}
+        app.state._intraday_replan_cache = cache
+        ver = int(getattr(app.state, "_intraday_cache_version", 0))
+        key = (
+            oid,
+            mode,
+            source,
+            now_local.date().isoformat(),
+            now_local.hour,
+            ver,
+            _sig(i_path),
+            _sig(Path(f"{i_path}-wal")),
+            _sig(o_path),
+            _sig(Path(f"{o_path}-wal")),
+            _sig(l_path),
+            _sig(Path(f"{l_path}-wal")),
+            _sig(db_path),
+            _sig(fc_dir / "live_forecast_today.csv"),
+            _sig(PHASE1B_EVAL_PATH),
+        )
+        cached = cache.get(key)
+        if cached is not None:
+            return cached
+
+        result = compute_intraday_replan(
+            outlet_id=oid,
             order_store=order_store,
             intraday_store=intraday_store,
             ledger=ledger,
@@ -2298,6 +2338,38 @@ def create_app(
             approvals_db_path=db_path,
             log_if_outlier=True,
         )
+        # Recompute signature post-call so anomaly log write doesn't cause a wasted miss next call
+        post_key = (
+            oid,
+            mode,
+            source,
+            now_local.date().isoformat(),
+            now_local.hour,
+            ver,
+            _sig(i_path),
+            _sig(Path(f"{i_path}-wal")),
+            _sig(o_path),
+            _sig(Path(f"{o_path}-wal")),
+            _sig(l_path),
+            _sig(Path(f"{l_path}-wal")),
+            _sig(db_path),
+            _sig(fc_dir / "live_forecast_today.csv"),
+            _sig(PHASE1B_EVAL_PATH),
+        )
+        if len(cache) > 64:
+            cache.clear()
+        cache[post_key] = result
+        return result
+
+    @app.get("/api/intraday/noon-eval")
+    def get_intraday_noon_eval(
+        user: AuthUser = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        from src.intraday.scenarios import PHASE1B_EVAL_PATH
+
+        if not PHASE1B_EVAL_PATH.exists():
+            return {"available": False}
+        return {"available": True, **_read_json(PHASE1B_EVAL_PATH)}
 
     @app.get("/api/intraday/anomalies")
     def get_intraday_anomalies(
@@ -2358,7 +2430,7 @@ def create_app(
         day_df, _ = load_day_forecast_df(outlet_id=body.outlet_id, sale_date=sale_date, mode=body.mode)
         if day_df.empty:
             raise HTTPException(status_code=400, detail=f"No forecast available for {body.outlet_id} (mode='{body.mode}').")
-        return seed_demo_day(
+        res = seed_demo_day(
             store=intraday_store,
             outlet_id=body.outlet_id,
             sale_date=sale_date,
@@ -2368,6 +2440,9 @@ def create_app(
             actor_role=user.role,
             through_hour=body.through_hour,
         )
+        app.state._intraday_cache_version = int(getattr(app.state, "_intraday_cache_version", 0)) + 1
+        app.state._intraday_replan_cache = {}
+        return res
 
     @app.post("/api/intraday/demo/clear")
     def post_intraday_demo_clear(
@@ -2380,6 +2455,8 @@ def create_app(
             actor=user.username,
             actor_role=user.role,
         )
+        app.state._intraday_cache_version = int(getattr(app.state, "_intraday_cache_version", 0)) + 1
+        app.state._intraday_replan_cache = {}
         return {"outlet_id": body.outlet_id.strip().upper(), "deleted_rows": deleted}
 
     @app.post("/api/town/seed-demo")

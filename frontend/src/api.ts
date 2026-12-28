@@ -1748,6 +1748,68 @@ export interface IntradayAnomalyLogRow {
   logged_by: string;
 }
 
+export interface NoonScenarioShortage {
+  ingredient_id: string;
+  ingredient_name: string;
+  unit: string;
+  usable_stock_qty: number;
+  remaining_need: number;
+  shortfall_qty: number;
+  estimated_runout_hour: string | null;
+  primary_supplier_id: string;
+  lead_time_days: number;
+  can_arrive_today: boolean;
+  same_day_note: string | null;
+}
+
+export interface NoonScenarioPrepRow {
+  menu_item_id: string;
+  menu_item_name: string;
+  remaining_plates: number;
+  delta_vs_morning?: number;
+  dish_multiplier?: number;
+}
+
+export interface NoonScenarioCard {
+  label: string;
+  badge: string;
+  is_assumption: boolean;
+  assumption_note?: string;
+  multiplier: number;
+  remaining_units: number;
+  remaining_band_low: number;
+  remaining_band_high: number;
+  day_total_p50: number;
+  prep_rows: NoonScenarioPrepRow[];
+  shortages_count: number;
+  shortages: NoonScenarioShortage[];
+}
+
+export interface NoonScenariosPayload {
+  active: boolean;
+  inactive_reason: string | null;
+  display_mode: string;
+  selected_candidate_id: string | null;
+  hard_alert_active: boolean;
+  hard_alert_rule: string;
+  shrinkage_k: number;
+  formula: string;
+  back_to_normal: NoonScenarioCard;
+  pace_continues: NoonScenarioCard;
+  low_regret_suggestions: {
+    action_type: string;
+    title: string;
+    detail: string;
+    risk_level: string;
+  }[];
+  costly_actions_unlocked_by_hard_alert: boolean;
+  costly_actions_count: number;
+  costly_actions_gate_reason: string | null;
+  same_day_supply_infeasible: boolean;
+  same_day_unmodelled_note: string;
+  honesty_note: string;
+}
+
 export interface IntradayReplanResponse {
   available: boolean;
   outlet_id: string;
@@ -1812,8 +1874,31 @@ export interface IntradayReplanResponse {
     }[];
     emergency_transfer_suggestions: TransferSuggestionRow[];
   };
+  noon_scenarios?: NoonScenariosPayload;
   anomaly_log?: IntradayAnomalyLogRow | null;
   honesty_note: string;
+}
+
+export interface IntradayNoonEvalResponse {
+  available: boolean;
+  decision_outcome?: {
+    selected_on_seed_a: string | null;
+    qualifying_candidates_count: number;
+    default_display_mode: string;
+    rule_summary: string;
+  };
+  simulation_params?: {
+    mean_outlet_day_p50: number;
+    opening_stock_multipliers_simulated_assumption: number[];
+    shock_mixes: string[];
+  };
+  real_qr_orders_separate?: {
+    total_orders: number;
+    served_or_billed: number;
+    note: string;
+  };
+  same_day_unmodelled_note?: string;
+  honesty_note?: string;
 }
 
 export interface IntradayDetectorEvalResponse {
@@ -1840,6 +1925,10 @@ export function getIntradayAnomalies(outletId?: string): Promise<{ anomalies: In
 
 export function getIntradayDetectorEval(): Promise<IntradayDetectorEvalResponse> {
   return fetchJson("/api/intraday/detector-eval");
+}
+
+export function getIntradayNoonEval(): Promise<IntradayNoonEvalResponse> {
+  return fetchJson("/api/intraday/noon-eval");
 }
 
 export function postIntradayAnomalyReason(

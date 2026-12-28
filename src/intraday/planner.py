@@ -22,6 +22,8 @@ from src.intraday.hourly import (
     load_hourly_curve_for_outlet,
     load_today_real_hourly_orders,
 )
+from src.intraday.noon_preregister_config import SAME_DAY_UNMODELLED_NOTE
+from src.intraday.scenarios import build_noon_scenarios
 from src.intraday.store import IntradayStore
 from src.io_utils import read_csv_safe
 from src.ledger.stock_ledger import StockLedger
@@ -37,31 +39,59 @@ HONESTY_DISCLAIMER = (
 )
 
 
+_STATIC_CACHE: dict[str, tuple[tuple[int, int], Any]] = {}
+
+
+def _file_sig(path) -> tuple[int, int]:
+    try:
+        st = path.stat()
+        return (int(st.st_mtime_ns), int(st.st_size))
+    except OSError:
+        return (0, 0)
+
+
+def _load_static_csv(key: str, path, postprocess=None) -> Any:
+    sig = _file_sig(path)
+    cached = _STATIC_CACHE.get(key)
+    if cached is not None and cached[0] == sig:
+        return cached[1]
+    val = read_csv_safe(path)
+    if postprocess is not None:
+        val = postprocess(val)
+    _STATIC_CACHE[key] = (sig, val)
+    return val
+
+
 def load_day_forecast_df(
     *,
     outlet_id: str,
     sale_date: str,
     mode: Literal["synthetic", "uploaded"] = "synthetic",
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Return ``(day_df_for_outlet, full_forecast_df)`` from live_forecast_today.csv."""
+    """Return ``(day_df_for_outlet, full_forecast_df)`` from live_forecast_today.csv (mtime-cached)."""
     src_dir = EXTENDED_SYNTH_DIR if mode == "synthetic" else EXTENDED_UPLOADED_DIR
     fc_path = src_dir / "live_forecast_today.csv"
     if not fc_path.exists():
         return pd.DataFrame(), pd.DataFrame()
-    fc = read_csv_safe(fc_path)
-    fc["date"] = fc["date"].astype(str).str[:10]
-    for col in ("point", "p10", "p50", "p90", "regular_price"):
-        if col in fc.columns:
-            fc[col] = fc[col].astype(float)
+
+    def _prep_fc(df: pd.DataFrame) -> pd.DataFrame:
+        out = df.copy()
+        out["date"] = out["date"].astype(str).str[:10]
+        for col in ("point", "p10", "p50", "p90", "regular_price"):
+            if col in out.columns:
+                out[col] = out[col].astype(float)
+        return out
+
+    fc = _load_static_csv(f"fc:{mode}", fc_path, _prep_fc)
     oid = str(outlet_id).strip().upper()
-    fc_o = fc.loc[fc["outlet_id"] == oid].copy()
+    fc_o = fc.loc[fc["outlet_id"] == oid]
     if fc_o.empty:
         return pd.DataFrame(), fc
-    day_df = fc_o.loc[fc_o["date"] == sale_date].copy()
+    day_df = fc_o.loc[fc_o["date"] == sale_date]
     if day_df.empty:
         # Use earliest horizon date if system date doesn't match stale forecast file (label transparently!)
         first_date = sorted(fc_o["date"].unique().tolist())[0]
-        day_df = fc_o.loc[fc_o["date"] == first_date].copy()
+        day_df = fc_o.loc[fc_o["date"] == first_date]
     return day_df, fc
 
 
@@ -248,25 +278,41 @@ def compute_intraday_replan(
     prep_rows.sort(key=lambda x: (-abs(x["delta_plates"]), -x["revised_remaining_plates"]))
 
     # Ingredient run-out hours & proposed actions (read-only; NEVER auto-executed!)
-    recipes = read_csv_safe(config.RECIPES_CSV)
-    ing_meta = read_csv_safe(config.SIMULATED_DATA_DIR / "ingredients.csv").set_index("ingredient_id").to_dict("index")
-    sup_items = read_csv_safe(config.SIMULATED_DATA_DIR / "supplier_items.csv")
-    primary_lt: dict[str, tuple[str, float]] = {}
-    for iid, grp in sup_items.loc[sup_items["outlet_id"] == oid].groupby("ingredient_id"):
-        row = grp.sort_values(["unit_price", "supplier_id"]).iloc[0]
-        primary_lt[str(iid)] = (str(row["supplier_id"]), float(row["lead_time_days_mean"]))
+    recipes_rows: list[tuple[str, str, float]] = _load_static_csv(
+        "recipes_rows",
+        config.RECIPES_CSV,
+        lambda df: [(str(r.menu_item_id), str(r.ingredient_id), float(r.qty_per_serving)) for r in df.itertuples(index=False)],
+    )
+    ing_meta: dict[str, dict[str, Any]] = _load_static_csv(
+        "ing_meta",
+        config.SIMULATED_DATA_DIR / "ingredients.csv",
+        lambda df: df.set_index("ingredient_id").to_dict("index"),
+    )
+    primary_lt_all: dict[str, dict[str, tuple[str, float]]] = _load_static_csv(
+        "primary_lt_all",
+        config.SIMULATED_DATA_DIR / "supplier_items.csv",
+        lambda df: {
+            str(o_id): {
+                str(i_id): (
+                    str(grp.sort_values(["unit_price", "supplier_id"]).iloc[0]["supplier_id"]),
+                    float(grp.sort_values(["unit_price", "supplier_id"]).iloc[0]["lead_time_days_mean"]),
+                )
+                for i_id, grp in o_grp.groupby("ingredient_id")
+            }
+            for o_id, o_grp in df.groupby("outlet_id")
+        },
+    )
+    primary_lt: dict[str, tuple[str, float]] = primary_lt_all.get(oid, {})
 
     ing_morning_rem: dict[str, float] = {}
     ing_revised_rem: dict[str, float] = {}
-    for rc in recipes.itertuples(index=False):
-        mid = str(rc.menu_item_id)
-        iid = str(rc.ingredient_id)
-        q_ps = float(rc.qty_per_serving)
+    for mid, iid, q_ps in recipes_rows:
         ing_morning_rem[iid] = ing_morning_rem.get(iid, 0.0) + morning_dish_rem.get(mid, 0.0) * q_ps
         ing_revised_rem[iid] = ing_revised_rem.get(iid, 0.0) + revised_dish_rem.get(mid, 0.0) * q_ps
 
     shortages_revised: list[dict[str, Any]] = []
     urgent_orders: list[dict[str, Any]] = []
+    bal_map: dict[str, dict[str, Any]] = {}
     stock_loaded = ledger.has_stock_data(oid)
     if stock_loaded:
         balances = ledger.get_estimated_balances(oid, as_of_date=sale_date)
@@ -302,6 +348,7 @@ def compute_intraday_replan(
                     "primary_supplier_id": sup_id,
                     "lead_time_days": lt_days,
                     "cannot_arrive_before_runout": cannot_arrive_today,
+                    "same_day_note": SAME_DAY_UNMODELLED_NOTE if cannot_arrive_today else None,
                 }
                 shortages_revised.append(item_rec)
                 urgent_orders.append({
@@ -309,7 +356,7 @@ def compute_intraday_replan(
                     "status": "proposed",
                     "action": "emergency_transfer_recommended" if cannot_arrive_today else "urgent_order_draft",
                     "note": (
-                        f"Supplier lead time ({lt_days}d) exceeds today's run-out window — consider emergency transfer."
+                        SAME_DAY_UNMODELLED_NOTE
                         if cannot_arrive_today
                         else f"Propose urgent PO draft ({gap:.2f} {item_rec['unit']}); manager approval required in Orders."
                     ),
@@ -358,6 +405,28 @@ def compute_intraday_replan(
             if s["to_outlet_id"] == oid and s["ingredient_id"] in short_iids
         ][:5]
 
+    # Phase 1b: Equal-prominence noon scenarios (Back to Normal vs Pace Continues assumption)
+    day_df_records = day_df[["menu_item_id", "menu_item_name", "p50"]].to_dict("records")
+    noon_scenarios = build_noon_scenarios(
+        eval_res=eval_res,
+        day_df_records=day_df_records,
+        dish_hour_units=dish_hour_units,
+        recipes_rows=recipes_rows,
+        bal_map=bal_map,
+        ing_meta=ing_meta,
+        primary_lt=primary_lt,
+        rem_hours=rem_hours,
+        rem_share_total=rem_share_total,
+        curve=curve,
+        stock_loaded=stock_loaded,
+        order_count=order_count,
+        last_completed_hour=last_completed_hour,
+        urgent_order_drafts=urgent_orders[:10],
+        expiry_offer_suggestions=offer_suggestions,
+        emergency_transfer_suggestions=transfer_suggestions,
+        cfg=cfg,
+    )
+
     return {
         "available": True,
         "outlet_id": oid,
@@ -392,6 +461,7 @@ def compute_intraday_replan(
             "expiry_offer_suggestions": offer_suggestions,
             "emergency_transfer_suggestions": transfer_suggestions,
         },
+        "noon_scenarios": noon_scenarios,
         "anomaly_log": anomaly_log,
         "honesty_note": HONESTY_DISCLAIMER,
     }
