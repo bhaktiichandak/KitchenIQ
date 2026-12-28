@@ -33,8 +33,10 @@ class IntradayConfig:
     min_real_days_for_learned_curve: int = 14
 
     # Cumulative outlier rule (OUTLET TOTAL over COMPLETED hours only)
+    # Single change calibrated on Seed A (101) to meet product req <= 5.0 false alarms / 100 normal days:
+    # consecutive_hours_required 2 -> 6 (old bf13070 value: 2). Tradeoff: longer detection delay (~6.3h).
     outlier_pct_threshold: float = 0.25       # |cum_actual - cum_expected| / cum_expected > 25%
-    consecutive_hours_required: int = 2       # require N consecutive completed hours in same direction
+    consecutive_hours_required: int = 6       # require N consecutive completed hours in same direction
     overdispersion_phi: float = 1.5           # overdispersed Poisson variance factor (Var = phi * mu)
     band_z: float = Z_80                      # 80% cumulative band (daily uncertainty + hourly count noise)
     min_expected_for_pct_check: float = 15.0  # avoid percentage noise when expected cumulative volume is tiny
