@@ -149,6 +149,7 @@ export default function IntradayReplanPanel({
         </div>
         <p>
           <strong>Nowcast accuracy cannot be validated until real hourly data exists; the demo only shows behaviour.</strong>{" "}
+          The detector's noise model is the simulation's own, so false-alarm and delay figures are best-case. No real QR orders have been tested.{" "}
           Staffing and kitchen capacity are not modelled. Never claims a cause for demand changes. Every order, offer, or transfer requires manager approval.
         </p>
       </div>

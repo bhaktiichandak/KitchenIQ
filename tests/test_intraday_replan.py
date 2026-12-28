@@ -89,25 +89,25 @@ def test_single_noisy_hour_does_not_trigger_and_partial_hour_ignored() -> None:
 
 def test_consecutive_outliers_both_directions_bounded_and_low_conf_shrinks() -> None:
     curve = default_assumed_curve()
-    # Extreme busy streak (3x expected) -> bounded at correction_max=1.60
+    # Extreme busy streak (6 consecutive completed hours, matching frozen DEFAULT_CONFIG) -> bounded at correction_max=1.60
     busy = evaluate_intraday_series(
         day_p50=800.0, day_p10=650.0, day_p90=950.0,
-        hour_units={10: 120.0, 11: 180.0, 12: 300.0, 13: 350.0},
+        hour_units={10: 120.0, 11: 180.0, 12: 300.0, 13: 350.0, 14: 260.0, 15: 200.0},
         order_count=60,
         curve=curve,
-        last_completed_hour=13,
+        last_completed_hour=15,
     )
     assert busy["is_outlier"] is True
     assert busy["outlier_direction"] == "above"
     assert busy["applied_multiplier"] <= DEFAULT_CONFIG.correction_max
 
-    # Extreme slow streak -> bounded at correction_min=0.60
+    # Extreme slow streak (6 consecutive completed hours) -> bounded at correction_min=0.60
     slow = evaluate_intraday_series(
         day_p50=800.0, day_p10=650.0, day_p90=950.0,
-        hour_units={10: 2.0, 11: 3.0, 12: 5.0, 13: 6.0},
+        hour_units={10: 2.0, 11: 3.0, 12: 5.0, 13: 6.0, 14: 4.0, 15: 3.0},
         order_count=8,
         curve=curve,
-        last_completed_hour=13,
+        last_completed_hour=15,
     )
     assert slow["is_outlier"] is True
     assert slow["outlier_direction"] == "below"
@@ -220,6 +220,14 @@ def test_detector_eval_runs_deterministically_and_models_untouched() -> None:
     assert r1["busy_day_detection"]["detection_rate_pct"] > 50.0
     assert r1["slow_day_detection"]["detection_rate_pct"] > 50.0
     assert _model_hashes() == before, "Trained LightGBM model files must NEVER be modified!"
+
+
+def test_extended_eval_power_curve_and_correction_effect() -> None:
+    from src.intraday.evaluate_extended import POWER_MULTIPLIERS, evaluate_rule_on_seed
+    r = evaluate_rule_on_seed(cfg=DEFAULT_CONFIG, seed=303, n_normal_days=50, n_scenario_days=20)
+    assert [row["multiplier"] for row in r["power_curve"]] == list(POWER_MULTIPLIERS)
+    assert r["normal_days"]["correction_effect_at_1600"]["all_days_morning"]["n"] == 50
+    assert r["normal_days"]["correction_effect_at_1600"]["all_days_corrected"]["n"] == 50
 
 
 def test_api_rbac_demo_reason_log_and_assistant_tool(tmp_path: Path) -> None:
