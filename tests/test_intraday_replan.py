@@ -230,6 +230,23 @@ def test_extended_eval_power_curve_and_correction_effect() -> None:
     assert r["normal_days"]["correction_effect_at_1600"]["all_days_corrected"]["n"] == 50
 
 
+def test_preregistered_report_preserves_old_results_and_all_four_rules() -> None:
+    import json
+    p_old = config.PROJECT_ROOT / "reports" / "intraday" / "detector_eval.json"
+    p_v2 = config.PROJECT_ROOT / "reports" / "intraday" / "detector_eval_v2.json"
+    p_pre = config.PROJECT_ROOT / "reports" / "intraday" / "preregistered_comparison.json"
+    assert p_old.exists() and p_v2.exists() and p_pre.exists()
+    data = json.loads(p_pre.read_text(encoding="utf-8"))
+    assert data["preregistered_commit"] == "7c57700"
+    for sk in ("seed_a_calibrate", "seed_b_holdout", "seed_c_new_holdout"):
+        assert set(data[sk]["rules"].keys()) == {
+            "a_current_consec6_or",
+            "b1_and_consec2",
+            "b2_and_consec3",
+            "c_two_tier_2_4",
+        }
+
+
 def test_api_rbac_demo_reason_log_and_assistant_tool(tmp_path: Path) -> None:
     app = create_app(
         sqlite_path=tmp_path / "approvals.sqlite",

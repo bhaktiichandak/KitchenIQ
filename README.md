@@ -388,7 +388,15 @@ Accessible via **Today → Intraday Replan** (lazy-loaded so the default `Today`
     - New rule `busy_day` (`1.45×`): `100.0%` detected, `6.44h` mean delay (`6.0h` median), `@16:00` MAE `195.01` (`30.81%`) → `103.14` (`16.29%`).
     - New rule `slow_day` (`0.60×`): `100.0%` detected, `6.38h` mean delay (`6.0h` median), `@16:00` MAE `177.68` (`68.27%`) → `92.77` (`35.64%`).
   - *Caveat on simulated correction gains:* In the simulation, one day-level demand persists across all hours, so even flagged "normal" days stayed unusually high/low for the rest of the day. Real cafés experience temporary rushes that do **not** persist, so real-world false-alarm days can be hurt by correcting too aggressively.
-- **Re-run detector evaluation:** `.\venv\Scripts\python.exe -m src.intraday.evaluate_detector` (old `seed=42`) or `.\venv\Scripts\python.exe -m src.intraday.evaluate_extended seed_b` (full Seed B comparison & power curve).
+- **Re-run detector evaluation:** `.\venv\Scripts\python.exe -m src.intraday.evaluate_detector` (old `seed=42`), `.\venv\Scripts\python.exe -m src.intraday.evaluate_extended seed_b` (Seed B comparison), or `.\venv\Scripts\python.exe -m src.intraday.preregister_eval` (Seeds A/B/C pre-registered comparison).
+- **Pre-registered rule comparison (`7c57700` committed BEFORE running, `reports/intraday/preregistered_comparison.json`):**
+  - Alert budget: **`≤ 7.0` false alarms / 100 normal days** (`≈ 0.49` alerts/week per outlet, `~2.5/week` across 5 outlets).
+  - Objective (selected strictly on Seed A = `101`, no tuning after seeing B = `202` or C = `303`): mean persistent-anomaly (`0.7, 0.8, 1.2, 1.3`) rest-of-day WAPE gain (pp) **minus** mean transient 3-hour shock (`10:00–13:00` rush `1.50×` / rain `0.55×`, then back to `1.00×`) rest-of-day WAPE loss (pp).
+  - **Chosen rule (winner on A, confirmed #1 on B and C):** **`a_current_consec6_or`** (`band OR 25%, consecutive=6`):
+    - Normal alerts / 100 days: `5.0` (A), `5.3` (B), `4.2` (C) — only rule inside budget on all 3 seeds (`0.29–0.37` alerts/week per outlet).
+    - Composite objective (`PersWAPE+ − TransLoss`): **`+2.60`** (A), **`+2.58`** (B), **`+2.37`** (C) — beats `(c) two_tier_2_4` (`+1.31 / +1.49 / +1.84`), `(b1) and_consec2` (`+0.39 / +0.52 / +0.44`), and `(b2) and_consec3` (`−0.41 / −0.12 / −0.01`).
+    - Transient shock hurt rate (`correction_hurt_pct_of_all_days`, rush / rain): **`22.4% / 12.8%`** (A), **`22.4% / 13.6%`** (B), **`25.6% / 14.4%`** (C) — vs **`52%–81%`** for the faster rules (`b1`, `b2`, `c`).
+    - **Tradeoff / limit:** Alerts arrive late — median clock **`16:00–17:00`**, mean **`17:14–17:36`** (after 6+ completed hours of `10:00–22:00`), leaving only `~5–6` service hours to act, and moderate shifts (`0.8×` / `1.2×`) detect only `~11%–13%` of the time.
 - **Honesty & limitations:** **Nowcast accuracy cannot be validated until real hourly data exists; the demo only shows behaviour. The detector's noise model is the simulation's own, so false-alarm and delay figures are best-case. No real QR orders have been tested.** Staffing and kitchen capacity are not modelled. Never claims a cause for demand changes.
 - **Screenshots:**
   - Desktop Busy Day: [26_intraday_replan_busy_desktop.png](docs/screenshots/26_intraday_replan_busy_desktop.png)
