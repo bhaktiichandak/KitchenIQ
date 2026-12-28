@@ -43,6 +43,24 @@ const REASON_OPTIONS: ("event" | "weather" | "promo" | "other")[] = [
   "other",
 ];
 
+export function formatDayEstimateKpi(data: {
+  is_outlier?: boolean;
+  applied_multiplier?: number;
+}): { title: string; subtitle: string; showHardMultiplier: boolean } {
+  if (data.is_outlier) {
+    return {
+      title: "Morning → Hard-Alert Day",
+      subtitle: `Hard mult.: ×${data.applied_multiplier ?? 1} (bounds 0.60–1.60)`,
+      showHardMultiplier: true,
+    };
+  }
+  return {
+    title: "Day estimate so far",
+    subtitle: "actual so far + morning forecast for the rest",
+    showHardMultiplier: false,
+  };
+}
+
 function ScenarioColumnCard({
   card,
   sameDayNote,
@@ -376,14 +394,19 @@ export default function IntradayReplanPanel({
               </div>
             </div>
 
-            <div className="bg-white rounded-xl border border-slate-200 p-3.5">
-              <div className="text-[11px] font-medium text-slate-500">Morning → Hard-Alert Day</div>
-              <div className="mt-1 text-lg font-bold text-slate-900 tabular-nums">
-                {data.morning_day_forecast_p50} → <span className="text-indigo-700">{data.revised_day_forecast_p50}</span>
-              </div>
-              <div className="text-[11px] text-slate-500 tabular-nums">
-                Hard mult.: <strong>×{data.applied_multiplier}</strong> (bounds 0.60–1.60)
-              </div>
+            <div className="bg-white rounded-xl border border-slate-200 p-3.5" data-testid="kpi-day-estimate">
+              {(() => {
+                const kpi = formatDayEstimateKpi(data);
+                return (
+                  <>
+                    <div className="text-[11px] font-medium text-slate-500">{kpi.title}</div>
+                    <div className="mt-1 text-lg font-bold text-slate-900 tabular-nums">
+                      {data.morning_day_forecast_p50} → <span className="text-indigo-700">{data.revised_day_forecast_p50}</span>
+                    </div>
+                    <div className="text-[11px] text-slate-500">{kpi.subtitle}</div>
+                  </>
+                );
+              })()}
             </div>
 
             <div className="bg-white rounded-xl border border-slate-200 p-3.5">

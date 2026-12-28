@@ -416,17 +416,24 @@ Accessible via **Today → Intraday Replan** (lazy-loaded so the default `Today`
   - **Low-regret steps** (*check physical stock*, *prepare draft order — no send*) are allowed in the soft view.
   - **Costly actions** (*expiry offers*, *emergency transfers*, *urgent purchases*) remain **hidden** until the 6-hour hard alert fires, unless a manager explicitly clicks **"Show costly options — manager choice"**.
   - **Same-day feasibility:** Where supplier lead time prevents arriving today, the UI displays: *"Cannot arrive today; same-day supply (local market, same-day delivery) is not modelled, so the realistic same-day actions are prep changes, offers, and transfers."*
-- **Key stock-level trade-off (simulated assumption, `start_4h_k030` across Seeds A/B/C):**
+- **Key stock-level trade-off (simulated assumption, rolling day-long view, `start_4h_k030` across Seeds A/B/C):**
   - `1.05×` (`938.5`): FW ever `10.11–11.40` / `@14:00` `4.83–6.78` per 100 no-run-out normal days · Precision `92.1%–92.6%`, Recall `100.0%` (`0.0%` never named, `0.3%–0.4%` named after run-out) · vs hard alert: **`a=532–547` (median `2.0h` earlier), `b=521–556` scenario-only, `c=0`, `d=0`**.
   - `1.15×` (`1027.9`): FW ever `2.66–4.38` / `@14:00` `0.69–1.61` per 100 · Precision `76.3%–77.1%`, Recall `100.0%` (`0.0%` never named, `0.4%–0.6%` after) · vs hard alert: **`a=489–512` (median `2.0h` earlier), `b=172–176`, `c=0`, `d=0`**.
   - `1.30×` (`1161.9`): FW ever `0.10–0.30` / `@14:00` `0.00–0.10` per 100 · Precision `89.2%–91.2%`, Recall `100.0%` (`0.0%` never named, `1.8%–3.0%` after) · vs hard alert: **`a=367–390` (median `2.0h` earlier), `b=4–6`, `c=0`, `d=0`**.
+  - **Key comparison findings:** Across all 3 seeds and all 3 stock levels in `phase1b_noon_eval.json`, **the hard alert never fired on a shortage day that the scenario view missed (`c = 0`)**. At `1.05×` stock, **about half of true run-out days never triggered the hard alert (`b` vs `a`: Seed A `521` vs `547`, Seed B `544` vs `543`, Seed C `556` vs `532`)**.
+  - **Important caveats on these figures:** The **"hours earlier than the hard alert"** figure (`median 2.0h` for `start_4h_k030`) is mostly the **structural gap between the `14:00` checkpoint and the earliest possible 6-hour hard alert (`16:00`)**. Likewise, **normal-day WAPE gains and the `100%` recall** come partly from the simulator assuming that day-level forecast error persists across all hours of the day.
+- **Pre-registered `12:00` and `13:00` checkpoint extension (`21164aa` committed at `2026-12-28T18:11:39+05:30`, eval `2026-12-28T18:12:23+05:30`, `reports/intraday/phase1b_noon_checkpoints.json`):**
+  - Evaluated strictly at the single snapshot (`12:00` = `2` completed hours `10:00–11:59`; `13:00` = `3` completed hours `10:00–12:59`) so **every display time from `>= 2` completed hours onward now has measured figures** (without touching `noon_preregister_config.py` or `phase1b_noon_eval.json`).
+  - **`12:00` snapshot (`k=0.30`, Seeds A/B/C):** Norm `+1.86` to `+2.04` pp · Pers `+8.82` to `+9.09` pp · Tran **`+0.21` to `+0.69` pp** (`44.2%–45.6%` hurt — *looks favourable only because the simulated 3h shock `10:00–12:59` is still active during `12:00–13:00`!*) · `80/20 +7.11..+7.42`, `50/50 +4.53..+4.90`, `20/80 +1.94..+2.38` pp. However, **snapshot shortage recall drops sharply with stock:** `1.05×` `R=76.0–76.7%` (`FW=3.70–5.31/100`, `c=19–34`), `1.15×` `R=27.3–31.0%` (`FW=0.12–0.34/100`, `c=297–331`), `1.30×` `R=0.0–0.3%` (`c=366–390`).
+  - **`13:00` snapshot (`k=0.30`, Seeds A/B/C):** Norm `+3.03` to `+3.34` pp · Pers `+15.02` to `+15.26` pp · Tran **`−16.17` to `−16.64` pp** (**`97.8%–98.0%` hurt!** — right as the 3h morning shock ends) · `80/20 +8.76..+8.98`, **`50/50 −0.45..−0.71`**, **`20/80 −9.86..−10.24`** pp. Snapshot shortage recall: `1.05×` `R=87.7–89.4%` (`FW=5.28–6.56/100`, `c=0–1`), `1.15×` `R=68.1–70.3%` (`FW=0.35–1.04/100`, `c=71–88`), `1.30×` `R=12.4–16.4%` (`c=306–341`).
+  - Default display therefore **stays `"two_scenarios_equal"`** across all times `>= 2` completed hours.
 - **Warm latency (`GET /api/intraday/replan`, `n=120` warm calls each, mtime + write-version cached):**
   - `source=real`: **`54.08 → 7.67 ms` p50 (`−85.8%`)** | **`60.95 → 11.29 ms` p95 (`−81.5%`)**
   - `source=demo`: **`54.73 → 8.06 ms` p50 (`−85.3%`)** | **`63.23 → 11.61 ms` p95 (`−81.6%`)**
 - **Limitations:** Detection and correction are limited within one day. Opening stock levels (`1.05× / 1.15× / 1.30×`) are simulated assumptions. Noise model is the simulation's own, so false-alarm and lead-time figures are best-case. No cause is claimed. **No real QR orders have been tested.**
-- **Re-run:** `.\venv\Scripts\python.exe -m src.intraday.noon_eval`
+- **Re-run:** `.\venv\Scripts\python.exe -m src.intraday.noon_eval` and `.\venv\Scripts\python.exe -m src.intraday.noon_checkpoints_eval`
 - **Screenshots:**
-  - Desktop Noon View (`1280×800`): [33_phase1b_noon_scenarios_desktop.png](docs/screenshots/33_phase1b_noon_scenarios_desktop.png)
+  - Desktop Noon View (`1280×800`, updated KPI label): [33_phase1b_noon_scenarios_desktop.png](docs/screenshots/33_phase1b_noon_scenarios_desktop.png)
   - Mobile Noon View (`390×844`): [34_phase1b_noon_scenarios_mobile.png](docs/screenshots/34_phase1b_noon_scenarios_mobile.png)
 
 ---

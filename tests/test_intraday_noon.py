@@ -198,3 +198,50 @@ def test_noon_eval_endpoint_serves_report(tmp_path: Path) -> None:
     assert body["available"] is True
     assert body["decision_outcome"]["qualifying_candidates_count"] == 0
     assert body["decision_outcome"]["default_display_mode"] == "two_scenarios_equal"
+
+
+def test_phase1b_extension_1200_1300_checkpoints_valid() -> None:
+    ext_path = config.PROJECT_ROOT / "reports" / "intraday" / "phase1b_noon_checkpoints.json"
+    assert ext_path.exists(), "phase1b_noon_checkpoints.json must exist"
+    data = json.loads(ext_path.read_text(encoding="utf-8"))
+    assert data["hard_alert_rule_unchanged"] == "a_current_consec6_or"
+    assert data["hard_alert_consecutive_hours_unchanged"] == 6
+    assert data["preregistered_config_commit"]["timestamp"] < data["evaluation_completed_at"]
+
+    expected_stocks = {f"{s:.2f}" for s in OPENING_STOCK_MULTIPLIERS}
+    for sk in ("seed_a_calibrate", "seed_b_holdout", "seed_c_new_holdout"):
+        cps = data[sk]["checkpoints"]
+        assert set(cps.keys()) == {"1200", "1300"}
+        for cp_tag, exp_h, exp_cnt in (("1200", 11, 2), ("1300", 12, 3)):
+            cp = cps[cp_tag]
+            assert cp["last_completed_hour"] == exp_h
+            assert cp["completed_hours"] == exp_cnt
+            assert set(cp["by_shrinkage_k"].keys()) == {"k015", "k030", "k060", "k100"}
+            for k_tag, item in cp["by_shrinkage_k"].items():
+                assert set(item["by_opening_stock"].keys()) == expected_stocks
+                for sm in expected_stocks:
+                    st = item["by_opening_stock"][sm]
+                    assert "false_warnings_snapshot_per_100_normal_no_ro" in st
+                    assert "precision_pct" in st and "recall_pct" in st
+                    lg = st["lead_gain_vs_hard_alert"]
+                    assert lg["check_sum_equals_true_runouts"] is True
+                    assert (
+                        lg["a_both_fired_count"]
+                        + lg["b_scenario_only_count"]
+                        + lg["c_hard_alert_only_count"]
+                        + lg["d_neither_count"]
+                        == st["true_runout_days_total"]
+                    )
+
+
+def test_kpi_label_hides_hard_mult_when_alert_not_fired() -> None:
+    tsx_path = config.PROJECT_ROOT / "frontend" / "src" / "components" / "IntradayReplanPanel.tsx"
+    text = tsx_path.read_text(encoding="utf-8")
+    assert "export function formatDayEstimateKpi" in text
+    assert 'title: "Day estimate so far"' in text
+    assert 'subtitle: "actual so far + morning forecast for the rest"' in text
+    assert "showHardMultiplier: false" in text
+    assert 'title: "Morning → Hard-Alert Day"' in text
+    assert "Hard mult.: ×${data.applied_multiplier ?? 1}" in text
+    assert 'data-testid="kpi-day-estimate"' in text
+
