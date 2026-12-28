@@ -1,0 +1,545 @@
+{
+  "data_sources": {
+    "synthetic_eval": "data/extended/synthetic/backtest_2026_daily.csv",
+    "is_synthetic_continuation": true,
+    "disjoint_from_2024_2025_calibration": true,
+    "calibration_origins_1_to_25": "2026-01-04 .. 2026-06-21 (25 origins)",
+    "holdout_origins_26_to_50": "2026-06-28 .. 2026-12-13 (25 origins)",
+    "real_qr_orders": "N/A \u2014 0 real orders in customer_orders_v1.sqlite (never mixed with synthetic)"
+  },
+  "config_commit": "1b8db3c",
+  "config": {
+    "eval_csv_relpath": "data/extended/synthetic/backtest_2026_daily.csv",
+    "calibration_origin_count": 25,
+    "holdout_origin_start_idx": 25,
+    "min_p50_denom": 1.0,
+    "rolling_wape_window_days": 28,
+    "weight_rel_width": 0.5,
+    "weight_recent_wape": 0.5,
+    "med_rel_width": 0.682085,
+    "med_recent_wape_pct": 24.462456,
+    "high_max_score": 0.905879,
+    "low_min_score": 1.130726,
+    "max_single_label_share_pct": 70.0,
+    "min_single_label_share_pct": 10.0,
+    "min_quantile": 0.1,
+    "max_quantile": 0.9,
+    "default_salvage_fraction": 0.0,
+    "fixed_buffer_quantiles": [
+      0.5,
+      0.6,
+      0.7,
+      0.8
+    ],
+    "bootstrap_n_resamples": 2000,
+    "bootstrap_seed": 42,
+    "bootstrap_ci_level": 0.95,
+    "sensitivity_salvage_fractions": [
+      0.0,
+      0.25,
+      0.5
+    ],
+    "sensitivity_price_multipliers": [
+      0.8,
+      1.0,
+      1.2
+    ],
+    "sensitivity_cost_multipliers": [
+      0.8,
+      1.0,
+      1.2
+    ],
+    "known_2026_p10_p90_coverage_pct": 69.08,
+    "drift_overlay_evaluated": false
+  },
+  "confidence_validation_origins_26_to_50": {
+    "label_distribution": {
+      "high": {
+        "rows": 6910,
+        "share_pct": 31.59
+      },
+      "medium": {
+        "rows": 7518,
+        "share_pct": 34.37
+      },
+      "low": {
+        "rows": 7447,
+        "share_pct": 34.04
+      }
+    },
+    "labels_useful": true,
+    "usefulness_warnings": [],
+    "drift_fallback_in_evaluated_label": false,
+    "drift_note": "drift_fallback excluded because historical drift cannot be reproduced per 2026 origin.",
+    "wape_monotonic_high_lt_med_lt_low": true,
+    "by_label": {
+      "high": {
+        "rows": 6910,
+        "mean_actual": 60.28,
+        "wape_pct": 20.04,
+        "coverage_pct": 68.34,
+        "mae": 12.08
+      },
+      "medium": {
+        "rows": 7518,
+        "mean_actual": 32.36,
+        "wape_pct": 25.34,
+        "coverage_pct": 69.73,
+        "mae": 8.2
+      },
+      "low": {
+        "rows": 7447,
+        "mean_actual": 16.72,
+        "wape_pct": 34.08,
+        "coverage_pct": 67.25,
+        "mae": 5.7
+      }
+    },
+    "by_label_and_horizon": {
+      "high": {
+        "h1": {
+          "rows": 911,
+          "mean_actual": 58.05,
+          "wape_pct": 18.43,
+          "coverage_pct": 73.11,
+          "mae": 10.7
+        },
+        "h2": {
+          "rows": 920,
+          "mean_actual": 59.84,
+          "wape_pct": 20.18,
+          "coverage_pct": 69.35,
+          "mae": 12.07
+        },
+        "h3": {
+          "rows": 917,
+          "mean_actual": 59.91,
+          "wape_pct": 19.47,
+          "coverage_pct": 69.9,
+          "mae": 11.66
+        },
+        "h4": {
+          "rows": 936,
+          "mean_actual": 57.31,
+          "wape_pct": 20.47,
+          "coverage_pct": 67.41,
+          "mae": 11.73
+        },
+        "h5": {
+          "rows": 1050,
+          "mean_actual": 59.07,
+          "wape_pct": 20.38,
+          "coverage_pct": 66.19,
+          "mae": 12.04
+        },
+        "h6": {
+          "rows": 1060,
+          "mean_actual": 64.03,
+          "wape_pct": 21.34,
+          "coverage_pct": 65.85,
+          "mae": 13.66
+        },
+        "h7": {
+          "rows": 1116,
+          "mean_actual": 62.86,
+          "wape_pct": 19.71,
+          "coverage_pct": 67.47,
+          "mae": 12.39
+        }
+      },
+      "medium": {
+        "h1": {
+          "rows": 1050,
+          "mean_actual": 30.3,
+          "wape_pct": 24.27,
+          "coverage_pct": 73.81,
+          "mae": 7.35
+        },
+        "h2": {
+          "rows": 1062,
+          "mean_actual": 31.02,
+          "wape_pct": 25.29,
+          "coverage_pct": 71.37,
+          "mae": 7.84
+        },
+        "h3": {
+          "rows": 1040,
+          "mean_actual": 31.33,
+          "wape_pct": 25.7,
+          "coverage_pct": 70.29,
+          "mae": 8.05
+        },
+        "h4": {
+          "rows": 1036,
+          "mean_actual": 30.01,
+          "wape_pct": 24.98,
+          "coverage_pct": 72.68,
+          "mae": 7.49
+        },
+        "h5": {
+          "rows": 1064,
+          "mean_actual": 31.66,
+          "wape_pct": 25.13,
+          "coverage_pct": 68.52,
+          "mae": 7.96
+        },
+        "h6": {
+          "rows": 1135,
+          "mean_actual": 36.32,
+          "wape_pct": 25.9,
+          "coverage_pct": 66.78,
+          "mae": 9.41
+        },
+        "h7": {
+          "rows": 1131,
+          "mean_actual": 35.29,
+          "wape_pct": 25.8,
+          "coverage_pct": 65.25,
+          "mae": 9.1
+        }
+      },
+      "low": {
+        "h1": {
+          "rows": 1164,
+          "mean_actual": 16.38,
+          "wape_pct": 31.01,
+          "coverage_pct": 73.54,
+          "mae": 5.08
+        },
+        "h2": {
+          "rows": 1143,
+          "mean_actual": 16.65,
+          "wape_pct": 32.62,
+          "coverage_pct": 70.87,
+          "mae": 5.43
+        },
+        "h3": {
+          "rows": 1168,
+          "mean_actual": 16.35,
+          "wape_pct": 34.45,
+          "coverage_pct": 67.81,
+          "mae": 5.63
+        },
+        "h4": {
+          "rows": 1153,
+          "mean_actual": 15.76,
+          "wape_pct": 35.54,
+          "coverage_pct": 66.87,
+          "mae": 5.6
+        },
+        "h5": {
+          "rows": 1011,
+          "mean_actual": 16.64,
+          "wape_pct": 35.01,
+          "coverage_pct": 64.39,
+          "mae": 5.82
+        },
+        "h6": {
+          "rows": 930,
+          "mean_actual": 18.01,
+          "wape_pct": 35.18,
+          "coverage_pct": 63.12,
+          "mae": 6.33
+        },
+        "h7": {
+          "rows": 878,
+          "mean_actual": 17.7,
+          "wape_pct": 35.26,
+          "coverage_pct": 61.62,
+          "mae": 6.24
+        }
+      }
+    },
+    "coverage_summary": {
+      "high": 68.34,
+      "medium": 69.73,
+      "low": 67.25
+    }
+  },
+  "p90_undercoverage_caveat": "The 2026 P10\u2013P90 intervals under-cover (69.08% vs 80% target), meaning actual demand exceeds P90 MORE than 10% of the time. Critical-ratio suggestions clipped at P90 will therefore still under-prep on high-margin dishes during upside spikes.",
+  "newsvendor_all_50_with_shelf_cap": {
+    "rows": 43750,
+    "origins": 50,
+    "clipped_rows": 5250,
+    "clipped_share_pct": 12.0,
+    "app_current_prep_rule": "P50 (identical to P50 baseline below)",
+    "policies": {
+      "P50": {
+        "waste_cost_inr": 5287060.16,
+        "lost_margin_inr": 37460475.54,
+        "total_cost_inr": 42747535.7
+      },
+      "P60": {
+        "waste_cost_inr": 7598330.22,
+        "lost_margin_inr": 26982907.07,
+        "total_cost_inr": 34581237.29
+      },
+      "P70": {
+        "waste_cost_inr": 10455821.02,
+        "lost_margin_inr": 18894655.49,
+        "total_cost_inr": 29350476.51
+      },
+      "P80": {
+        "waste_cost_inr": 13801215.92,
+        "lost_margin_inr": 12947369.88,
+        "total_cost_inr": 26748585.8
+      },
+      "critical_ratio": {
+        "waste_cost_inr": 13444293.87,
+        "lost_margin_inr": 12520170.58,
+        "total_cost_inr": 25964464.46
+      }
+    },
+    "paired_cr_minus_p50_per_origin": {
+      "mean_diff": -335661.42,
+      "ci_low": -353581.21,
+      "ci_high": -317523.92,
+      "ci_level": 0.95,
+      "cr_wins_origins": 50,
+      "total_origins": 50
+    },
+    "paired_cr_minus_p80_per_origin": {
+      "mean_diff": -15682.43,
+      "ci_low": -17528.87,
+      "ci_high": -13729.1,
+      "ci_level": 0.95,
+      "cr_wins_origins": 49,
+      "total_origins": 50
+    }
+  },
+  "newsvendor_all_50_without_shelf_cap": {
+    "rows": 43750,
+    "origins": 50,
+    "clipped_rows": 5250,
+    "clipped_share_pct": 12.0,
+    "app_current_prep_rule": "P50 (identical to P50 baseline below)",
+    "policies": {
+      "P50": {
+        "waste_cost_inr": 5287060.16,
+        "lost_margin_inr": 37460475.54,
+        "total_cost_inr": 42747535.7
+      },
+      "P60": {
+        "waste_cost_inr": 7598330.22,
+        "lost_margin_inr": 26982907.07,
+        "total_cost_inr": 34581237.29
+      },
+      "P70": {
+        "waste_cost_inr": 10455821.02,
+        "lost_margin_inr": 18894655.49,
+        "total_cost_inr": 29350476.51
+      },
+      "P80": {
+        "waste_cost_inr": 13801215.92,
+        "lost_margin_inr": 12947369.88,
+        "total_cost_inr": 26748585.8
+      },
+      "critical_ratio": {
+        "waste_cost_inr": 13444293.87,
+        "lost_margin_inr": 12520170.58,
+        "total_cost_inr": 25964464.46
+      }
+    },
+    "paired_cr_minus_p50_per_origin": {
+      "mean_diff": -335661.42,
+      "ci_low": -353581.21,
+      "ci_high": -317523.92,
+      "ci_level": 0.95,
+      "cr_wins_origins": 50,
+      "total_origins": 50
+    },
+    "paired_cr_minus_p80_per_origin": {
+      "mean_diff": -15682.43,
+      "ci_low": -17528.87,
+      "ci_high": -13729.1,
+      "ci_level": 0.95,
+      "cr_wins_origins": 49,
+      "total_origins": 50
+    }
+  },
+  "newsvendor_holdout_26_to_50_with_shelf_cap": {
+    "rows": 21875,
+    "origins": 25,
+    "clipped_rows": 2625,
+    "clipped_share_pct": 12.0,
+    "app_current_prep_rule": "P50 (identical to P50 baseline below)",
+    "policies": {
+      "P50": {
+        "waste_cost_inr": 2534379.75,
+        "lost_margin_inr": 19715709.94,
+        "total_cost_inr": 22250089.69
+      },
+      "P60": {
+        "waste_cost_inr": 3636449.18,
+        "lost_margin_inr": 14310119.56,
+        "total_cost_inr": 17946568.73
+      },
+      "P70": {
+        "waste_cost_inr": 5008413.91,
+        "lost_margin_inr": 10090481.3,
+        "total_cost_inr": 15098895.22
+      },
+      "P80": {
+        "waste_cost_inr": 6623816.18,
+        "lost_margin_inr": 6948424.06,
+        "total_cost_inr": 13572240.24
+      },
+      "critical_ratio": {
+        "waste_cost_inr": 6453797.61,
+        "lost_margin_inr": 6691604.72,
+        "total_cost_inr": 13145402.34
+      }
+    },
+    "paired_cr_minus_p50_per_origin": {
+      "mean_diff": -364187.49,
+      "ci_low": -384828.63,
+      "ci_high": -342156.38,
+      "ci_level": 0.95,
+      "cr_wins_origins": 25,
+      "total_origins": 25
+    },
+    "paired_cr_minus_p80_per_origin": {
+      "mean_diff": -17073.52,
+      "ci_low": -19090.35,
+      "ci_high": -15100.3,
+      "ci_level": 0.95,
+      "cr_wins_origins": 25,
+      "total_origins": 25
+    }
+  },
+  "newsvendor_by_confidence_holdout": {
+    "high": {
+      "rows": 6910,
+      "clipped_rows": 877,
+      "P50_total_inr": 9048688.9,
+      "CR_total_inr": 5586453.56,
+      "CR_minus_P50_inr": -3462235.33
+    },
+    "medium": {
+      "rows": 7518,
+      "clipped_rows": 949,
+      "P50_total_inr": 8450289.08,
+      "CR_total_inr": 4853722.54,
+      "CR_minus_P50_inr": -3596566.55
+    },
+    "low": {
+      "rows": 7447,
+      "clipped_rows": 799,
+      "P50_total_inr": 4751111.71,
+      "CR_total_inr": 2705226.23,
+      "CR_minus_P50_inr": -2045885.48
+    }
+  },
+  "sensitivity_pre_registered": [
+    {
+      "scenario": "salvage=0.0, shelf_cap=True",
+      "salvage_fraction": 0.0,
+      "price_mult": 1.0,
+      "cost_mult": 1.0,
+      "shelf_cap": true,
+      "P50_total_inr": 42747535.7,
+      "P80_total_inr": 26748585.8,
+      "CR_total_inr": 25964464.46,
+      "CR_minus_P50_inr": -16783071.24
+    },
+    {
+      "scenario": "salvage=0.0, shelf_cap=False",
+      "salvage_fraction": 0.0,
+      "price_mult": 1.0,
+      "cost_mult": 1.0,
+      "shelf_cap": false,
+      "P50_total_inr": 42747535.7,
+      "P80_total_inr": 26748585.8,
+      "CR_total_inr": 25964464.46,
+      "CR_minus_P50_inr": -16783071.24
+    },
+    {
+      "scenario": "salvage=0.25, shelf_cap=True",
+      "salvage_fraction": 0.25,
+      "price_mult": 1.0,
+      "cost_mult": 1.0,
+      "shelf_cap": true,
+      "P50_total_inr": 41425770.66,
+      "P80_total_inr": 23298281.82,
+      "CR_total_inr": 22023956.79,
+      "CR_minus_P50_inr": -19401813.87
+    },
+    {
+      "scenario": "salvage=0.25, shelf_cap=False",
+      "salvage_fraction": 0.25,
+      "price_mult": 1.0,
+      "cost_mult": 1.0,
+      "shelf_cap": false,
+      "P50_total_inr": 41425770.66,
+      "P80_total_inr": 23298281.82,
+      "CR_total_inr": 22023956.79,
+      "CR_minus_P50_inr": -19401813.87
+    },
+    {
+      "scenario": "salvage=0.5, shelf_cap=True",
+      "salvage_fraction": 0.5,
+      "price_mult": 1.0,
+      "cost_mult": 1.0,
+      "shelf_cap": true,
+      "P50_total_inr": 40104005.62,
+      "P80_total_inr": 19847977.84,
+      "CR_total_inr": 17715505.36,
+      "CR_minus_P50_inr": -22388500.26
+    },
+    {
+      "scenario": "salvage=0.5, shelf_cap=False",
+      "salvage_fraction": 0.5,
+      "price_mult": 1.0,
+      "cost_mult": 1.0,
+      "shelf_cap": false,
+      "P50_total_inr": 40104005.62,
+      "P80_total_inr": 19847977.84,
+      "CR_total_inr": 17715505.36,
+      "CR_minus_P50_inr": -22388500.26
+    },
+    {
+      "scenario": "price_mult=0.8, shelf_cap=True",
+      "salvage_fraction": 0.0,
+      "price_mult": 0.8,
+      "cost_mult": 1.0,
+      "shelf_cap": true,
+      "P50_total_inr": 33524114.51,
+      "P80_total_inr": 23553589.8,
+      "CR_total_inr": 22960691.79,
+      "CR_minus_P50_inr": -10563422.72
+    },
+    {
+      "scenario": "price_mult=1.2, shelf_cap=True",
+      "salvage_fraction": 0.0,
+      "price_mult": 1.2,
+      "cost_mult": 1.0,
+      "shelf_cap": true,
+      "P50_total_inr": 51970956.89,
+      "P80_total_inr": 29943581.8,
+      "CR_total_inr": 28547384.61,
+      "CR_minus_P50_inr": -23423572.28
+    },
+    {
+      "scenario": "cost_mult=0.8, shelf_cap=True",
+      "salvage_fraction": 0.0,
+      "price_mult": 1.0,
+      "cost_mult": 0.8,
+      "shelf_cap": true,
+      "P50_total_inr": 43421449.75,
+      "P80_total_inr": 24593864.64,
+      "CR_total_inr": 23326970.16,
+      "CR_minus_P50_inr": -20094479.59
+    },
+    {
+      "scenario": "cost_mult=1.2, shelf_cap=True",
+      "salvage_fraction": 0.0,
+      "price_mult": 1.0,
+      "cost_mult": 1.2,
+      "shelf_cap": true,
+      "P50_total_inr": 42073621.65,
+      "P80_total_inr": 28903306.96,
+      "CR_total_inr": 28206067.44,
+      "CR_minus_P50_inr": -13867554.21
+    }
+  ]
+}

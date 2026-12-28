@@ -25,6 +25,7 @@ import { Collapsible } from "../components/ui/Collapsible";
 import { EmptyState } from "../components/ui/EmptyState";
 import { InfoTooltip } from "../components/ui/InfoTooltip";
 import { useToast } from "../components/ui/Toast";
+import ConfidenceStrip from "../components/ConfidenceStrip";
 import {
   TOOLTIPS,
   formatShortDate,
@@ -348,6 +349,7 @@ export default function OrdersPage({
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">Orders</h1>
+          <div className="mt-1"><ConfidenceStrip outletId={outletId} mode={mode} /></div>
           <p className="text-sm text-slate-600 mt-0.5 flex flex-wrap items-center gap-1.5">
             <span>Draft with Agentic AI, approve, send to your test email, and receive deliveries.</span>
             <Badge tone={smtpConfigured ? "success" : "amber"}>

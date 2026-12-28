@@ -25,6 +25,7 @@ import { Collapsible } from "../components/ui/Collapsible";
 import { EmptyState } from "../components/ui/EmptyState";
 import { InfoTooltip } from "../components/ui/InfoTooltip";
 import { useToast } from "../components/ui/Toast";
+import ConfidenceStrip from "../components/ConfidenceStrip";
 import {
   OFFER_ACTION_LABELS,
   TOOLTIPS,
@@ -538,6 +539,7 @@ export default function StockPage({
             Stock
             <InfoTooltip text={TOOLTIPS.oldestFirst} label="How stock is counted" />
           </h1>
+          <div className="mt-1"><ConfidenceStrip outletId={outletId} mode={mode} /></div>
           <p className="text-sm text-slate-600 mt-0.5">
             One row per ingredient. Click any row to inspect, edit, or discard individual batches.
           </p>

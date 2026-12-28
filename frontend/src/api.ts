@@ -1876,6 +1876,76 @@ export function postIntradayDemoClear(outlet_id: string): Promise<{ outlet_id: s
   });
 }
 
+export interface UncertaintyDishConfidence {
+  menu_item_id: string;
+  menu_item_name: string;
+  confidence: "high" | "medium" | "low";
+  uncertainty_score: number;
+  rel_width: number;
+  recent_wape_pct: number;
+  rule_explanation: string;
+  drift_overlay_evaluated: boolean;
+}
+
+export interface CriticalRatioRow {
+  status: "proposed" | "not_computable";
+  menu_item_id: string;
+  menu_item_name: string;
+  regular_price_inr: number;
+  recipe_cost_inr: number;
+  unit_gross_margin_inr: number;
+  cost_of_unsold_inr: number;
+  raw_critical_ratio: number | null;
+  effective_quantile: number | null;
+  clipped: boolean;
+  clip_reason: string | null;
+  p10?: number;
+  p50?: number;
+  p90?: number;
+  limiting_shelf_life_days?: number;
+  suggested_qty_uncapped: number | null;
+  shelf_life_cap_qty: number | null;
+  shelf_life_capped: boolean;
+  suggested_qty: number | null;
+  arithmetic: string;
+  confidence?: "high" | "medium" | "low";
+  rule_explanation?: string;
+}
+
+export interface UncertaintyPlanResponse {
+  available: boolean;
+  outlet_id: string;
+  forecast_date?: string;
+  wording: string;
+  outlet_label: "high" | "medium" | "low";
+  outlet_score?: number;
+  outlet_rule_explanation: string;
+  summary_counts: { high: number; medium: number; low: number };
+  by_dish: Record<string, UncertaintyDishConfidence>;
+  live_drift_overlay: {
+    evaluated: boolean;
+    fallback_to_baseline: boolean;
+    alert_active: boolean;
+    as_of_date?: string;
+    note: string;
+  } | null;
+  critical_ratio_plan: CriticalRatioRow[];
+  baseline_sS_unchanged?: boolean;
+}
+
+export function getUncertaintyPlan(
+  outletId: string,
+  mode: "synthetic" | "uploaded" = "synthetic",
+  salvage = 0.0
+): Promise<UncertaintyPlanResponse> {
+  const q = new URLSearchParams({ outlet_id: outletId, mode, salvage: String(salvage) });
+  return fetchJson(`/api/uncertainty/plan?${q.toString()}`);
+}
+
+export function getUncertaintyEval(): Promise<Record<string, unknown>> {
+  return fetchJson("/api/uncertainty/eval");
+}
+
 export function askAssistant(question: string): Promise<AssistantResponse> {
   return fetchJson("/api/assistant/ask", {
     method: "POST",

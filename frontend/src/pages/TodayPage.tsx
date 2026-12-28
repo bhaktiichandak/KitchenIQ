@@ -37,6 +37,7 @@ import { EmptyState } from "../components/ui/EmptyState";
 import { InfoTooltip } from "../components/ui/InfoTooltip";
 import { useToast } from "../components/ui/Toast";
 import IntradayReplanPanel from "../components/IntradayReplanPanel";
+import ConfidenceStrip from "../components/ConfidenceStrip";
 import {
   TOOLTIPS,
   formatDayHeading,
@@ -348,6 +349,7 @@ export default function TodayPage({
             Range: {Math.round(live.today_totals.units_p10)}–{Math.round(live.today_totals.units_p90)} plates
           </span>
         </p>
+        <ConfidenceStrip outletId={outletId} mode={mode} showCriticalRatio />
 
         {menu?.offer_comparison.has_approved_offers && (
           <div className="space-y-3 pt-1">

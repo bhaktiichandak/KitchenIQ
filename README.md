@@ -402,3 +402,27 @@ Accessible via **Today → Intraday Replan** (lazy-loaded so the default `Today`
   - Desktop Busy Day: [26_intraday_replan_busy_desktop.png](docs/screenshots/26_intraday_replan_busy_desktop.png)
   - Desktop Slow Day: [27_intraday_replan_slow_desktop.png](docs/screenshots/27_intraday_replan_slow_desktop.png)
   - Mobile Busy Day: [28_intraday_replan_mobile.png](docs/screenshots/28_intraday_replan_mobile.png)
+
+---
+
+## 7. Phase 2: Uncertainty-Aware Planning (`2.1`, `2.2`, `2.5` · `baseline_sS` Unchanged)
+
+- **Frozen config committed BEFORE evaluation:** `src/uncertainty/config.py` committed alone at **`1b8db3c`** (`2026-12-28 13:58:32 +0530`); evaluation written to `reports/uncertainty/phase2_eval.json` at **`2026-12-28 14:04:17 +0530`** (zero tuning after seeing holdout origins 26–50).
+- **Data sources (strictly separated, never mixed):**
+  - *Synthetic out-of-sample evaluation:* `data/extended/synthetic/backtest_2026_daily.csv` — `50` weekly origins (`2026-01-04..2026-12-13`, `43,750` rows), completely outside the `2024–2025` training/calibration window (NOT Dec 2025 backtest draws).
+  - *Real QR orders:* **`N/A — 0 real orders`** in `customer_orders_v1.sqlite`.
+- **2.1 Confidence labels** (visible with hover rule on **Today**, **Orders**, and **Stock**):
+  - Calibrated on **origins 1–25** (`2026-01-04..2026-06-21`, `21,875` rows) via tertiles of `0.5 * (rel_width / 0.682085) + 0.5 * (recent_28d_wape / 24.462456)` (`high <= 0.905879`, `low >= 1.130726`). **`drift_fallback` is excluded** from the evaluated label (cannot be reproduced per 2026 origin) and shown only as an **unevaluated live-only overlay**.
+  - Wording: *"Reflects the forecast range width and recent error — not a guarantee that the forecast is right."*
+  - **Held-out origins 26–50 (`21,875` rows):**
+    - `high`: `6,910` (`31.59%`) · `mean_actual = 60.28` · **`WAPE = 20.04%`** · `cov = 68.34%` · `MAE = 12.08`
+    - `medium`: `7,518` (`34.37%`) · `mean_actual = 32.36` · **`WAPE = 25.34%`** · `cov = 69.73%` · `MAE = 8.20`
+    - `low`: `7,447` (`34.04%`) · `mean_actual = 16.72` · **`WAPE = 34.08%`** · `cov = 67.25%` · `MAE = 5.70`
+    - `WAPE` separates cleanly **inside every horizon day `h1..h7`** (e.g. `h1: 18.43% < 24.27% < 31.01%`, `h7: 19.71% < 25.80% < 35.26%`), proving labels are not just a horizon proxy; **MAE runs reversed purely because of volume mix** (`60.28` vs `16.72` avg plates). Empirical coverage under-covers `80%` across all 3 labels.
+- **2.2 & 2.5 Critical-ratio (newsvendor) prep (clipped strictly to `[P10, P90]` — zero extrapolation):**
+  - Formula: `GM / (GM + recipe_cost * (1 - salvage))`; `12.0%` of rows clipped (`> 0.90` → `P90`, `< 0.10` → `P10`). Shelf-life cap formula: `L_m * P50` (`L_m = min ingredient shelf_life_days`; never bound on single-day prep since `L_m >= 2`). Current app prep rule is `P50`.
+  - **All 50 synthetic 2026 origins (`waste_cost + lost_margin`):** `P50` **`₹42,747,535.70`** · `P60` `₹34,581,237.29` · `P70` `₹29,350,476.51` · `P80` `₹26,748,585.80` · **`critical_ratio` `₹25,964,464.46`** (paired `CR − P50`: `−₹335,661.42`, 95% CI `[−₹353,581.21, −₹317,523.92]`, wins `50/50`; paired `CR − P80`: `−₹15,682.43`, 95% CI `[−₹17,528.87, −₹13,729.10]`, wins `49/50`).
+  - **Under-coverage caveat:** `2026 P10–P90` coverage is **`69.08%`** (vs `80%` target), so actual demand exceeds `P90` more than `10%` of the time; `P90`-clipped suggestions still under-prep on upside spikes.
+- **Re-run:** `.\venv\Scripts\python.exe -m src.uncertainty.evaluate`
+- **Warm request latencies (before → after):** Today `48.2 / 54.5 ms` → `37.1 / 51.8 ms`; Orders `153.8 / 177.9 ms` → `121.5 / 134.1 ms`; Stock `29.9 / 38.8 ms` → `23.3 / 28.3 ms`; `/api/uncertainty/plan`: `25.0 / 29.5 ms`.
+- **Optional (not built):** `2.3` Staged decisions (~3–4h); `2.4` Low-confidence review flag form (~2–3h).

@@ -46,6 +46,8 @@ from src.intraday.config import DEFAULT_INTRADAY_DB
 from src.intraday.demo import seed_demo_day
 from src.intraday.planner import compute_intraday_replan, load_day_forecast_df
 from src.intraday.store import IntradayStore
+from src.uncertainty.confidence import get_live_confidence_bundle
+from src.uncertainty.newsvendor import build_outlet_critical_ratio_plan
 
 load_local_env()
 from src.auth.store import (
@@ -2246,6 +2248,36 @@ def create_app(
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except TransferValidationError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/uncertainty/plan")
+    def get_uncertainty_plan(
+        outlet_id: str = "OUT01",
+        mode: Literal["synthetic", "uploaded"] = "synthetic",
+        salvage: float = Query(default=0.0, ge=0.0, le=0.9),
+        user: AuthUser = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        _check_outlet(user, outlet_id)
+        conf = get_live_confidence_bundle(outlet_id=outlet_id, mode=mode)
+        if not conf.get("available"):
+            return {**conf, "critical_ratio_plan": []}
+        from src.orders.sales_progress import today_local_str
+        day_df, _ = load_day_forecast_df(outlet_id=outlet_id, sale_date=today_local_str(), mode=mode)
+        cr_rows = build_outlet_critical_ratio_plan(day_df=day_df, salvage_fraction=salvage) if not day_df.empty else []
+        for row in cr_rows:
+            d_conf = conf["by_dish"].get(row["menu_item_id"])
+            if d_conf:
+                row["confidence"] = d_conf["confidence"]
+                row["rule_explanation"] = d_conf["rule_explanation"]
+        return {**conf, "critical_ratio_plan": cr_rows, "baseline_sS_unchanged": True}
+
+    @app.get("/api/uncertainty/eval")
+    def get_uncertainty_eval(
+        user: AuthUser = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        eval_path = config.PROJECT_ROOT / "reports" / "uncertainty" / "phase2_eval.json"
+        if not eval_path.exists():
+            return {"available": False}
+        return {"available": True, **_read_json(eval_path)}
 
     @app.get("/api/intraday/replan")
     def get_intraday_replan(
