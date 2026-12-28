@@ -1,0 +1,63 @@
+{
+  "is_synthetic_simulation": true,
+  "seed": 42,
+  "config": {
+    "service_open_hour": 10,
+    "service_close_hour": 22,
+    "min_real_days_for_learned_curve": 14,
+    "outlier_pct_threshold": 0.25,
+    "consecutive_hours_required": 2,
+    "overdispersion_phi": 1.5,
+    "band_z": 1.2815515655446004,
+    "min_expected_for_pct_check": 15.0,
+    "shrinkage_prior_share": 0.3,
+    "dish_extra_shrinkage_weight": 0.5,
+    "correction_min": 0.6,
+    "correction_max": 1.6,
+    "low_conf_min_completed_hours": 2,
+    "low_conf_min_elapsed_share": 0.15,
+    "low_conf_min_orders": 5,
+    "high_conf_min_elapsed_share": 0.4,
+    "high_conf_min_orders": 20,
+    "demo_busy_multiplier": 1.45,
+    "demo_slow_multiplier": 0.6
+  },
+  "day_model_from_backtest": {
+    "mean_outlet_day_p50": 893.8,
+    "day_p10": 648.7,
+    "day_p90": 1138.8,
+    "empirical_rel_error_sd": 0.1243,
+    "empirical_rel_half_band_80": 0.2742
+  },
+  "normal_days_fpr": {
+    "days": 1000,
+    "alarms": 193,
+    "alarms_per_100_days": 19.3,
+    "alarms_above": 100,
+    "alarms_below": 93,
+    "detection_rate_pct": 19.3,
+    "mean_delay_completed_hours": 3.0,
+    "median_delay_completed_hours": 2.0
+  },
+  "busy_day_detection": {
+    "days": 200,
+    "alarms": 200,
+    "alarms_per_100_days": 100.0,
+    "alarms_above": 200,
+    "alarms_below": 0,
+    "detection_rate_pct": 100.0,
+    "mean_delay_completed_hours": 2.33,
+    "median_delay_completed_hours": 2.0
+  },
+  "slow_day_detection": {
+    "days": 200,
+    "alarms": 200,
+    "alarms_per_100_days": 100.0,
+    "alarms_above": 0,
+    "alarms_below": 200,
+    "detection_rate_pct": 100.0,
+    "mean_delay_completed_hours": 2.28,
+    "median_delay_completed_hours": 2.0
+  },
+  "honesty_note": "Simulated evaluation using frozen config (NO tuning). Day-level error comes from the 2024\u20132025 backtest CSV; hourly counts use overdispersed Poisson noise around the assumed curve. Nowcast accuracy cannot be validated until real hourly data exists."
+}

@@ -42,6 +42,10 @@ from src.transfers.monte_carlo import run_monte_carlo_transfer_eval
 from src.transfers.policy import load_ingredient_meta, load_transfer_routes
 from src.transfers.store import TransferConflictError, TransferStore, TransferValidationError
 from src.transfers.suggestions import generate_transfer_suggestions
+from src.intraday.config import DEFAULT_INTRADAY_DB
+from src.intraday.demo import seed_demo_day
+from src.intraday.planner import compute_intraday_replan, load_day_forecast_df
+from src.intraday.store import IntradayStore
 
 load_local_env()
 from src.auth.store import (
@@ -364,6 +368,23 @@ def _df_to_records(df: pd.DataFrame) -> list[dict[str, Any]]:
     return [{k: _clean_value(val) for k, val in row.items()} for row in df.to_dict("records")]
 
 
+class IntradayReasonRequest(BaseModel):
+    reason_tag: Literal["event", "weather", "promo", "other"]
+    reason_note: str = Field(default="", max_length=300)
+
+
+class IntradayDemoSeedRequest(BaseModel):
+    outlet_id: str = "OUT01"
+    scenario: Literal["busy_day", "slow_day"] = "busy_day"
+    through_hour: int = Field(default=15, ge=10, le=21)
+    mode: Literal["synthetic", "uploaded"] = "synthetic"
+    confirm: bool = False
+
+
+class IntradayDemoClearRequest(BaseModel):
+    outlet_id: str = "OUT01"
+
+
 def _read_json(path: Path) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
@@ -374,12 +395,14 @@ def create_app(
     ledger_db_path: Path | None = None,
     auth_db_path: Path | None = None,
     orders_db_path: Path | None = None,
+    intraday_db_path: Path | None = None,
 ) -> FastAPI:
-    """Create the FastAPI application with injectable SQLite approvals, ledger, auth & orders DBs."""
+    """Create the FastAPI application with injectable SQLite approvals, ledger, auth, orders & intraday DBs."""
     db_path = Path(sqlite_path) if sqlite_path is not None else DEFAULT_APPROVALS_DB
     l_path = Path(ledger_db_path) if ledger_db_path is not None else DEFAULT_LEDGER_DB
     a_path = Path(auth_db_path) if auth_db_path is not None else DEFAULT_AUTH_DB
     o_path = Path(orders_db_path) if orders_db_path is not None else DEFAULT_ORDERS_DB
+    i_path = Path(intraday_db_path) if intraday_db_path is not None else DEFAULT_INTRADAY_DB
     tools = KitchenIQTools(sqlite_path=db_path, dataset_version="v3_warmup")
     assistant = KitchenIQAssistant(tools=tools, llm_client=MockOfflineLLMClient())
     ledger = StockLedger(sqlite_path=l_path)
@@ -387,11 +410,14 @@ def create_app(
     email_wf = SupplierEmailWorkflow(sqlite_path=l_path)
     auth_store = AuthStore(sqlite_path=a_path)
     order_store = CustomerOrderStore(sqlite_path=o_path)
+    intraday_store = IntradayStore(sqlite_path=i_path)
     mgr_toolbox = ManagerAssistantToolbox(
         ledger=ledger,
         order_store=order_store,
         approvals_db_path=db_path,
         retriever=tools.retriever,
+        intraday_store=intraday_store,
+        transfer_store=transfer_store,
     )
     mgr_assistant = ManagerAssistantRunner(
         toolbox=mgr_toolbox,
@@ -487,6 +513,7 @@ def create_app(
     app.state.mgr_assistant = mgr_assistant
     app.state.ledger = ledger
     app.state.transfer_store = transfer_store
+    app.state.intraday_store = intraday_store
     app.state.auth_store = auth_store
 
     def get_current_user(request: Request) -> AuthUser:
@@ -2219,6 +2246,109 @@ def create_app(
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except TransferValidationError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/intraday/replan")
+    def get_intraday_replan(
+        outlet_id: str = "OUT01",
+        mode: Literal["synthetic", "uploaded"] = "synthetic",
+        source: Literal["real", "demo"] = "real",
+        user: AuthUser = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        _check_outlet(user, outlet_id)
+        return compute_intraday_replan(
+            outlet_id=outlet_id,
+            order_store=order_store,
+            intraday_store=intraday_store,
+            ledger=ledger,
+            transfer_store=transfer_store,
+            mode=mode,
+            source=source,
+            approvals_db_path=db_path,
+            log_if_outlier=True,
+        )
+
+    @app.get("/api/intraday/anomalies")
+    def get_intraday_anomalies(
+        outlet_id: str | None = None,
+        limit: int = Query(default=50, ge=1, le=200),
+        user: AuthUser = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        if outlet_id:
+            clean_oid = outlet_id.strip().upper()
+            _check_outlet(user, clean_oid)
+            rows = intraday_store.list_anomalies(outlet_id=clean_oid, limit=limit)
+        elif user.role in ("owner", "network_manager"):
+            rows = intraday_store.list_anomalies(outlet_id=None, limit=limit)
+        else:
+            rows = [r for oid in user.outlets for r in intraday_store.list_anomalies(outlet_id=oid, limit=limit)]
+        return {"anomalies": rows}
+
+    @app.get("/api/intraday/detector-eval")
+    def get_intraday_detector_eval(
+        user: AuthUser = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        eval_path = config.PROJECT_ROOT / "reports" / "intraday" / "detector_eval.json"
+        if not eval_path.exists():
+            return {"available": False}
+        return {"available": True, **_read_json(eval_path)}
+
+    @app.post("/api/intraday/anomalies/{log_id}/reason")
+    def post_intraday_anomaly_reason(
+        log_id: int,
+        body: IntradayReasonRequest,
+        user: AuthUser = Depends(require_roles("owner", "manager")),
+    ) -> dict[str, Any]:
+        rows = [r for r in intraday_store.list_anomalies(limit=500) if int(r["id"]) == int(log_id)]
+        if not rows:
+            raise HTTPException(status_code=404, detail=f"Anomaly log {log_id} not found.")
+        _check_outlet(user, str(rows[0]["outlet_id"]))
+        try:
+            return intraday_store.set_anomaly_reason(
+                log_id=log_id,
+                reason_tag=body.reason_tag,
+                reason_note=body.reason_note,
+                actor=user.username,
+                actor_role=user.role,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/intraday/demo/seed")
+    def post_intraday_demo_seed(
+        body: IntradayDemoSeedRequest,
+        user: AuthUser = Depends(require_roles("owner", "manager")),
+    ) -> dict[str, Any]:
+        _check_outlet(user, body.outlet_id)
+        if not body.confirm:
+            raise HTTPException(status_code=400, detail="Explicit confirmation (confirm=true) is required to seed demo hourly orders.")
+        from src.orders.sales_progress import today_local_str
+        sale_date = today_local_str()
+        day_df, _ = load_day_forecast_df(outlet_id=body.outlet_id, sale_date=sale_date, mode=body.mode)
+        if day_df.empty:
+            raise HTTPException(status_code=400, detail=f"No forecast available for {body.outlet_id} (mode='{body.mode}').")
+        return seed_demo_day(
+            store=intraday_store,
+            outlet_id=body.outlet_id,
+            sale_date=sale_date,
+            day_forecast_df=day_df,
+            scenario=body.scenario,
+            actor=user.username,
+            actor_role=user.role,
+            through_hour=body.through_hour,
+        )
+
+    @app.post("/api/intraday/demo/clear")
+    def post_intraday_demo_clear(
+        body: IntradayDemoClearRequest,
+        user: AuthUser = Depends(require_roles("owner", "manager")),
+    ) -> dict[str, Any]:
+        _check_outlet(user, body.outlet_id)
+        deleted = intraday_store.clear_demo_orders(
+            outlet_id=body.outlet_id,
+            actor=user.username,
+            actor_role=user.role,
+        )
+        return {"outlet_id": body.outlet_id.strip().upper(), "deleted_rows": deleted}
 
     @app.post("/api/town/seed-demo")
     def post_town_seed_demo(

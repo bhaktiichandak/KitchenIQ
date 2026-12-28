@@ -29,6 +29,8 @@ from src.forecasting.extend_2026 import EXTENDED_SYNTH_DIR
 from src.forecasting.insights import build_waste_and_margin_insights
 from src.forecasting.live_engine import EXTENDED_UPLOADED_DIR
 from src.forecasting.menu import build_cafe_menu
+from src.intraday.planner import compute_intraday_replan
+from src.intraday.store import IntradayStore
 from src.io_utils import read_csv_safe
 from src.ledger.shortage_risk import compute_expiry_offers_from_df, compute_shortage_risk_and_actions
 from src.ledger.stock_ledger import StockLedger
@@ -153,6 +155,18 @@ TOOL_DECLARATIONS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "get_intraday_replan",
+        "description": "Get Phase 1 intraday hourly replan (outlet-total cumulative outlier check over completed hours, morning vs revised forecast, prep changes, ingredient run-out hours, and proposed actions).",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "outlet_id": {"type": "string"},
+                "source": {"type": "string", "description": "'real' or 'demo'."},
+            },
+            "required": [],
+        },
+    },
+    {
         "name": "what_if_ingredient_unavailable",
         "description": "What-if simulation: dishes, plates, and revenue at risk if an ingredient runs out for N days.",
         "parameters": {
@@ -219,11 +233,15 @@ class ManagerAssistantToolbox:
         order_store: CustomerOrderStore,
         approvals_db_path,
         retriever: PolicyRetriever | None = None,
+        intraday_store: IntradayStore | None = None,
+        transfer_store=None,
     ) -> None:
         self.ledger = ledger
         self.order_store = order_store
         self.approvals_db_path = approvals_db_path
         self.retriever = retriever if retriever is not None else PolicyRetriever()
+        self.intraday_store = intraday_store
+        self.transfer_store = transfer_store
 
     def _assert_outlet_access(self, user: AuthUser, outlet_id: str) -> str:
         oid = (outlet_id or "").strip().upper()
@@ -280,6 +298,54 @@ class ManagerAssistantToolbox:
             return self._get_supplier_info(oid, str(args.get("query") or ""))
         if name == "search_policies_and_suppliers":
             return self._search_policies(str(args.get("query") or ""))
+        if name == "get_intraday_replan":
+            if self.intraday_store is None:
+                return {"available": False, "error": "Intraday store not configured."}
+            src_arg = str(args.get("source") or "real").strip().lower()
+            src_val: Literal["real", "demo"] = "demo" if src_arg == "demo" else "real"
+            res = compute_intraday_replan(
+                outlet_id=oid,
+                order_store=self.order_store,
+                intraday_store=self.intraday_store,
+                ledger=self.ledger,
+                transfer_store=self.transfer_store,
+                mode=mode,
+                source=src_val,
+                approvals_db_path=self.approvals_db_path,
+                log_if_outlier=False,
+            )
+            if not res.get("available"):
+                return res
+            mvr = res["morning_vs_revised"]
+            return {
+                "available": True,
+                "outlet_id": oid,
+                "sale_date": res["sale_date"],
+                "data_source": res["data_source"],
+                "curve_source": res["curve_source"],
+                "completed_hours": res["completed_hours"],
+                "actual_so_far": res["total_actual_so_far"],
+                "expected_so_far": res["expected_so_far"],
+                "miss_pct": res["miss_pct"],
+                "is_outlier": res["is_outlier"],
+                "outlier_direction": res["outlier_direction"],
+                "confidence": res["confidence"],
+                "applied_multiplier": res["applied_multiplier"],
+                "morning_day_forecast_p50": res["morning_day_forecast_p50"],
+                "revised_day_forecast_p50": res["revised_day_forecast_p50"],
+                "morning_remaining_units": res["morning_remaining_units"],
+                "revised_remaining_units": res["revised_remaining_units"],
+                "shortages_count": mvr["shortages_count"],
+                "top_prep_changes": mvr["prep_rows"][:5],
+                "top_shortages": mvr["shortages"][:5],
+                "urgent_order_drafts_count": len(mvr["urgent_order_drafts"]),
+                "expiry_offer_suggestions_count": len(mvr["expiry_offer_suggestions"]),
+                "emergency_transfer_suggestions_count": len(mvr["emergency_transfer_suggestions"]),
+                "formula": res["formula"],
+                "honesty_note": res["honesty_note"],
+                "sources": [res["data_source"], f"curve:{res['curve_source']}", "live_forecast_today.csv"],
+                "next_step": {"label": "Open Today → Intraday Replan", "screen": "today"},
+            }
         if name == "what_if_ingredient_unavailable":
             return what_if_ingredient_unavailable(
                 outlet_id=oid,

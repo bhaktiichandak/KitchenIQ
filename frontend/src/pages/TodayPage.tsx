@@ -36,6 +36,7 @@ import { Collapsible } from "../components/ui/Collapsible";
 import { EmptyState } from "../components/ui/EmptyState";
 import { InfoTooltip } from "../components/ui/InfoTooltip";
 import { useToast } from "../components/ui/Toast";
+import IntradayReplanPanel from "../components/IntradayReplanPanel";
 import {
   TOOLTIPS,
   formatDayHeading,
@@ -83,6 +84,7 @@ export default function TodayPage({
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [seeding, setSeeding] = useState(false);
   const [showPrepSheet, setShowPrepSheet] = useState(false);
+  const [subView, setSubView] = useState<"today" | "intraday">("today");
 
   async function loadAll() {
     setError(null);
@@ -296,10 +298,41 @@ export default function TodayPage({
             {formatDayHeading(live.meta.today)}
             {weatherToday ? ` · ${weatherToday.weather_condition}, ${Math.round(weatherToday.temperature_c)}°C` : ""}
           </div>
-          <Button size="sm" variant="secondary" onClick={() => setShowPrepSheet(true)}>
-            Print prep sheet
-          </Button>
+          <div className="flex items-center gap-2 flex-wrap">
+            <div className="inline-flex bg-slate-100 border border-slate-200 rounded-lg p-0.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setSubView("today")}
+                className={`px-3 py-1 rounded-md font-medium cursor-pointer ${subView === "today" ? "bg-white text-slate-900 shadow-2xs" : "text-slate-600"}`}
+              >
+                Today Plan
+              </button>
+              <button
+                type="button"
+                onClick={() => setSubView("intraday")}
+                className={`px-3 py-1 rounded-md font-medium cursor-pointer ${subView === "intraday" ? "bg-white text-indigo-800 shadow-2xs" : "text-slate-600"}`}
+              >
+                Intraday Replan
+              </button>
+            </div>
+            {subView === "today" && (
+              <Button size="sm" variant="secondary" onClick={() => setShowPrepSheet(true)}>
+                Print prep sheet
+              </Button>
+            )}
+          </div>
         </div>
+      </header>
+      {subView === "intraday" ? (
+        <IntradayReplanPanel
+          outletId={outletId}
+          mode={mode}
+          userRole={userRole}
+          onNavigate={onNavigate}
+        />
+      ) : (
+        <>
+        <section className="space-y-2">
         <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
           {headline}
         </h1>
@@ -407,7 +440,7 @@ export default function TodayPage({
             )}
           </div>
         )}
-      </header>
+      </section>
 
       {/* Compact Sold-So-Far-Today vs Full-Day Forecast Card */}
       {salesProgress && (
@@ -848,6 +881,8 @@ export default function TodayPage({
             </section>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

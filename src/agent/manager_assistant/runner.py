@@ -198,6 +198,9 @@ def _offline_route_tools(question: str, outlet_id: str) -> list[tuple[str, dict[
         return [("what_if_offer_applied", {"outlet_id": target_oid, "dish_name": dish, "discount_pct": disc, "uplift_pct": 30.0})]
 
     calls: list[tuple[str, dict[str, Any]]] = []
+    if any(k in ql for k in ("intraday", "replan", "adjust prep", "adjust today", "remaining prep", "run out today")):
+        src = "demo" if "demo" in ql else "real"
+        calls.append(("get_intraday_replan", {"outlet_id": target_oid, "source": src}))
     if any(k in ql for k in ("sold so far", "so far today", "pace", "progress")):
         calls.append(("get_sold_so_far_today", {"outlet_id": target_oid}))
     if any(k in ql for k in ("margin", "food cost", "profit", "waste cost", "most expensive dish")):
@@ -257,6 +260,23 @@ def render_plain_template(tool_outputs: list[dict[str, Any]]) -> str:
                 lines.append(f"- {exp['causal_disclaimer']}")
             lines.append(f"- {res['no_customer_data_note']}")
             sections.append("\n".join(lines))
+
+        elif name == "get_intraday_replan":
+            if not res.get("available"):
+                sections.append(f"### Intraday Replan\n- {res.get('message', res.get('error', 'Unavailable.'))}")
+            else:
+                status_txt = f"OUTLIER ({res['outlier_direction']})" if res["is_outlier"] else "On track"
+                lines = [
+                    f"### Intraday Replan ({res['outlet_id']}, {res['sale_date']}, source: {res['data_source']})",
+                    f"- Status: **{status_txt}** · Confidence: **{res['confidence']}** · Completed hours: {res['completed_hours']} · Curve: `{res['curve_source']}`",
+                    f"- Actual vs Expected (completed hours): **{res['actual_so_far']} vs {res['expected_so_far']}** ({res['miss_pct']}%)",
+                    f"- Day forecast P50: **{res['morning_day_forecast_p50']} → {res['revised_day_forecast_p50']}** (multiplier {res['applied_multiplier']})",
+                    f"- Remaining units: **{res['morning_remaining_units']} → {res['revised_remaining_units']}**",
+                    f"- Proposed actions (approval required): {res['urgent_order_drafts_count']} order draft(s), {res['expiry_offer_suggestions_count']} offer(s), {res['emergency_transfer_suggestions_count']} transfer(s)",
+                    f"- Formula: `{res['formula']}`",
+                    f"- *{res['honesty_note']}*",
+                ]
+                sections.append("\n".join(lines))
 
         elif name == "get_sold_so_far_today":
             lines = [

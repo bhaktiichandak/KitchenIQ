@@ -369,3 +369,24 @@ flowchart LR
 - **`stress_v3_fixed`:** `baseline_sS` (default) **`₹2,140,496.15`** (SL `95.84%`) < `proposed_heuristic` `₹2,435,674.37` (SL `95.27%`) < `do_nothing` `₹6,295,495.88` (SL `68.86%`).
 - **Unmitigated risk (`v3`):** `warmup` Brier **`0.0712`** (uncertain `175`: `0.2143`, bias `-0.0441`); `stress` Brier **`0.0319`** (uncertain `86`: `0.1854`, bias `-0.0111`).
 - **Temporal leakage fix:** Earlier `v1`/`v2` PO tables exposed future `delay_days` and double-counted delay jitter. `v3` (`4393d35`) split decision-time POs from eval-only arrivals; `v3_fixed` (`c0e79d4`) made `baseline_sS`'s rolling `on_order_now` strictly causal and credited post-day-7 POs consistently. Full audit: [reports/v3_leakage_audit.md](reports/v3_leakage_audit.md). Earlier `v1`, `v2`, and old `v3` outputs are **superseded**.
+
+---
+
+## 6. Phase 1: Intraday Replan (Read-Only Proposals · Model Unchanged)
+
+Accessible via **Today → Intraday Replan** (lazy-loaded so the default `Today` screen stays fast).
+
+- **Isolated runtime DB:** `data/simulated/intraday_replan_v1.sqlite` (explicitly gitignored and checked by `tests/test_repo_hygiene.py`). Demo hourly orders (`busy_day` / `slow_day`) stay strictly inside `demo_hourly_orders` (`is_demo = 1`) and never touch `customer_orders` or `real_daily_sales`.
+- **Service hours & curve:** Opening hours configured in `src/intraday/config.py` (`10:00–22:00`, local timezone `KITCHENIQ_TIMEZONE`). Uses a learned hourly curve once an outlet has `>= 14` prior completed real QR days; otherwise uses the labelled **assumed curve**. Orders outside service hours are tracked separately without error.
+- **Outlet-total cumulative outlier rule:** Compares **cumulative actual vs cumulative expected** over **completed hours only** (never partial hours, and zero-order days stay at `1.0x` on the morning plan). Cumulative bands combine **daily P10–P90 uncertainty + hourly overdispersed Poisson count noise (`φ = 1.5`)**. Triggers only after **`2` consecutive completed hours** off-track in the same direction (`above` or `below`). Per-dish numbers are used only for the prep list, with extra shrinkage toward the outlet multiplier.
+- **Bounded nowcast (model untouched):** `clip((elapsed_share * raw_ratio + 0.30 * 1.0) / (elapsed_share + 0.30), 0.60, 1.60)` applied to remaining hours only. Morning vs revised plan shows remaining prep, estimated ingredient run-out hours, and proposed urgent PO / expiry-offer / emergency-transfer suggestions (all require manager approval on existing screens).
+- **Simulated detector behaviour (untuned frozen config, `reports/intraday/detector_eval.json`):**
+  - Normal days (`1,000` simulated days, empirical backtest day-error SD `0.1243`, overdispersed Poisson hourly noise): **`19.3` alarms / 100 days** (`100` above / `93` below; mean delay `3.0` completed hours, median `2.0`).
+  - `busy_day` (`+45%`, `200` days): **`100.0%` detection**, mean delay **`2.33` completed hours** (median `2.0`).
+  - `slow_day` (`−40%`, `200` days): **`100.0%` detection**, mean delay **`2.28` completed hours** (median `2.0`).
+- **Re-run detector evaluation:** `.\venv\Scripts\python.exe -m src.intraday.evaluate_detector`
+- **Honesty & limitations:** **Nowcast accuracy cannot be validated until real hourly data exists; the demo only shows behaviour.** Staffing and kitchen capacity are not modelled. Never claims a cause for demand changes.
+- **Screenshots:**
+  - Desktop Busy Day: [26_intraday_replan_busy_desktop.png](docs/screenshots/26_intraday_replan_busy_desktop.png)
+  - Desktop Slow Day: [27_intraday_replan_slow_desktop.png](docs/screenshots/27_intraday_replan_slow_desktop.png)
+  - Mobile Busy Day: [28_intraday_replan_mobile.png](docs/screenshots/28_intraday_replan_mobile.png)

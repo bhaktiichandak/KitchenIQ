@@ -1684,6 +1684,198 @@ export function getLifecycleStatus(): Promise<LifecycleStatusResponse> {
   return fetchJson("/api/lifecycle/status");
 }
 
+export interface IntradayHourlyPoint {
+  hour: number;
+  label: string;
+  share: number;
+  completed: boolean;
+  actual_units: number | null;
+  expected_units: number;
+  band_low_units: number;
+  band_high_units: number;
+  cum_actual_units: number | null;
+  cum_expected_units: number;
+  cum_band_low_units: number;
+  cum_band_high_units: number;
+  cum_miss_pct: number | null;
+  off_track_direction: "above" | "below" | null;
+  outlier_triggered_here: boolean;
+}
+
+export interface IntradayPrepRow {
+  menu_item_id: string;
+  menu_item_name: string;
+  morning_remaining_plates: number;
+  revised_remaining_plates: number;
+  delta_plates: number;
+  dish_multiplier: number;
+}
+
+export interface IntradayShortageRow {
+  ingredient_id: string;
+  ingredient_name: string;
+  unit: string;
+  usable_stock_qty: number;
+  morning_remaining_need: number;
+  revised_remaining_need: number;
+  shortfall_qty: number;
+  estimated_runout_hour: string | null;
+  primary_supplier_id: string;
+  lead_time_days: number;
+  cannot_arrive_before_runout: boolean;
+  status?: string;
+  action?: string;
+  note?: string;
+}
+
+export interface IntradayAnomalyLogRow {
+  id: number;
+  outlet_id: string;
+  sale_date: string;
+  direction: "above" | "below";
+  evaluated_through_hour: number;
+  completed_hours: number;
+  actual_so_far: number;
+  expected_so_far: number;
+  miss_pct: number;
+  old_forecast_p50: number;
+  new_forecast_p50: number;
+  multiplier: number;
+  data_source: string;
+  is_demo: number;
+  reason_tag: "event" | "weather" | "promo" | "other" | null;
+  reason_note: string;
+  logged_by: string;
+}
+
+export interface IntradayReplanResponse {
+  available: boolean;
+  outlet_id: string;
+  sale_date: string;
+  forecast_date_used?: string;
+  timezone: string;
+  message?: string;
+  data_source?: string;
+  is_demo?: boolean;
+  demo_scenario?: string | null;
+  curve_source?: string;
+  curve_learned_days?: number;
+  service_hours?: { open_hour: number; close_hour: number; label: string };
+  config?: Record<string, number>;
+  order_count_used?: number;
+  stock_loaded?: boolean;
+  model_unchanged?: boolean;
+  completed_hours?: number;
+  last_completed_hour?: number | null;
+  elapsed_share?: number;
+  actual_so_far_service_hours?: number;
+  outside_service_hours_units?: number;
+  outside_service_hours?: number[];
+  total_actual_so_far?: number;
+  expected_so_far?: number;
+  miss_pct?: number;
+  is_outlier?: boolean;
+  outlier_direction?: "above" | "below" | null;
+  flagged_at_hour?: number | null;
+  consecutive_off_track_hours?: number;
+  raw_ratio?: number;
+  applied_multiplier?: number;
+  morning_day_forecast_p50?: number;
+  morning_day_forecast_p10?: number;
+  morning_day_forecast_p90?: number;
+  morning_remaining_units?: number;
+  revised_remaining_units?: number;
+  revised_day_forecast_p50?: number;
+  confidence?: "low" | "medium" | "high";
+  confidence_reason?: string;
+  formula?: string;
+  hourly?: IntradayHourlyPoint[];
+  morning_vs_revised?: {
+    morning_day_p50: number;
+    revised_day_p50: number;
+    morning_remaining_units: number;
+    revised_remaining_units: number;
+    remaining_hours_count: number;
+    prep_rows: IntradayPrepRow[];
+    shortages_count: number;
+    shortages: IntradayShortageRow[];
+    urgent_order_drafts: IntradayShortageRow[];
+    expiry_offer_suggestions: {
+      offer_id: string;
+      ingredient_name: string;
+      dish_name: string;
+      days_left: number;
+      discount_pct: number;
+      leftover_qty: number;
+      status: string;
+      action_type: string;
+    }[];
+    emergency_transfer_suggestions: TransferSuggestionRow[];
+  };
+  anomaly_log?: IntradayAnomalyLogRow | null;
+  honesty_note: string;
+}
+
+export interface IntradayDetectorEvalResponse {
+  available: boolean;
+  normal_days_fpr?: { days: number; alarms: number; alarms_per_100_days: number; alarms_above: number; alarms_below: number };
+  busy_day_detection?: { days: number; detection_rate_pct: number; mean_delay_completed_hours: number | null; median_delay_completed_hours: number | null };
+  slow_day_detection?: { days: number; detection_rate_pct: number; mean_delay_completed_hours: number | null; median_delay_completed_hours: number | null };
+  honesty_note?: string;
+}
+
+export function getIntradayReplan(
+  outletId: string,
+  mode: "synthetic" | "uploaded" = "synthetic",
+  source: "real" | "demo" = "real"
+): Promise<IntradayReplanResponse> {
+  const q = new URLSearchParams({ outlet_id: outletId, mode, source });
+  return fetchJson(`/api/intraday/replan?${q.toString()}`);
+}
+
+export function getIntradayAnomalies(outletId?: string): Promise<{ anomalies: IntradayAnomalyLogRow[] }> {
+  const q = outletId ? `?outlet_id=${encodeURIComponent(outletId)}` : "";
+  return fetchJson(`/api/intraday/anomalies${q}`);
+}
+
+export function getIntradayDetectorEval(): Promise<IntradayDetectorEvalResponse> {
+  return fetchJson("/api/intraday/detector-eval");
+}
+
+export function postIntradayAnomalyReason(
+  logId: number,
+  reason_tag: "event" | "weather" | "promo" | "other",
+  reason_note: string
+): Promise<IntradayAnomalyLogRow> {
+  return fetchJson(`/api/intraday/anomalies/${logId}/reason`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ reason_tag, reason_note }),
+  });
+}
+
+export function postIntradayDemoSeed(payload: {
+  outlet_id: string;
+  scenario: "busy_day" | "slow_day";
+  through_hour?: number;
+  mode?: "synthetic" | "uploaded";
+  confirm: boolean;
+}): Promise<{ outlet_id: string; scenario: string; total_units: number; rows_inserted: number; note: string }> {
+  return fetchJson("/api/intraday/demo/seed", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function postIntradayDemoClear(outlet_id: string): Promise<{ outlet_id: string; deleted_rows: number }> {
+  return fetchJson("/api/intraday/demo/clear", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ outlet_id }),
+  });
+}
+
 export function askAssistant(question: string): Promise<AssistantResponse> {
   return fetchJson("/api/assistant/ask", {
     method: "POST",
