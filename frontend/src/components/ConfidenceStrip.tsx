@@ -85,11 +85,12 @@ export default function ConfidenceStrip({
                 Optional Critical-Ratio Prep Suggestion (Clipped to [P10, P90] · Read-Only)
               </h3>
               <p className="text-[11px] text-slate-500">
-                Formula: GM / (GM + unsold cost). Clipped to [0.10, 0.90] (zero extrapolation). Frozen <code>baseline_sS</code> ordering policy is unchanged.
-                Note: 2026 P10–P90 intervals under-cover (69.08% vs 80%), so P90-clipped dishes can still under-prep on spikes.
+                <strong>Assumptions (synthetic):</strong> single-period prep; unmet demand counted as lost margin only; default salvage = 0; prices &amp; recipe costs are synthetic assumptions.
+                Formula: GM / (GM + unsold cost), clipped to [0.10, 0.90] (zero extrapolation). Frozen <code>baseline_sS</code> ordering policy is unchanged.
+                <strong> Under-coverage:</strong> 2026 P10–P90 intervals cover 69.08% (67%–70% in every label vs 80% target), so the P90 end behaves like a lower quantile.
               </p>
             </div>
-            <Badge tone="warning">Synthetic costs &amp; forecast</Badge>
+            <Badge tone="warning">Synthetic &amp; assumed</Badge>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-[11px]">
@@ -97,36 +98,50 @@ export default function ConfidenceStrip({
                 <tr>
                   <th className="px-2 py-1.5">Dish</th>
                   <th className="px-2 py-1.5">Conf.</th>
-                  <th className="px-2 py-1.5 text-right">P50</th>
+                  <th className="px-2 py-1.5 text-right">P50 Qty</th>
+                  <th className="px-2 py-1.5 text-right">CR Qty</th>
                   <th className="px-2 py-1.5 text-right">CR (q)</th>
-                  <th className="px-2 py-1.5 text-right">Suggested</th>
-                  <th className="px-2 py-1.5">Arithmetic</th>
+                  <th className="px-2 py-1.5">Waste / Lost-Margin Trade-off (assumed)</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 tabular-nums">
-                {plan.critical_ratio_plan.slice(0, 10).map((r) => (
-                  <tr key={r.menu_item_id}>
-                    <td className="px-2 py-1.5 font-medium text-slate-900">{r.menu_item_name}</td>
-                    <td className="px-2 py-1.5">
-                      {r.confidence ? (
-                        <span title={r.rule_explanation ?? ""} className="cursor-help">
-                          <Badge tone={TONE_MAP[r.confidence]}>{r.confidence}</Badge>
-                        </span>
-                      ) : "—"}
-                    </td>
-                    <td className="px-2 py-1.5 text-right text-slate-600">{r.p50 ?? "—"}</td>
-                    <td className="px-2 py-1.5 text-right">
-                      {r.raw_critical_ratio !== null ? r.raw_critical_ratio.toFixed(3) : "—"}
-                      {r.clipped && (
-                        <span className="ml-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-semibold">
-                          clipped {r.effective_quantile?.toFixed(2)}
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-2 py-1.5 text-right font-semibold text-indigo-700">{r.suggested_qty ?? "refused"}</td>
-                    <td className="px-2 py-1.5 text-slate-600 max-w-md">{r.arithmetic}</td>
-                  </tr>
-                ))}
+                {plan.critical_ratio_plan.slice(0, 10).map((r) => {
+                  const extra = (r.suggested_qty !== null && r.p50 !== undefined) ? (r.suggested_qty - r.p50) : null;
+                  const maxWasteRisk = (extra !== null && extra > 0) ? extra * r.cost_of_unsold_inr : 0;
+                  const maxMarginProtected = (extra !== null && extra > 0) ? extra * r.unit_gross_margin_inr : 0;
+                  return (
+                    <tr key={r.menu_item_id}>
+                      <td className="px-2 py-1.5 font-medium text-slate-900">{r.menu_item_name}</td>
+                      <td className="px-2 py-1.5">
+                        {r.confidence ? (
+                          <span title={r.rule_explanation ?? ""} className="cursor-help">
+                            <Badge tone={TONE_MAP[r.confidence]}>{r.confidence}</Badge>
+                          </span>
+                        ) : "—"}
+                      </td>
+                      <td className="px-2 py-1.5 text-right text-slate-700 font-medium">{r.p50 ?? "—"}</td>
+                      <td className="px-2 py-1.5 text-right font-semibold text-indigo-700">{r.suggested_qty ?? "refused"}</td>
+                      <td className="px-2 py-1.5 text-right">
+                        {r.raw_critical_ratio !== null ? r.raw_critical_ratio.toFixed(3) : "—"}
+                        {r.clipped && (
+                          <span className="ml-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-semibold">
+                            clipped {r.effective_quantile?.toFixed(2)}
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-2 py-1.5 text-slate-600 max-w-md">
+                        {extra !== null && extra > 0 ? (
+                          <span>
+                            +{extra.toFixed(1)} plates vs P50: risks up to ₹{maxWasteRisk.toFixed(0)} extra unsold cost to protect up to ₹{maxMarginProtected.toFixed(0)} margin (assumed).
+                            <span className="block text-[10px] text-slate-400">{r.arithmetic}</span>
+                          </span>
+                        ) : (
+                          <span className="text-[10px] text-slate-500">{r.arithmetic}</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

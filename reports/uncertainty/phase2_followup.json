@@ -1,0 +1,353 @@
+{
+  "data_source": "data/extended/synthetic/backtest_2026_daily.csv",
+  "is_synthetic_continuation": true,
+  "config_commit": "1b8db3c",
+  "volume_confound_holdout_26_to_50": {
+    "dish_mean_p50_tertile_cutoffs": {
+      "q33": 23.42,
+      "q67": 38.86
+    },
+    "bands_separating_wape": {
+      "low_volume": true,
+      "mid_volume": true,
+      "high_volume": true
+    },
+    "all_bands_separate_wape": true,
+    "bands": {
+      "low_volume": {
+        "total_rows": 7000,
+        "dishes": 8,
+        "wape_monotonic_high_lt_med_lt_low": true,
+        "by_label": {
+          "high": {
+            "rows": 408,
+            "mean_actual": 32.76,
+            "wape_pct": 23.85,
+            "coverage_pct": 71.57,
+            "mae": 7.81
+          },
+          "medium": {
+            "rows": 2126,
+            "mean_actual": 26.05,
+            "wape_pct": 26.4,
+            "coverage_pct": 71.73,
+            "mae": 6.88
+          },
+          "low": {
+            "rows": 4466,
+            "mean_actual": 12.31,
+            "wape_pct": 40.21,
+            "coverage_pct": 66.17,
+            "mae": 4.95
+          }
+        }
+      },
+      "mid_volume": {
+        "total_rows": 7875,
+        "dishes": 9,
+        "wape_monotonic_high_lt_med_lt_low": true,
+        "by_label": {
+          "high": {
+            "rows": 1605,
+            "mean_actual": 42.6,
+            "wape_pct": 21.7,
+            "coverage_pct": 70.65,
+            "mae": 9.24
+          },
+          "medium": {
+            "rows": 3679,
+            "mean_actual": 31.48,
+            "wape_pct": 25.42,
+            "coverage_pct": 70.7,
+            "mae": 8.0
+          },
+          "low": {
+            "rows": 2591,
+            "mean_actual": 22.4,
+            "wape_pct": 29.46,
+            "coverage_pct": 69.82,
+            "mae": 6.6
+          }
+        }
+      },
+      "high_volume": {
+        "total_rows": 7000,
+        "dishes": 8,
+        "wape_monotonic_high_lt_med_lt_low": true,
+        "by_label": {
+          "high": {
+            "rows": 4897,
+            "mean_actual": 68.37,
+            "wape_pct": 19.55,
+            "coverage_pct": 67.31,
+            "mae": 13.37
+          },
+          "medium": {
+            "rows": 1713,
+            "mean_actual": 42.06,
+            "wape_pct": 24.38,
+            "coverage_pct": 65.15,
+            "mae": 10.25
+          },
+          "low": {
+            "rows": 390,
+            "mean_actual": 29.37,
+            "wape_pct": 28.04,
+            "coverage_pct": 62.56,
+            "mae": 8.23
+          }
+        }
+      }
+    }
+  },
+  "critical_ratio_analysis_all_50": {
+    "dish_distribution": {
+      "total_dishes": 25,
+      "below_0_50": 0,
+      "between_0_50_and_0_90": 22,
+      "above_0_90": 3,
+      "clipped_total_dishes": 3,
+      "clipped_rows_of_43750": 5250,
+      "min_raw_cr": 0.7172,
+      "median_raw_cr": 0.8038,
+      "max_raw_cr": 0.9358
+    },
+    "split_below_0_50": {
+      "rows": 0,
+      "dishes": 0
+    },
+    "split_at_or_above_0_50": {
+      "rows": 43750,
+      "dishes": 25,
+      "P50_total_inr": 42747535.7,
+      "P70_total_inr": 29350476.51,
+      "P80_total_inr": 26748585.8,
+      "CR_total_inr": 25964464.46,
+      "CR_minus_P50_inr": -16783071.24,
+      "CR_minus_P70_inr": -3386012.05,
+      "CR_minus_P80_inr": -784121.34
+    },
+    "worst_single_origin_cr_minus_p50": {
+      "origin": "2026-06-07",
+      "cr_minus_p50_inr": -167154.12
+    },
+    "best_single_origin_cr_minus_p50": {
+      "origin": "2026-09-13",
+      "cr_minus_p50_inr": -451756.51
+    },
+    "worst_single_dish_cr_minus_p50": {
+      "menu_item_id": "M19",
+      "menu_item_name": "Idli Sambar",
+      "raw_cr": 0.7534,
+      "cr_minus_p50_inr": -46476.28
+    },
+    "best_single_dish_cr_minus_p50": {
+      "menu_item_id": "M08",
+      "menu_item_name": "Dal Makhani",
+      "raw_cr": 0.8703,
+      "cr_minus_p50_inr": -1663975.79
+    },
+    "per_dish_ratios": [
+      {
+        "menu_item_id": "M06",
+        "menu_item_name": "Paneer Butter Masala",
+        "regular_price": 310.0,
+        "recipe_cost": 87.66,
+        "raw_cr": 0.7172,
+        "clipped": false
+      },
+      {
+        "menu_item_id": "M20",
+        "menu_item_name": "Butter Naan",
+        "regular_price": 55.0,
+        "recipe_cost": 14.96,
+        "raw_cr": 0.728,
+        "clipped": false
+      },
+      {
+        "menu_item_id": "M24",
+        "menu_item_name": "Masala Chai",
+        "regular_price": 39.0,
+        "recipe_cost": 10.34,
+        "raw_cr": 0.7349,
+        "clipped": false
+      },
+      {
+        "menu_item_id": "M07",
+        "menu_item_name": "Kadai Paneer",
+        "regular_price": 300.0,
+        "recipe_cost": 76.71,
+        "raw_cr": 0.7443,
+        "clipped": false
+      },
+      {
+        "menu_item_id": "M19",
+        "menu_item_name": "Idli Sambar",
+        "regular_price": 90.0,
+        "recipe_cost": 22.19,
+        "raw_cr": 0.7534,
+        "clipped": false
+      },
+      {
+        "menu_item_id": "M10",
+        "menu_item_name": "Butter Chicken",
+        "regular_price": 340.0,
+        "recipe_cost": 82.28,
+        "raw_cr": 0.758,
+        "clipped": false
+      },
+      {
+        "menu_item_id": "M22",
+        "menu_item_name": "Gulab Jamun",
+        "regular_price": 85.0,
+        "recipe_cost": 19.39,
+        "raw_cr": 0.7719,
+        "clipped": false
+      },
+      {
+        "menu_item_id": "M01",
+        "menu_item_name": "Paneer Tikka",
+        "regular_price": 320.0,
+        "recipe_cost": 71.67,
+        "raw_cr": 0.776,
+        "clipped": false
+      },
+      {
+        "menu_item_id": "M13",
+        "menu_item_name": "Chicken Biryani",
+        "regular_price": 300.0,
+        "recipe_cost": 67.07,
+        "raw_cr": 0.7764,
+        "clipped": false
+      },
+      {
+        "menu_item_id": "M03",
+        "menu_item_name": "Paneer 65",
+        "regular_price": 290.0,
+        "recipe_cost": 64.39,
+        "raw_cr": 0.778,
+        "clipped": false
+      },
+      {
+        "menu_item_id": "M02",
+        "menu_item_name": "Malai Paneer Tikka",
+        "regular_price": 350.0,
+        "recipe_cost": 75.88,
+        "raw_cr": 0.7832,
+        "clipped": false
+      },
+      {
+        "menu_item_id": "M11",
+        "menu_item_name": "Chicken Curry",
+        "regular_price": 310.0,
+        "recipe_cost": 64.34,
+        "raw_cr": 0.7925,
+        "clipped": false
+      },
+      {
+        "menu_item_id": "M04",
+        "menu_item_name": "Tandoori Chicken",
+        "regular_price": 360.0,
+        "recipe_cost": 70.63,
+        "raw_cr": 0.8038,
+        "clipped": false
+      },
+      {
+        "menu_item_id": "M23",
+        "menu_item_name": "Sweet Lassi",
+        "regular_price": 90.0,
+        "recipe_cost": 17.05,
+        "raw_cr": 0.8106,
+        "clipped": false
+      },
+      {
+        "menu_item_id": "M17",
+        "menu_item_name": "Masala Dosa",
+        "regular_price": 140.0,
+        "recipe_cost": 20.21,
+        "raw_cr": 0.8556,
+        "clipped": false
+      },
+      {
+        "menu_item_id": "M25",
+        "menu_item_name": "Cold Coffee",
+        "regular_price": 145.0,
+        "recipe_cost": 18.81,
+        "raw_cr": 0.8703,
+        "clipped": false
+      },
+      {
+        "menu_item_id": "M08",
+        "menu_item_name": "Dal Makhani",
+        "regular_price": 270.0,
+        "recipe_cost": 35.02,
+        "raw_cr": 0.8703,
+        "clipped": false
+      },
+      {
+        "menu_item_id": "M12",
+        "menu_item_name": "Veg Biryani",
+        "regular_price": 240.0,
+        "recipe_cost": 28.58,
+        "raw_cr": 0.8809,
+        "clipped": false
+      },
+      {
+        "menu_item_id": "M18",
+        "menu_item_name": "Plain Dosa",
+        "regular_price": 100.0,
+        "recipe_cost": 11.72,
+        "raw_cr": 0.8828,
+        "clipped": false
+      },
+      {
+        "menu_item_id": "M09",
+        "menu_item_name": "Dal Tadka",
+        "regular_price": 200.0,
+        "recipe_cost": 21.46,
+        "raw_cr": 0.8927,
+        "clipped": false
+      },
+      {
+        "menu_item_id": "M16",
+        "menu_item_name": "Hakka Noodles",
+        "regular_price": 220.0,
+        "recipe_cost": 23.43,
+        "raw_cr": 0.8935,
+        "clipped": false
+      },
+      {
+        "menu_item_id": "M15",
+        "menu_item_name": "Veg Fried Rice",
+        "regular_price": 190.0,
+        "recipe_cost": 20.21,
+        "raw_cr": 0.8936,
+        "clipped": false
+      },
+      {
+        "menu_item_id": "M21",
+        "menu_item_name": "Tandoori Roti",
+        "regular_price": 33.0,
+        "recipe_cost": 2.86,
+        "raw_cr": 0.9133,
+        "clipped": true
+      },
+      {
+        "menu_item_id": "M14",
+        "menu_item_name": "Jeera Rice",
+        "regular_price": 165.0,
+        "recipe_cost": 12.39,
+        "raw_cr": 0.9249,
+        "clipped": true
+      },
+      {
+        "menu_item_id": "M05",
+        "menu_item_name": "Veg Manchurian",
+        "regular_price": 230.0,
+        "recipe_cost": 14.76,
+        "raw_cr": 0.9358,
+        "clipped": true
+      }
+    ]
+  }
+}

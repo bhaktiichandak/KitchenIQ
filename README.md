@@ -407,9 +407,9 @@ Accessible via **Today → Intraday Replan** (lazy-loaded so the default `Today`
 
 ## 7. Phase 2: Uncertainty-Aware Planning (`2.1`, `2.2`, `2.5` · `baseline_sS` Unchanged)
 
-- **Frozen config committed BEFORE evaluation:** `src/uncertainty/config.py` committed alone at **`1b8db3c`** (`2026-12-28 13:58:32 +0530`); evaluation written to `reports/uncertainty/phase2_eval.json` at **`2026-12-28 14:04:17 +0530`** (zero tuning after seeing holdout origins 26–50).
+- **Frozen config committed BEFORE evaluation:** `src/uncertainty/config.py` committed alone at **`1b8db3c`** (`2026-12-28 13:58:32 +0530`); evaluation written to `reports/uncertainty/phase2_eval.json` at **`2026-12-28 14:04:17 +0530`** (committed `c05efa6`; zero tuning after seeing holdout origins 26–50). **Reproducibility verified byte-identical:** committed and regenerated SHA-256 = `7F092C54E93672201447D3229BA2763A8374CC9EAB9D9F8E7EC2146DF2D60C0B`.
 - **Data sources (strictly separated, never mixed):**
-  - *Synthetic out-of-sample evaluation:* `data/extended/synthetic/backtest_2026_daily.csv` — `50` weekly origins (`2026-01-04..2026-12-13`, `43,750` rows), completely outside the `2024–2025` training/calibration window (NOT Dec 2025 backtest draws).
+  - *Synthetic out-of-sample evaluation:* `data/extended/synthetic/backtest_2026_daily.csv` — `50` weekly origins (`2026-01-04..2026-12-13`, `43,750` rows), completely outside the `2024–2025` training/calibration window (NOT Dec 2025 draws).
   - *Real QR orders:* **`N/A — 0 real orders`** in `customer_orders_v1.sqlite`.
 - **2.1 Confidence labels** (visible with hover rule on **Today**, **Orders**, and **Stock**):
   - Calibrated on **origins 1–25** (`2026-01-04..2026-06-21`, `21,875` rows) via tertiles of `0.5 * (rel_width / 0.682085) + 0.5 * (recent_28d_wape / 24.462456)` (`high <= 0.905879`, `low >= 1.130726`). **`drift_fallback` is excluded** from the evaluated label (cannot be reproduced per 2026 origin) and shown only as an **unevaluated live-only overlay**.
@@ -418,11 +418,18 @@ Accessible via **Today → Intraday Replan** (lazy-loaded so the default `Today`
     - `high`: `6,910` (`31.59%`) · `mean_actual = 60.28` · **`WAPE = 20.04%`** · `cov = 68.34%` · `MAE = 12.08`
     - `medium`: `7,518` (`34.37%`) · `mean_actual = 32.36` · **`WAPE = 25.34%`** · `cov = 69.73%` · `MAE = 8.20`
     - `low`: `7,447` (`34.04%`) · `mean_actual = 16.72` · **`WAPE = 34.08%`** · `cov = 67.25%` · `MAE = 5.70`
-    - `WAPE` separates cleanly **inside every horizon day `h1..h7`** (e.g. `h1: 18.43% < 24.27% < 31.01%`, `h7: 19.71% < 25.80% < 35.26%`), proving labels are not just a horizon proxy; **MAE runs reversed purely because of volume mix** (`60.28` vs `16.72` avg plates). Empirical coverage under-covers `80%` across all 3 labels.
+    - `WAPE` separates cleanly **inside every horizon day `h1..h7`** (e.g. `h1: 18.43% < 24.27% < 31.01%`, `h7: 19.71% < 25.80% < 35.26%`), proving labels are not just a horizon proxy; **MAE runs reversed purely because of volume mix** (`60.28` vs `16.72` avg plates).
+    - **Volume-confound check (`reports/uncertainty/phase2_followup.json`):** Inside all 3 dish-volume tertiles (`low ≤ 23.42`, `mid`, `high ≥ 38.86` avg P50), `WAPE%` still separates monotonically (`low_volume`: `23.85% < 26.40% < 40.21%`; `mid_volume`: `21.70% < 25.42% < 29.46%`; `high_volume`: `19.55% < 24.38% < 28.04%`), though `coverage` stays ~`63%–72%` everywhere.
 - **2.2 & 2.5 Critical-ratio (newsvendor) prep (clipped strictly to `[P10, P90]` — zero extrapolation):**
-  - Formula: `GM / (GM + recipe_cost * (1 - salvage))`; `12.0%` of rows clipped (`> 0.90` → `P90`, `< 0.10` → `P10`). Shelf-life cap formula: `L_m * P50` (`L_m = min ingredient shelf_life_days`; never bound on single-day prep since `L_m >= 2`). Current app prep rule is `P50`.
-  - **All 50 synthetic 2026 origins (`waste_cost + lost_margin`):** `P50` **`₹42,747,535.70`** · `P60` `₹34,581,237.29` · `P70` `₹29,350,476.51` · `P80` `₹26,748,585.80` · **`critical_ratio` `₹25,964,464.46`** (paired `CR − P50`: `−₹335,661.42`, 95% CI `[−₹353,581.21, −₹317,523.92]`, wins `50/50`; paired `CR − P80`: `−₹15,682.43`, 95% CI `[−₹17,528.87, −₹13,729.10]`, wins `49/50`).
-  - **Under-coverage caveat:** `2026 P10–P90` coverage is **`69.08%`** (vs `80%` target), so actual demand exceeds `P90` more than `10%` of the time; `P90`-clipped suggestions still under-prep on upside spikes.
-- **Re-run:** `.\venv\Scripts\python.exe -m src.uncertainty.evaluate`
-- **Warm request latencies (before → after):** Today `48.2 / 54.5 ms` → `37.1 / 51.8 ms`; Orders `153.8 / 177.9 ms` → `121.5 / 134.1 ms`; Stock `29.9 / 38.8 ms` → `23.3 / 28.3 ms`; `/api/uncertainty/plan`: `25.0 / 29.5 ms`.
+  - **Assumptions:** single-period prep; unmet demand counted as lost margin only; default salvage = `0`; prices & recipe costs are synthetic assumptions. Shelf-life cap formula: `L_m * P50` (`L_m = min ingredient shelf_life_days`; never bound on single-day prep since `L_m >= 2`). Current app prep rule is `P50`.
+  - **Why the gain is large vs `P50` and small vs `P80`:** All **`25/25` dishes have `raw_cr >= 0.50`** (`0` below `0.50`, `22` in `0.50–0.90`, `3` above `0.90` clipped: `Tandoori Roti` `0.9133`, `Jeera Rice` `0.9249`, `Veg Manchurian` `0.9358`; `min = 0.7172`, `median = 0.8038`, `max = 0.9358`). The gain comes mainly from preparing at a higher quantile when gross margin is much larger than ingredient cost, and **`critical_ratio` is close to `P80` in total cost**.
+  - **All 50 synthetic 2026 origins (`waste_cost + lost_margin`):** `P50` **`₹42,747,535.70`** · `P60` `₹34,581,237.29` · `P70` `₹29,350,476.51` · `P80` `₹26,748,585.80` · **`critical_ratio` `₹25,964,464.46`** (paired `CR − P50`: `−₹335,661.42`, 95% CI `[−₹353,581.21, −₹317,523.92]`, wins `50/50`; paired `CR − P80`: `−₹15,682.43`, 95% CI `[−₹17,528.87, −₹13,729.10]`, wins `49/50`; worst single origin: `2026-06-07` `−₹167,154.12`; worst single dish: `M19 Idli Sambar` `raw_cr=0.7534`, `−₹46,476.28`).
+  - **Under-coverage caveat:** `2026 P10–P90` intervals cover **`69.08%`** (`67%–70%` in every label vs `80%` target), so the `P90` end behaves like a lower quantile and still under-preps on upside spikes.
+- **Re-run:** `.\venv\Scripts\python.exe -m src.uncertainty.evaluate` and `.\venv\Scripts\python.exe -m src.uncertainty.followup_analysis`
+- **Warm request latencies (100 warm calls, `p50 / p95`, mean ± SD):** Today **`38.5 / 48.8 ms`** (`39.6 ± 4.4`); Orders **`131.7 / 160.5 ms`** (`135.0 ± 12.8`); Stock **`25.1 / 35.1 ms`** (`27.0 ± 4.5`); `/api/uncertainty/plan`: **`29.2 / 42.8 ms`** (`32.1 ± 9.3`). *(Any difference vs the earlier 15-call pre-change sample is within normal measurement noise.)*
+- **Screenshots:**
+  - Today + CR panel (desktop): [29_phase2_today_cr_desktop.png](docs/screenshots/29_phase2_today_cr_desktop.png)
+  - Orders confidence strip (desktop): [30_phase2_orders_conf_desktop.png](docs/screenshots/30_phase2_orders_conf_desktop.png)
+  - Stock confidence strip (desktop): [31_phase2_stock_conf_desktop.png](docs/screenshots/31_phase2_stock_conf_desktop.png)
+  - Today + CR panel (mobile): [32_phase2_today_cr_mobile.png](docs/screenshots/32_phase2_today_cr_mobile.png)
 - **Optional (not built):** `2.3` Staged decisions (~3–4h); `2.4` Low-confidence review flag form (~2–3h).
