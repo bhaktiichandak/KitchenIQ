@@ -7,6 +7,7 @@
       "q33": 23.42,
       "q67": 38.86
     },
+    "poisson_wape_floor_formula": "100 * sum(sqrt(2/pi) * sqrt(P50)) / sum(P50) where sqrt(2/pi) \u2248 0.7979 (Poisson count noise alone)",
     "bands_separating_wape": {
       "low_volume": true,
       "mid_volume": true,
@@ -17,6 +18,7 @@
       "low_volume": {
         "total_rows": 7000,
         "dishes": 8,
+        "band_poisson_wape_floor_pct": 18.67,
         "wape_monotonic_high_lt_med_lt_low": true,
         "by_label": {
           "high": {
@@ -24,27 +26,31 @@
             "mean_actual": 32.76,
             "wape_pct": 23.85,
             "coverage_pct": 71.57,
-            "mae": 7.81
+            "mae": 7.81,
+            "poisson_wape_floor_pct": 14.48
           },
           "medium": {
             "rows": 2126,
             "mean_actual": 26.05,
             "wape_pct": 26.4,
             "coverage_pct": 71.73,
-            "mae": 6.88
+            "mae": 6.88,
+            "poisson_wape_floor_pct": 16.0
           },
           "low": {
             "rows": 4466,
             "mean_actual": 12.31,
             "wape_pct": 40.21,
             "coverage_pct": 66.17,
-            "mae": 4.95
+            "mae": 4.95,
+            "poisson_wape_floor_pct": 22.23
           }
         }
       },
       "mid_volume": {
         "total_rows": 7875,
         "dishes": 9,
+        "band_poisson_wape_floor_pct": 14.83,
         "wape_monotonic_high_lt_med_lt_low": true,
         "by_label": {
           "high": {
@@ -52,27 +58,31 @@
             "mean_actual": 42.6,
             "wape_pct": 21.7,
             "coverage_pct": 70.65,
-            "mae": 9.24
+            "mae": 9.24,
+            "poisson_wape_floor_pct": 12.61
           },
           "medium": {
             "rows": 3679,
             "mean_actual": 31.48,
             "wape_pct": 25.42,
             "coverage_pct": 70.7,
-            "mae": 8.0
+            "mae": 8.0,
+            "poisson_wape_floor_pct": 14.78
           },
           "low": {
             "rows": 2591,
             "mean_actual": 22.4,
             "wape_pct": 29.46,
             "coverage_pct": 69.82,
-            "mae": 6.6
+            "mae": 6.6,
+            "poisson_wape_floor_pct": 17.64
           }
         }
       },
       "high_volume": {
         "total_rows": 7000,
         "dishes": 8,
+        "band_poisson_wape_floor_pct": 10.39,
         "wape_monotonic_high_lt_med_lt_low": true,
         "by_label": {
           "high": {
@@ -80,21 +90,24 @@
             "mean_actual": 68.37,
             "wape_pct": 19.55,
             "coverage_pct": 67.31,
-            "mae": 13.37
+            "mae": 13.37,
+            "poisson_wape_floor_pct": 9.75
           },
           "medium": {
             "rows": 1713,
             "mean_actual": 42.06,
             "wape_pct": 24.38,
             "coverage_pct": 65.15,
-            "mae": 10.25
+            "mae": 10.25,
+            "poisson_wape_floor_pct": 12.65
           },
           "low": {
             "rows": 390,
             "mean_actual": 29.37,
             "wape_pct": 28.04,
             "coverage_pct": 62.56,
-            "mae": 8.23
+            "mae": 8.23,
+            "poisson_wape_floor_pct": 15.69
           }
         }
       }
@@ -112,6 +125,178 @@
       "median_raw_cr": 0.8038,
       "max_raw_cr": 0.9358
     },
+    "fixed_buffer_comparison": {
+      "P50": {
+        "waste_cost_inr": 5287060.16,
+        "lost_margin_inr": 37460475.54,
+        "total_cost_inr": 42747535.7,
+        "CR_minus_baseline_inr": -16783071.24
+      },
+      "P50_plus_10pct": {
+        "waste_cost_inr": 8124988.09,
+        "lost_margin_inr": 25784609.3,
+        "total_cost_inr": 33909597.39,
+        "CR_minus_baseline_inr": -7945132.93
+      },
+      "P50_plus_20pct": {
+        "waste_cost_inr": 11726972.1,
+        "lost_margin_inr": 17224773.37,
+        "total_cost_inr": 28951745.47,
+        "CR_minus_baseline_inr": -2987281.01
+      },
+      "P80": {
+        "waste_cost_inr": 13801215.92,
+        "lost_margin_inr": 12947369.88,
+        "total_cost_inr": 26748585.8,
+        "CR_minus_baseline_inr": -784121.34
+      },
+      "critical_ratio": {
+        "waste_cost_inr": 13444293.87,
+        "lost_margin_inr": 12520170.58,
+        "total_cost_inr": 25964464.46,
+        "CR_minus_baseline_inr": 0.0
+      }
+    },
+    "worst_cases_by_baseline": {
+      "CR_minus_P50": {
+        "worst_origin": {
+          "origin": "2026-06-07",
+          "diff_inr": -167154.12,
+          "cr_worse_origins": 0,
+          "total_origins": 50
+        },
+        "worst_dish": {
+          "menu_item_id": "M19",
+          "menu_item_name": "Idli Sambar",
+          "raw_cr": 0.7534,
+          "diff_inr": -46476.28,
+          "cr_worse_dishes": 0,
+          "total_dishes": 25
+        }
+      },
+      "CR_minus_P80": {
+        "worst_origin": {
+          "origin": "2026-01-25",
+          "diff_inr": 2923.5,
+          "cr_worse_origins": 1,
+          "total_origins": 50
+        },
+        "worst_dish": {
+          "menu_item_id": "M07",
+          "menu_item_name": "Kadai Paneer",
+          "raw_cr": 0.7443,
+          "diff_inr": 41327.19,
+          "cr_worse_dishes": 8,
+          "total_dishes": 25
+        }
+      },
+      "CR_minus_P50_plus_10pct": {
+        "worst_origin": {
+          "origin": "2026-06-07",
+          "diff_inr": -57625.87,
+          "cr_worse_origins": 0,
+          "total_origins": 50
+        },
+        "worst_dish": {
+          "menu_item_id": "M20",
+          "menu_item_name": "Butter Naan",
+          "raw_cr": 0.728,
+          "diff_inr": -18473.04,
+          "cr_worse_dishes": 0,
+          "total_dishes": 25
+        }
+      },
+      "CR_minus_P50_plus_20pct": {
+        "worst_origin": {
+          "origin": "2026-06-07",
+          "diff_inr": -20813.29,
+          "cr_worse_origins": 0,
+          "total_origins": 50
+        },
+        "worst_dish": {
+          "menu_item_id": "M24",
+          "menu_item_name": "Masala Chai",
+          "raw_cr": 0.7349,
+          "diff_inr": -1114.83,
+          "cr_worse_dishes": 0,
+          "total_dishes": 25
+        }
+      }
+    },
+    "gross_margin_compression_sensitivity": [
+      {
+        "gm_factor": 0.3,
+        "gm_pct_of_current": 30,
+        "dishes_below_0_50": 6,
+        "dishes_0_50_to_0_90": 19,
+        "dishes_above_0_90": 0,
+        "clipped_rows": 0,
+        "min_raw_cr": 0.4321,
+        "median_raw_cr": 0.5514,
+        "max_raw_cr": 0.8139,
+        "P50_total_inr": 16525202.82,
+        "P50_plus_10pct_total_inr": 15860370.88,
+        "P50_plus_20pct_total_inr": 16894404.11,
+        "P80_total_inr": 17685426.88,
+        "CR_total_inr": 15181431.6,
+        "CR_minus_P50_inr": -1343771.23,
+        "CR_minus_P80_inr": -2503995.28
+      },
+      {
+        "gm_factor": 0.5,
+        "gm_pct_of_current": 50,
+        "dishes_below_0_50": 0,
+        "dishes_0_50_to_0_90": 25,
+        "dishes_above_0_90": 0,
+        "clipped_rows": 0,
+        "min_raw_cr": 0.5591,
+        "median_raw_cr": 0.672,
+        "max_raw_cr": 0.8794,
+        "P50_total_inr": 24017297.93,
+        "P50_plus_10pct_total_inr": 21017292.74,
+        "P50_plus_20pct_total_inr": 20339358.79,
+        "P80_total_inr": 20274900.86,
+        "CR_total_inr": 19284649.29,
+        "CR_minus_P50_inr": -4732648.64,
+        "CR_minus_P80_inr": -990251.57
+      },
+      {
+        "gm_factor": 0.7,
+        "gm_pct_of_current": 70,
+        "dishes_below_0_50": 0,
+        "dishes_0_50_to_0_90": 24,
+        "dishes_above_0_90": 1,
+        "clipped_rows": 1750,
+        "min_raw_cr": 0.6397,
+        "median_raw_cr": 0.7415,
+        "max_raw_cr": 0.9108,
+        "P50_total_inr": 31509393.04,
+        "P50_plus_10pct_total_inr": 26174214.6,
+        "P50_plus_20pct_total_inr": 23784313.46,
+        "P80_total_inr": 22864374.83,
+        "CR_total_inr": 22325529.24,
+        "CR_minus_P50_inr": -9183863.8,
+        "CR_minus_P80_inr": -538845.59
+      },
+      {
+        "gm_factor": 1.0,
+        "gm_pct_of_current": 100,
+        "dishes_below_0_50": 0,
+        "dishes_0_50_to_0_90": 22,
+        "dishes_above_0_90": 3,
+        "clipped_rows": 5250,
+        "min_raw_cr": 0.7172,
+        "median_raw_cr": 0.8038,
+        "max_raw_cr": 0.9358,
+        "P50_total_inr": 42747535.7,
+        "P50_plus_10pct_total_inr": 33909597.39,
+        "P50_plus_20pct_total_inr": 28951745.47,
+        "P80_total_inr": 26748585.8,
+        "CR_total_inr": 25964464.46,
+        "CR_minus_P50_inr": -16783071.24,
+        "CR_minus_P80_inr": -784121.34
+      }
+    ],
     "split_below_0_50": {
       "rows": 0,
       "dishes": 0

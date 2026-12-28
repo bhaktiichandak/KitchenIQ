@@ -67,15 +67,34 @@ def run_followup_analysis(
     hold_df["volume_band"] = [_vol_band(str(m)) for m in hold_df["menu_item_id"]]
     vol_results: dict[str, Any] = {}
     band_separates: dict[str, bool] = {}
+
+    # Poisson count-noise WAPE floor approximation: E|Y - mu| ≈ sqrt(2/pi) * sqrt(mu) ≈ 0.797885 * sqrt(mu)
+    POISSON_MAD_FACTOR = float(np.sqrt(2.0 / np.pi))
+
+    def _poisson_wape_floor(sub: pd.DataFrame) -> float | None:
+        if sub.empty:
+            return None
+        mu = np.maximum(0.0, sub["lgbm_p50"].to_numpy(dtype=float))
+        denom = float(mu.sum())
+        if denom <= 1e-9:
+            return None
+        return round(float(100.0 * (POISSON_MAD_FACTOR * np.sqrt(mu)).sum() / denom), 2)
+
     for band in ("low_volume", "mid_volume", "high_volume"):
         bsub = hold_df.loc[hold_df["volume_band"] == band]
-        lbl_metrics = {lbl: _metrics_for_group(bsub.loc[bsub["confidence"] == lbl]) for lbl in ("high", "medium", "low")}
+        lbl_metrics = {}
+        for lbl in ("high", "medium", "low"):
+            lsub = bsub.loc[bsub["confidence"] == lbl]
+            m = _metrics_for_group(lsub)
+            m["poisson_wape_floor_pct"] = _poisson_wape_floor(lsub)
+            lbl_metrics[lbl] = m
         wh, wm, wl = lbl_metrics["high"]["wape_pct"], lbl_metrics["medium"]["wape_pct"], lbl_metrics["low"]["wape_pct"]
         sep = (wh is not None and wm is not None and wl is not None and wh < wm < wl)
         band_separates[band] = bool(sep)
         vol_results[band] = {
             "total_rows": int(len(bsub)),
             "dishes": int(bsub["menu_item_id"].nunique()),
+            "band_poisson_wape_floor_pct": _poisson_wape_floor(bsub),
             "wape_monotonic_high_lt_med_lt_low": bool(sep),
             "by_label": lbl_metrics,
         }
@@ -89,16 +108,80 @@ def run_followup_analysis(
     n_dishes_clipped = int(dish_summary["clipped"].sum())
 
     vecs, clipped_rows = _compute_prep_vectors(df, salvage_fraction=cfg.default_salvage_fraction, apply_shelf_cap=True, cfg=cfg)
-    _, _, t_p50 = _cost_totals(df, vecs["P50"], salvage_fraction=cfg.default_salvage_fraction)
+    p50_arr = vecs["P50"]
+    p50_10_arr = np.maximum(0.0, p50_arr * 1.10)
+    p50_20_arr = np.maximum(0.0, p50_arr * 1.20)
+
+    w_p50, l_p50, t_p50 = _cost_totals(df, p50_arr, salvage_fraction=cfg.default_salvage_fraction)
+    w_p50_10, l_p50_10, t_p50_10 = _cost_totals(df, p50_10_arr, salvage_fraction=cfg.default_salvage_fraction)
+    w_p50_20, l_p50_20, t_p50_20 = _cost_totals(df, p50_20_arr, salvage_fraction=cfg.default_salvage_fraction)
     _, _, t_p70 = _cost_totals(df, vecs["P70"], salvage_fraction=cfg.default_salvage_fraction)
-    _, _, t_p80 = _cost_totals(df, vecs["P80"], salvage_fraction=cfg.default_salvage_fraction)
-    _, _, t_cr = _cost_totals(df, vecs["critical_ratio"], salvage_fraction=cfg.default_salvage_fraction)
+    w_p80, l_p80, t_p80 = _cost_totals(df, vecs["P80"], salvage_fraction=cfg.default_salvage_fraction)
+    w_cr, l_cr, t_cr = _cost_totals(df, vecs["critical_ratio"], salvage_fraction=cfg.default_salvage_fraction)
 
     df["cost_p50"] = t_p50
+    df["cost_p50_plus_10"] = t_p50_10
+    df["cost_p50_plus_20"] = t_p50_20
     df["cost_p70"] = t_p70
     df["cost_p80"] = t_p80
     df["cost_cr"] = t_cr
     df["cr_minus_p50"] = t_cr - t_p50
+    df["cr_minus_p50_plus_10"] = t_cr - t_p50_10
+    df["cr_minus_p50_plus_20"] = t_cr - t_p50_20
+    df["cr_minus_p80"] = t_cr - t_p80
+
+    def _worst_pair(diff_col: str) -> dict[str, Any]:
+        orig_d = df.groupby("origin")[diff_col].sum().sort_values(ascending=False)
+        dish_d = df.groupby(["menu_item_id", "menu_item_name", "raw_cr"], as_index=False)[diff_col].sum().sort_values(diff_col, ascending=False)
+        wd = dish_d.iloc[0]
+        return {
+            "worst_origin": {"origin": str(orig_d.index[0]), "diff_inr": round(float(orig_d.iloc[0]), 2), "cr_worse_origins": int((orig_d > 1e-6).sum()), "total_origins": int(len(orig_d))},
+            "worst_dish": {"menu_item_id": str(wd["menu_item_id"]), "menu_item_name": str(wd["menu_item_name"]), "raw_cr": round(float(wd["raw_cr"]), 4), "diff_inr": round(float(wd[diff_col]), 2), "cr_worse_dishes": int((dish_d[diff_col] > 1e-6).sum()), "total_dishes": int(len(dish_d))},
+        }
+
+    fixed_buffer_cmp = {
+        "P50": {"waste_cost_inr": round(float(w_p50.sum()), 2), "lost_margin_inr": round(float(l_p50.sum()), 2), "total_cost_inr": round(float(t_p50.sum()), 2), "CR_minus_baseline_inr": round(float((t_cr - t_p50).sum()), 2)},
+        "P50_plus_10pct": {"waste_cost_inr": round(float(w_p50_10.sum()), 2), "lost_margin_inr": round(float(l_p50_10.sum()), 2), "total_cost_inr": round(float(t_p50_10.sum()), 2), "CR_minus_baseline_inr": round(float((t_cr - t_p50_10).sum()), 2)},
+        "P50_plus_20pct": {"waste_cost_inr": round(float(w_p50_20.sum()), 2), "lost_margin_inr": round(float(l_p50_20.sum()), 2), "total_cost_inr": round(float(t_p50_20.sum()), 2), "CR_minus_baseline_inr": round(float((t_cr - t_p50_20).sum()), 2)},
+        "P80": {"waste_cost_inr": round(float(w_p80.sum()), 2), "lost_margin_inr": round(float(l_p80.sum()), 2), "total_cost_inr": round(float(t_p80.sum()), 2), "CR_minus_baseline_inr": round(float((t_cr - t_p80).sum()), 2)},
+        "critical_ratio": {"waste_cost_inr": round(float(w_cr.sum()), 2), "lost_margin_inr": round(float(l_cr.sum()), 2), "total_cost_inr": round(float(t_cr.sum()), 2), "CR_minus_baseline_inr": 0.0},
+    }
+
+    # Gross-margin compression sensitivity: cut GM to 30%, 50%, 70% of current value (recipe_cost fixed!)
+    gm_orig = np.maximum(0.0, df["regular_price"].to_numpy(dtype=float) - df["recipe_cost"].to_numpy(dtype=float))
+    rc_orig = df["recipe_cost"].to_numpy(dtype=float)
+    gm_sensitivity = []
+    for fac in (0.30, 0.50, 0.70, 1.00):
+        gm_new = gm_orig * fac
+        price_new = rc_orig + gm_new
+        sub_gm = df.copy()
+        sub_gm["regular_price"] = price_new
+        raw_cr_new = np.where((gm_new + rc_orig) > 1e-9, gm_new / (gm_new + rc_orig), 0.50)
+        ds_new = pd.Series(raw_cr_new).groupby(sub_gm["menu_item_id"]).first()
+        v_new, clp_new = _compute_prep_vectors(sub_gm, salvage_fraction=0.0, apply_shelf_cap=True, cfg=cfg)
+        _, _, tg_p50 = _cost_totals(sub_gm, v_new["P50"], salvage_fraction=0.0)
+        _, _, tg_p50_10 = _cost_totals(sub_gm, np.maximum(0.0, v_new["P50"] * 1.10), salvage_fraction=0.0)
+        _, _, tg_p50_20 = _cost_totals(sub_gm, np.maximum(0.0, v_new["P50"] * 1.20), salvage_fraction=0.0)
+        _, _, tg_p80 = _cost_totals(sub_gm, v_new["P80"], salvage_fraction=0.0)
+        _, _, tg_cr = _cost_totals(sub_gm, v_new["critical_ratio"], salvage_fraction=0.0)
+        gm_sensitivity.append({
+            "gm_factor": fac,
+            "gm_pct_of_current": int(round(fac * 100)),
+            "dishes_below_0_50": int((ds_new < 0.50).sum()),
+            "dishes_0_50_to_0_90": int(((ds_new >= 0.50) & (ds_new <= 0.90)).sum()),
+            "dishes_above_0_90": int((ds_new > 0.90).sum()),
+            "clipped_rows": int(clp_new),
+            "min_raw_cr": round(float(ds_new.min()), 4),
+            "median_raw_cr": round(float(ds_new.median()), 4),
+            "max_raw_cr": round(float(ds_new.max()), 4),
+            "P50_total_inr": round(float(tg_p50.sum()), 2),
+            "P50_plus_10pct_total_inr": round(float(tg_p50_10.sum()), 2),
+            "P50_plus_20pct_total_inr": round(float(tg_p50_20.sum()), 2),
+            "P80_total_inr": round(float(tg_p80.sum()), 2),
+            "CR_total_inr": round(float(tg_cr.sum()), 2),
+            "CR_minus_P50_inr": round(float((tg_cr - tg_p50).sum()), 2),
+            "CR_minus_P80_inr": round(float((tg_cr - tg_p80).sum()), 2),
+        })
 
     def _split_block(sub: pd.DataFrame) -> dict[str, Any]:
         if sub.empty:
@@ -131,6 +214,7 @@ def run_followup_analysis(
         "config_commit": "1b8db3c",
         "volume_confound_holdout_26_to_50": {
             "dish_mean_p50_tertile_cutoffs": {"q33": round(q33, 2), "q67": round(q67, 2)},
+            "poisson_wape_floor_formula": "100 * sum(sqrt(2/pi) * sqrt(P50)) / sum(P50) where sqrt(2/pi) ≈ 0.7979 (Poisson count noise alone)",
             "bands_separating_wape": band_separates,
             "all_bands_separate_wape": all(band_separates.values()),
             "bands": vol_results,
@@ -147,6 +231,14 @@ def run_followup_analysis(
                 "median_raw_cr": round(float(dish_summary["raw_cr"].median()), 4),
                 "max_raw_cr": round(float(dish_summary["raw_cr"].max()), 4),
             },
+            "fixed_buffer_comparison": fixed_buffer_cmp,
+            "worst_cases_by_baseline": {
+                "CR_minus_P50": _worst_pair("cr_minus_p50"),
+                "CR_minus_P80": _worst_pair("cr_minus_p80"),
+                "CR_minus_P50_plus_10pct": _worst_pair("cr_minus_p50_plus_10"),
+                "CR_minus_P50_plus_20pct": _worst_pair("cr_minus_p50_plus_20"),
+            },
+            "gross_margin_compression_sensitivity": gm_sensitivity,
             "split_below_0_50": _split_block(df.loc[df["raw_cr"] < 0.50]),
             "split_at_or_above_0_50": _split_block(df.loc[df["raw_cr"] >= 0.50]),
             "worst_single_origin_cr_minus_p50": {"origin": worst_origin_id, "cr_minus_p50_inr": worst_origin_val},

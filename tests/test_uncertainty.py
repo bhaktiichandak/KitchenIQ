@@ -158,3 +158,19 @@ def test_uncertainty_api_rbac(tmp_path: Path) -> None:
     ev = owner.get("/api/uncertainty/eval")
     assert ev.status_code == 200
     assert ev.json()["available"] is True
+
+
+def test_phase2_followup_report_contains_buffers_floor_worst_cases_and_gm_compression() -> None:
+    p = config.PROJECT_ROOT / "reports" / "uncertainty" / "phase2_followup.json"
+    assert p.exists()
+    d = json.loads(p.read_text(encoding="utf-8"))
+    vc = d["volume_confound_holdout_26_to_50"]
+    assert "poisson_wape_floor_formula" in vc
+    for band in ("low_volume", "mid_volume", "high_volume"):
+        assert vc["bands"][band]["band_poisson_wape_floor_pct"] > 0
+        for lbl in ("high", "medium", "low"):
+            assert vc["bands"][band]["by_label"][lbl]["poisson_wape_floor_pct"] > 0
+    cr = d["critical_ratio_analysis_all_50"]
+    assert {"P50", "P50_plus_10pct", "P50_plus_20pct", "P80", "critical_ratio"} == set(cr["fixed_buffer_comparison"].keys())
+    assert {"CR_minus_P50", "CR_minus_P80", "CR_minus_P50_plus_10pct", "CR_minus_P50_plus_20pct"} == set(cr["worst_cases_by_baseline"].keys())
+    assert [g["gm_pct_of_current"] for g in cr["gross_margin_compression_sensitivity"]] == [30, 50, 70, 100]
