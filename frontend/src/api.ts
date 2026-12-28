@@ -1579,11 +1579,18 @@ export interface TransfersMetaResponse {
 export function getTransfersMeta(): Promise<TransfersMetaResponse> {
   return fetchJson("/api/transfers/meta");
 }
-export function getTransferSuggestions(mode: "synthetic" | "uploaded" = "synthetic"): Promise<TransferSuggestionsResponse> {
-  return fetchJson(`/api/transfers/suggestions?mode=${encodeURIComponent(mode)}`);
+export function getTransferSuggestions(
+  mode: "synthetic" | "uploaded" = "synthetic",
+  outletId?: string
+): Promise<TransferSuggestionsResponse> {
+  const q = new URLSearchParams({ mode });
+  if (outletId) q.set("outlet_id", outletId);
+  return fetchJson(`/api/transfers/suggestions?${q.toString()}`);
 }
-export function getTransfersList(status = "all"): Promise<{ transfers: TransferRecord[] }> {
-  return fetchJson(`/api/transfers?status=${encodeURIComponent(status)}`);
+export function getTransfersList(status = "all", outletId?: string): Promise<{ transfers: TransferRecord[] }> {
+  const q = new URLSearchParams({ status });
+  if (outletId) q.set("outlet_id", outletId);
+  return fetchJson(`/api/transfers?${q.toString()}`);
 }
 export interface MonteCarloSummary {
   mean: number;

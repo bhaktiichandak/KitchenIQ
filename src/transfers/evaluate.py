@@ -31,6 +31,26 @@ from src.transfers.policy import (
 
 ALL_OUTLETS: tuple[str, ...] = ("OUT01", "OUT02", "OUT03", "OUT04", "OUT05")
 
+_BENEFIT_CACHE: dict[tuple[Any, ...], dict[str, Any]] = {}
+
+
+def _benefit_file_sig() -> tuple[tuple[str, int, int], ...]:
+    paths = (
+        EXTENDED_SYNTH_DIR / "live_forecast_today.csv",
+        config.RECIPES_CSV,
+        config.SIMULATED_DATA_DIR / "policy_parameters.csv",
+        config.SIMULATED_DATA_DIR / "transfer_costs.csv",
+        config.SIMULATED_DATA_DIR / "ingredients.csv",
+    )
+    sig: list[tuple[str, int, int]] = []
+    for p in paths:
+        try:
+            st = p.stat()
+            sig.append((str(p), st.st_mtime_ns, st.st_size))
+        except OSError:
+            sig.append((str(p), -1, -1))
+    return tuple(sig)
+
 
 def _build_layout_batches(
     layout_name: str,
@@ -254,6 +274,12 @@ def run_benefit_simulations(
 ) -> dict[str, Any]:
     """Run Run A (no transfers) vs Run B (with transfers) across all 3 synthetic layouts."""
     today_d = today if today is not None else date.today()
+    cache_key: tuple[Any, ...] | None = None
+    if forecast_df is None:
+        cache_key = (today_d.isoformat(), _benefit_file_sig())
+        cached = _BENEFIT_CACHE.get(cache_key)
+        if cached is not None:
+            return copy.deepcopy(cached)
     if forecast_df is None:
         fc_path = EXTENDED_SYNTH_DIR / "live_forecast_today.csv"
         fc_df = read_csv_safe(fc_path) if fc_path.exists() else pd.DataFrame()
@@ -337,7 +363,7 @@ def run_benefit_simulations(
             "per_outlet": per_outlet_rows,
         })
 
-    return {
+    result = {
         "as_of_date": today_d.isoformat(),
         "horizon_days": 7,
         "is_synthetic": True,
@@ -347,3 +373,6 @@ def run_benefit_simulations(
         ),
         "layouts": results,
     }
+    if cache_key is not None:
+        _BENEFIT_CACHE[cache_key] = copy.deepcopy(result)
+    return result

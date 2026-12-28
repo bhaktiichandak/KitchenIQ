@@ -268,3 +268,58 @@ def test_benefit_simulation_reports_all_three_layouts_deterministically() -> Non
     balanced = next(x for x in out1["layouts"] if x["layout_key"] == "balanced_no_imbalance")
     assert balanced["transfers_planned"] == 0
     assert balanced["transport_cost_inr"] == 0.0
+
+
+def test_branch_outlet_scoping_and_main_outlet_full_view(tmp_path: Path) -> None:
+    app, anon, owner, net_mgr, mgr_o1, mgr_o2, staff_o1 = _make_clients(tmp_path)
+    ledger: StockLedger = app.state.ledger
+    today = date.today()
+    exp_s = (today + timedelta(days=7)).isoformat()
+
+    # Seed transfer OUT02 -> OUT03 (does NOT involve OUT01 or OUT04)
+    ledger.add_opening_or_delivery(
+        event_type="opening_count", event_date=today.isoformat(), outlet_id="OUT02",
+        ingredient_id="ING017", qty=50.0, expiry_date=exp_s, actor="own", note="Donor stock", batch_code="PNR-O2-SC",
+    )
+    r_create = owner.post(
+        "/api/transfers/request",
+        json={"from_outlet_id": "OUT02", "to_outlet_id": "OUT03", "ingredient_id": "ING017", "requested_qty": 10.0, "reason": "Scope test"},
+    )
+    assert r_create.status_code == 200
+    tid = r_create.json()["transfer_id"]
+
+    # Anon & staff blocked
+    assert anon.get("/api/transfers").status_code == 401
+    assert anon.get("/api/transfers?outlet_id=OUT02").status_code == 401
+    assert staff_o1.get("/api/transfers").status_code == 403
+    assert staff_o1.get("/api/transfers?outlet_id=OUT01").status_code == 403
+    assert staff_o1.get("/api/transfers/suggestions?outlet_id=OUT01").status_code == 403
+
+    # Main outlet admin (owner) & read-only network_manager see full list when unfiltered
+    assert [t["transfer_id"] for t in owner.get("/api/transfers").json()["transfers"]] == [tid]
+    assert [t["transfer_id"] for t in net_mgr.get("/api/transfers").json()["transfers"]] == [tid]
+    assert net_mgr.get("/api/transfers?outlet_id=OUT04").json()["transfers"] == []
+    assert [t["transfer_id"] for t in net_mgr.get("/api/transfers?outlet_id=OUT02").json()["transfers"]] == [tid]
+
+    # Branch outlet queries only return transfers involving that outlet
+    assert [t["transfer_id"] for t in owner.get("/api/transfers?outlet_id=OUT02").json()["transfers"]] == [tid]
+    assert [t["transfer_id"] for t in owner.get("/api/transfers?outlet_id=OUT03").json()["transfers"]] == [tid]
+    assert owner.get("/api/transfers?outlet_id=OUT04").json()["transfers"] == []
+    assert owner.get("/api/transfers?outlet_id=OUT05").json()["transfers"] == []
+
+    # Branch managers only see their own outlet's transfers and get 403 for other outlets
+    assert mgr_o1.get("/api/transfers").json()["transfers"] == []
+    assert mgr_o1.get("/api/transfers?outlet_id=OUT02").status_code == 403
+    assert [t["transfer_id"] for t in mgr_o2.get("/api/transfers").json()["transfers"]] == [tid]
+    assert mgr_o2.get("/api/transfers?outlet_id=OUT01").status_code == 403
+    assert mgr_o2.get("/api/transfers/suggestions?outlet_id=OUT01").status_code == 403
+
+    # Suggestions filtered by outlet_id only include suggestions involving that outlet
+    # Use a fresh ledger because seed_town_demo_ledger refuses to overwrite non-demo stock rows
+    demo_dir = tmp_path / "demo_sub"
+    demo_dir.mkdir(parents=True, exist_ok=True)
+    demo_app, _, demo_owner, _, _, _, _ = _make_clients(demo_dir)
+    seed_town_demo_ledger(demo_app.state.ledger, confirm=True)
+    for oid in ("OUT02", "OUT03", "OUT04"):
+        s_rows = demo_owner.get(f"/api/transfers/suggestions?outlet_id={oid}").json()["suggestions"]
+        assert all(s["from_outlet_id"] == oid or s["to_outlet_id"] == oid for s in s_rows)

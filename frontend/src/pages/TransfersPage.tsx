@@ -43,6 +43,7 @@ const STATUS_BADGE: Record<string, string> = {
 };
 
 const OUTLETS = ["OUT01", "OUT02", "OUT03", "OUT04", "OUT05"];
+const MAIN_OUTLET = "OUT01";
 
 export default function TransfersPage({
   outletId,
@@ -53,7 +54,9 @@ export default function TransfersPage({
   onDataChanged,
 }: TransfersPageProps) {
   const { showToast } = useToast();
-  const canSeeBenefit = userRole === "owner" || userRole === "network_manager";
+  const isMainOutletView = outletId === MAIN_OUTLET && (userRole === "owner" || userRole === "network_manager");
+  const canSeeBenefit = isMainOutletView;
+  const scopeOutletId = isMainOutletView ? undefined : outletId;
   const isReadOnly = userRole === "network_manager" || userRole === "staff";
 
   const [tab, setTab] = useState<"suggestions" | "workflow" | "benefit">("suggestions");
@@ -62,6 +65,7 @@ export default function TransfersPage({
   const [transfers, setTransfers] = useState<TransferRecord[]>([]);
   const [benefit, setBenefit] = useState<TransferBenefitResponse | null>(null);
   const [mc, setMc] = useState<TransferMonteCarloResponse | null>(null);
+  const [benefitLoading, setBenefitLoading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
 
@@ -77,31 +81,58 @@ export default function TransfersPage({
     setLoading(true);
     try {
       const [mRes, sRes, tRes] = await Promise.all([
-        getTransfersMeta(),
-        getTransferSuggestions(mode),
-        getTransfersList("all"),
+        meta ? Promise.resolve(meta) : getTransfersMeta(),
+        getTransferSuggestions(mode, scopeOutletId),
+        getTransfersList("all", scopeOutletId),
       ]);
-      setMeta(mRes);
+      if (!meta) setMeta(mRes);
       setSugs(sRes);
       setTransfers(tRes.transfers);
-      if (canSeeBenefit) {
-        const [bRes, mcRes] = await Promise.all([
-          getTransferBenefitSim(),
-          getTransferMonteCarlo(200, 42),
-        ]);
-        setBenefit(bRes);
-        setMc(mcRes);
-      }
     } catch (e) {
       showToast(e instanceof Error ? e.message : "Failed to load transfers.", "error");
     } finally {
       setLoading(false);
     }
-  }, [mode, canSeeBenefit, showToast]);
+  }, [meta, mode, scopeOutletId, showToast]);
+
+  const loadBenefit = useCallback(async () => {
+    if (!canSeeBenefit || benefit !== null || benefitLoading) return;
+    setBenefitLoading(true);
+    try {
+      const [bRes, mcRes] = await Promise.all([
+        getTransferBenefitSim(),
+        getTransferMonteCarlo(200, 42),
+      ]);
+      setBenefit(bRes);
+      setMc(mcRes);
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : "Failed to load benefit simulation.", "error");
+    } finally {
+      setBenefitLoading(false);
+    }
+  }, [canSeeBenefit, benefit, benefitLoading, showToast]);
 
   useEffect(() => {
     void load();
-  }, [load, refreshTick]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, outletId, refreshTick]);
+
+  useEffect(() => {
+    if (!canSeeBenefit && tab === "benefit") {
+      setTab("suggestions");
+    }
+  }, [canSeeBenefit, tab]);
+
+  useEffect(() => {
+    setReqTo(outletId);
+    setReqFrom(outletId === "OUT02" ? "OUT01" : "OUT02");
+  }, [outletId]);
+
+  useEffect(() => {
+    if (tab === "benefit") {
+      void loadBenefit();
+    }
+  }, [tab, loadBenefit]);
 
   const selectedIngMeta = useMemo(
     () => meta?.ingredients.find((x) => x.ingredient_id === reqIng) ?? null,
@@ -223,6 +254,12 @@ export default function TransfersPage({
         <strong>Synthetic Assumptions:</strong> Transport cost (₹250 fixed + per-unit) and lead time (0–1 days) are <strong>synthetic assumptions</strong> from <code>transfer_costs.csv</code>. Every transfer requires explicit human approval.
       </div>
 
+      {!isMainOutletView && (
+        <div className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-xs text-sky-950">
+          <strong>Outlet view ({outletId}):</strong> Showing only transfers that involve <strong>{outletId}</strong> (sending or receiving). The main outlet (<strong>OUT01</strong>) admin sees and coordinates all other transfers across the chain.
+        </div>
+      )}
+
       {loading && <div className="p-6 text-sm text-slate-500">Loading transfers…</div>}
 
       {/* TAB 1: SUGGESTIONS */}
@@ -283,7 +320,7 @@ export default function TransfersPage({
             </div>
           )}
 
-          {sugs.rejected_candidates.length > 0 && (
+          {isMainOutletView && sugs.rejected_candidates.length > 0 && (
             <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-1.5 text-xs">
               <div className="font-semibold text-slate-800">Rejected Candidates ({sugs.rejected_candidates.length})</div>
               <div className="space-y-1 max-h-48 overflow-y-auto">
@@ -496,6 +533,11 @@ export default function TransfersPage({
       )}
 
       {/* TAB 3: BENEFIT CHECK (3 SYNTHETIC LAYOUTS) */}
+      {!loading && tab === "benefit" && benefitLoading && !benefit && (
+        <div className="bg-white rounded-xl border border-slate-200 p-6 text-sm text-slate-500">
+          Running 3-layout and 200-draw Monte Carlo benefit simulations…
+        </div>
+      )}
       {!loading && tab === "benefit" && benefit && (
         <div className="space-y-4">
           <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950">

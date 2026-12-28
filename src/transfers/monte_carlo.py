@@ -25,7 +25,9 @@ METHODOLOGY:
 
 from __future__ import annotations
 
+import copy
 from datetime import date
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -38,6 +40,28 @@ from src.io_utils import read_csv_safe
 from src.transfers.policy import load_ingredient_meta, load_transfer_policy, load_transfer_routes
 
 ALL_OUTLETS: tuple[str, ...] = ("OUT01", "OUT02", "OUT03", "OUT04", "OUT05")
+
+_MC_CACHE: dict[tuple[Any, ...], dict[str, Any]] = {}
+
+
+def _source_file_sig() -> tuple[tuple[str, int, int], ...]:
+    paths: list[Path] = [
+        EXTENDED_SYNTH_DIR / "live_forecast_today.csv",
+        config.PROCESSED_DATA_DIR / "recursive_forecast_backtest.csv",
+        config.RECIPES_CSV,
+        config.SIMULATED_DATA_DIR / "policy_parameters.csv",
+        config.SIMULATED_DATA_DIR / "supplier_items.csv",
+        config.SIMULATED_DATA_DIR / "transfer_costs.csv",
+        config.SIMULATED_DATA_DIR / "ingredients.csv",
+    ]
+    sig: list[tuple[str, int, int]] = []
+    for p in paths:
+        try:
+            st = p.stat()
+            sig.append((str(p), st.st_mtime_ns, st.st_size))
+        except OSError:
+            sig.append((str(p), -1, -1))
+    return tuple(sig)
 
 
 def _summarize(arr: np.ndarray) -> dict[str, float]:
@@ -81,10 +105,18 @@ def run_monte_carlo_transfer_eval(
     forecast_df: pd.DataFrame | None = None,
 ) -> dict[str, Any]:
     """Run paired Monte Carlo simulation (no transfers vs policy transfers) from baseline_sS opening stock."""
-    rng = np.random.default_rng(int(seed))
     today_d = today if today is not None else date.today()
     n_draws = max(10, min(1000, int(n_draws)))
     horizon_days = max(1, min(7, int(horizon_days)))
+
+    cache_key: tuple[Any, ...] | None = None
+    if forecast_df is None:
+        cache_key = (int(n_draws), int(seed), int(horizon_days), today_d.isoformat(), _source_file_sig())
+        cached = _MC_CACHE.get(cache_key)
+        if cached is not None:
+            return copy.deepcopy(cached)
+
+    rng = np.random.default_rng(int(seed))
 
     if forecast_df is None:
         fc_df = read_csv_safe(EXTENDED_SYNTH_DIR / "live_forecast_today.csv")
@@ -191,6 +223,24 @@ def run_monte_carlo_transfer_eval(
     realized_dish_demand = np.maximum(0.0, F[None, :, :, :] + resid_vecs[draw_idx])
     realized_ing_demand = np.einsum("dtom,mk->dtok", realized_dish_demand, R)
 
+    # Precompute static arrays for fast vectorized inner loop (math-identical to per-item loop)
+    recipe_mask = R > 0
+    has_recipe_mask = recipe_mask.any(axis=1)[None, :]
+    dish_price_bc = dish_price[None, :]
+    dish_margin_bc = dish_margin[None, :]
+    ing_shelf_list = ing_shelf.tolist()
+    ing_cost_list = ing_cost.tolist()
+    ing_cold_list = ing_cold.tolist()
+    route_lt_list = route_lt.tolist()
+    route_fixed_list = route_fixed.tolist()
+    route_var_list = route_var.tolist()
+    route_cold_list = route_cold.tolist()
+    avg_ing_list = avg_ing.tolist()
+    rop_list = rop_mat.tolist()
+    min_cover = policy.min_donor_cover_days
+    max_share = policy.max_transfer_share_of_surplus
+    exp_buf = policy.expiry_buffer_days
+
     def _run_sim(allow_transfers: bool):
         unmet_units_arr = np.zeros(n_draws, dtype=np.float64)
         lost_rev_arr = np.zeros(n_draws, dtype=np.float64)
@@ -212,19 +262,19 @@ def run_monte_carlo_transfer_eval(
 
             for t in range(n_t):
                 # 1. Deliver scheduled in-transit transfers
-                still_transit = []
-                for arr_t, to_i, ki, q in in_transit:
-                    if arr_t <= t:
-                        stock[to_i, ki] += q
-                    else:
-                        still_transit.append((arr_t, to_i, ki, q))
-                in_transit = still_transit
+                if in_transit:
+                    still_transit = []
+                    for arr_t, to_i, ki, q in in_transit:
+                        if arr_t <= t:
+                            stock[to_i, ki] += q
+                        else:
+                            still_transit.append((arr_t, to_i, ki, q))
+                    in_transit = still_transit
 
                 # 2. Remove stock whose natural shelf life expired before day t (expiry_day = ing_shelf - 1)
                 for ki in range(n_k):
-                    if t > int(ing_shelf[ki]):
-                        exp_q = stock[:, ki]
-                        tot_w += float(np.sum(exp_q) * ing_cost[ki])
+                    if t > ing_shelf_list[ki]:
+                        tot_w += float(np.sum(stock[:, ki])) * ing_cost_list[ki]
                         stock[:, ki] = 0.0
 
                 # 3. Serve realized dish demand; compute unmet dish plates (worst bottleneck ingredient, no double-count!)
@@ -235,59 +285,57 @@ def run_monte_carlo_transfer_eval(
                 avail_ratio[pos] = np.clip(stock[pos] / ing_need[pos], 0.0, 1.0)
                 stock = np.maximum(0.0, stock - ing_need)
 
-                for oi in range(n_o):
-                    for mi in range(n_m):
-                        dm = dish_dem[oi, mi]
-                        if dm <= 1e-9:
-                            continue
-                        used_ks = np.where(R[mi] > 0)[0]
-                        if used_ks.size == 0:
-                            continue
-                        served_frac = float(np.min(avail_ratio[oi, used_ks]))
-                        unmet = dm * (1.0 - served_frac)
-                        if unmet > 1e-6:
-                            tot_u += unmet
-                            tot_rev += unmet * dish_price[mi]
-                            tot_gm += unmet * dish_margin[mi]
+                if np.any(avail_ratio < 1.0):
+                    served_frac = np.where(recipe_mask[None, :, :], avail_ratio[:, None, :], 1.0).min(axis=2)
+                    unmet_mat = np.where((dish_dem > 1e-9) & has_recipe_mask, dish_dem * (1.0 - served_frac), 0.0)
+                    short_mask = unmet_mat > 1e-6
+                    if np.any(short_mask):
+                        unmet_vals = unmet_mat[short_mask]
+                        tot_u += float(np.sum(unmet_vals))
+                        tot_rev += float(np.sum(unmet_mat * dish_price_bc * short_mask))
+                        tot_gm += float(np.sum(unmet_mat * dish_margin_bc * short_mask))
 
                 # 4. End-of-day dynamic transfer check (policy-compliant, only when allow_transfers=True)
                 if allow_transfers and t < n_t - 1:
+                    stock_list = stock.tolist()
+                    active_pairs = {(a_to, a_k) for _, a_to, a_k, _ in in_transit}
                     for ki in range(n_k):
-                        # Only transfer if batch meets expiry_buffer_days after arrival
+                        is_cold = ing_cold_list[ki]
+                        shelf_k = ing_shelf_list[ki]
                         for to_i in range(n_o):
-                            avg_to = avg_ing[to_i, ki]
-                            if avg_to <= 0 or stock[to_i, ki] >= rop_mat[to_i, ki]:
+                            avg_to = avg_ing_list[to_i][ki]
+                            cur_to = stock_list[to_i][ki]
+                            rop_to = rop_list[to_i][ki]
+                            if avg_to <= 0 or cur_to >= rop_to:
                                 continue
-                            # Skip if already in transit to (to_i, ki)
-                            if any(a_to == to_i and a_k == ki for _, a_to, a_k, _ in in_transit):
+                            if (to_i, ki) in active_pairs:
                                 continue
-                            need_q = rop_mat[to_i, ki] - stock[to_i, ki]
-                            # Pick best donor obeying min_donor_cover_days, max_transfer_share_of_surplus, cold chain, expiry buffer
+                            need_q = rop_to - cur_to
                             best = None
                             for fr_i in range(n_o):
                                 if fr_i == to_i:
                                     continue
-                                lt = int(route_lt[fr_i, to_i])
+                                lt = route_lt_list[fr_i][to_i]
                                 if lt >= 90 or (t + lt >= n_t):
                                     continue
-                                if ing_cold[ki] and not route_cold[fr_i, to_i]:
+                                if is_cold and not route_cold_list[fr_i][to_i]:
                                     continue
-                                remaining_life_after_arr = int(ing_shelf[ki]) - (t + lt)
-                                if remaining_life_after_arr < policy.expiry_buffer_days:
+                                if shelf_k - (t + lt) < exp_buf:
                                     continue
-                                d_avg = avg_ing[fr_i, ki]
-                                min_keep = d_avg * policy.min_donor_cover_days
-                                max_give = max(0.0, stock[fr_i, ki] - min_keep) * policy.max_transfer_share_of_surplus
+                                min_keep = avg_ing_list[fr_i][ki] * min_cover
+                                max_give = max(0.0, stock_list[fr_i][ki] - min_keep) * max_share
                                 if max_give <= 0.5:
                                     continue
-                                take = min(need_q, max_give)
+                                take = need_q if need_q < max_give else max_give
                                 if best is None or take > best[1]:
                                     best = (fr_i, take, lt)
                             if best is not None:
                                 fr_i, take, lt = best
-                                stock[fr_i, ki] -= take
+                                stock_list[fr_i][ki] -= take
+                                stock[fr_i, ki] = stock_list[fr_i][ki]
                                 in_transit.append((t + lt, to_i, ki, take))
-                                tot_tc += route_fixed[fr_i, to_i] + take * route_var[fr_i, to_i]
+                                active_pairs.add((to_i, ki))
+                                tot_tc += route_fixed_list[fr_i][to_i] + take * route_var_list[fr_i][to_i]
                                 tot_n_tr += 1
 
             unmet_units_arr[d] = tot_u
@@ -331,7 +379,7 @@ def run_monte_carlo_transfer_eval(
             f"Transfers are constrained by expiry_buffer_days = {policy.expiry_buffer_days}d."
         )
 
-    return {
+    result = {
         "is_synthetic": True,
         "seed": int(seed),
         "n_draws": n_draws,
@@ -365,3 +413,6 @@ def run_monte_carlo_transfer_eval(
             "NOT validated real-world savings."
         ),
     }
+    if cache_key is not None:
+        _MC_CACHE[cache_key] = copy.deepcopy(result)
+    return result

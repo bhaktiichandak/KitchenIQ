@@ -2087,9 +2087,15 @@ def create_app(
     @app.get("/api/transfers")
     def get_transfers(
         status: str = "all",
+        outlet_id: str | None = None,
         user: AuthUser = Depends(require_roles("owner", "network_manager", "manager")),
     ) -> dict[str, Any]:
-        allowed = None if user.role in ("owner", "network_manager") else list(user.outlets)
+        if outlet_id:
+            clean_oid = outlet_id.strip().upper()
+            _check_outlet(user, clean_oid)
+            allowed: list[str] | None = [clean_oid]
+        else:
+            allowed = None if user.role in ("owner", "network_manager") else list(user.outlets)
         rows = transfer_store.list_transfers(allowed_outlets=allowed, status=status)
         return {"transfers": rows}
 
