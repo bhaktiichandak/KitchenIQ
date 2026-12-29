@@ -266,3 +266,40 @@ def test_sales_progress_hides_pace_until_order_exists_and_uses_configurable_curv
     assert api_empty["pace_note"] is None
     assert api_empty["data_source"] == "real_qr_orders"
     assert api_empty["is_synthetic"] is False
+
+
+def test_today_local_str_and_date_at_midnight_and_differing_machine_tz(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Injected-clock boundary tests at 23:59:30 and 00:00:30 plus differing machine vs business TZ."""
+    from datetime import date
+    from src.orders.sales_progress import today_local_date, today_local_str
+
+    # 1. Default business TZ (Asia/Kolkata, UTC+05:30)
+    monkeypatch.delenv("KITCHENIQ_TIMEZONE", raising=False)
+    t_before_midnight_ist = datetime(2026, 12, 29, 18, 29, 30, tzinfo=timezone.utc)  # 23:59:30 IST
+    t_after_midnight_ist = datetime(2026, 12, 29, 18, 30, 30, tzinfo=timezone.utc)   # 00:00:30 IST (+1 day)
+
+    assert today_local_str(now_utc=t_before_midnight_ist) == "2026-12-29"
+    assert today_local_date(now_utc=t_before_midnight_ist) == date(2026, 12, 29)
+    assert today_local_str(now_utc=t_after_midnight_ist) == "2026-12-30"
+    assert today_local_date(now_utc=t_after_midnight_ist) == date(2026, 12, 30)
+
+    # 2. Differing machine/UTC date: at 18:30:30Z, UTC is still 2026-12-29 while Asia/Kolkata is 2026-12-30
+    assert t_after_midnight_ist.date() == date(2026, 12, 29)
+    assert today_local_date(now_utc=t_after_midnight_ist, tz_name="UTC") == date(2026, 12, 29)
+    assert today_local_date(now_utc=t_after_midnight_ist, tz_name="Asia/Kolkata") == date(2026, 12, 30)
+
+    # 3. Configured KITCHENIQ_TIMEZONE differs from Asia/Kolkata (America/New_York, UTC-05:00 in Dec)
+    monkeypatch.setenv("KITCHENIQ_TIMEZONE", "America/New_York")
+    t_before_midnight_est = datetime(2026, 12, 30, 4, 59, 30, tzinfo=timezone.utc)   # 23:59:30 EST
+    t_after_midnight_est = datetime(2026, 12, 30, 5, 0, 30, tzinfo=timezone.utc)     # 00:00:30 EST (+1 day)
+    assert today_local_str(now_utc=t_after_midnight_ist) == "2026-12-29"  # NY vs IST at 18:30:30Z
+    assert today_local_str(now_utc=t_before_midnight_est) == "2026-12-29"
+    assert today_local_date(now_utc=t_before_midnight_est) == date(2026, 12, 29)
+    assert today_local_str(now_utc=t_after_midnight_est) == "2026-12-30"
+    assert today_local_date(now_utc=t_after_midnight_est) == date(2026, 12, 30)
+
+    # 4. Simulated differing machine TZ env var does NOT alter KITCHENIQ_TIMEZONE result
+    monkeypatch.setenv("TZ", "UTC")
+    monkeypatch.setenv("KITCHENIQ_TIMEZONE", "Asia/Kolkata")
+    assert today_local_str(now_utc=t_after_midnight_ist) == "2026-12-30"
+    assert today_local_date(now_utc=t_after_midnight_ist) == date(2026, 12, 30)
