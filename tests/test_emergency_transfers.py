@@ -252,3 +252,113 @@ def test_nobody_can_donate_returns_conflict(tmp_path: Path) -> None:
         raise AssertionError("Expected TransferConflictError when nobody can donate")
     except TransferConflictError as exc:
         assert "No eligible donor" in str(exc)
+
+
+def test_get_transfers_never_writes_even_for_overdue_and_network_manager(tmp_path: Path, monkeypatch) -> None:
+    """Phase 3 follow-up #1: GET /api/transfers is 100% read-only (shows overdue; never escalates/writes)."""
+    import sqlite3
+
+    monkeypatch.setenv("KITCHENIQ_ESCALATION_TICK_SECONDS", "0")
+    app = _setup_app(tmp_path)
+    today_d = date.today()
+    _seed_donor_stock(app.state.ledger, "OUT02", "ING017", 400.0, today_d)
+    _seed_donor_stock(app.state.ledger, "OUT03", "ING017", 400.0, today_d)
+    _seed_donor_stock(app.state.ledger, "OUT01", "ING017", 1.0, today_d)
+
+    owner = _login(app, "p3_owner", "OwnerPassword123!")
+    net = _login(app, "p3_net", "NetMgrPassword123!")
+    mgr1 = _login(app, "p3_mgr1", "Mgr1Password123!")
+
+    r = mgr1.post(
+        "/api/transfers/emergency/request",
+        json={"to_outlet_id": "OUT01", "ingredient_id": "ING017", "requested_qty": 3.0, "gross_shortage_qty": 15.0},
+    )
+    assert r.status_code == 200
+    tid = r.json()["transfer_id"]
+
+    # Force deadline into the past directly in DB to simulate elapsed timeout
+    past_dl = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()
+    with sqlite3.connect(app.state.transfer_store.sqlite_path) as conn:
+        conn.execute("UPDATE transfer_requests SET response_deadline_utc = ? WHERE transfer_id = ?", (past_dl, tid))
+        conn.commit()
+
+    def _counts():
+        with sqlite3.connect(app.state.transfer_store.sqlite_path) as conn:
+            esc_n = conn.execute("SELECT COUNT(*) FROM emergency_escalations").fetchone()[0]
+            aud_n = conn.execute("SELECT COUNT(*) FROM transfer_audit_log").fetchone()[0]
+            tr = conn.execute("SELECT from_outlet_id, escalation_count FROM transfer_requests WHERE transfer_id = ?", (tid,)).fetchone()
+            return (int(esc_n), int(aud_n), str(tr[0]), int(tr[1]))
+
+    before = _counts()
+
+    # GET as owner, manager, AND network_manager must show overdue and NOT write anything!
+    for client in (owner, mgr1, net):
+        resp = client.get("/api/transfers")
+        assert resp.status_code == 200
+        row = next(x for x in resp.json()["transfers"] if x["transfer_id"] == tid)
+        assert row["is_overdue"] is True
+        assert row["seconds_remaining"] == 0
+        assert row["escalation_count"] == 0
+        assert _counts() == before, "GET /api/transfers MUST NOT modify the database"
+
+    # Explicit POST escalates cleanly!
+    post_esc = owner.post("/api/transfers/emergency/escalate")
+    assert post_esc.status_code == 200
+    assert post_esc.json()["escalated_count"] == 1
+    after = _counts()
+    assert after[0] == before[0] + 1
+    assert after[1] == before[1] + 1
+    assert after[2] != before[2]
+    assert after[3] == 1
+
+
+def test_reassigned_previous_donor_gets_409_and_cannot_double_dispatch(tmp_path: Path, monkeypatch) -> None:
+    """Phase 3 follow-up #2: after escalation, previous donor gets 409 on approve/dispatch; only one donor can ship."""
+    import sqlite3
+
+    monkeypatch.setenv("KITCHENIQ_ESCALATION_TICK_SECONDS", "0")
+    app = _setup_app(tmp_path)
+    app.state.auth_store.create_user(
+        username="p3_mgr3", display_name="Mgr3", password="Mgr3Password123!", role="manager", outlets=["OUT03"]
+    )
+    today_d = date.today()
+    _seed_donor_stock(app.state.ledger, "OUT02", "ING017", 400.0, today_d)
+    _seed_donor_stock(app.state.ledger, "OUT03", "ING017", 400.0, today_d)
+    _seed_donor_stock(app.state.ledger, "OUT04", "ING017", 1.0, today_d)
+
+    owner = _login(app, "p3_owner", "OwnerPassword123!")
+    mgr2 = _login(app, "p3_mgr2", "Mgr2Password123!")
+    mgr3 = _login(app, "p3_mgr3", "Mgr3Password123!")
+    mgr4 = _login(app, "p3_mgr4", "Mgr4Password123!")
+    clients = {"OUT02": mgr2, "OUT03": mgr3}
+
+    r = mgr4.post(
+        "/api/transfers/emergency/request",
+        json={"to_outlet_id": "OUT04", "ingredient_id": "ING017", "requested_qty": 3.0, "gross_shortage_qty": 15.0},
+    )
+    assert r.status_code == 200
+    tid = r.json()["transfer_id"]
+    first_donor = r.json()["from_outlet_id"]
+
+    # Force overdue & escalate to second donor
+    past_dl = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()
+    with sqlite3.connect(app.state.transfer_store.sqlite_path) as conn:
+        conn.execute("UPDATE transfer_requests SET response_deadline_utc = ? WHERE transfer_id = ?", (past_dl, tid))
+        conn.commit()
+    esc = owner.post("/api/transfers/emergency/escalate").json()
+    assert esc["escalated_count"] == 1
+    second_donor = esc["escalations"][0]["next_donor_id"]
+    assert second_donor in clients and second_donor != first_donor
+
+    # Previous donor trying to approve AFTER reassignment -> HTTP 409!
+    assert clients[first_donor].post(f"/api/transfers/{tid}/approve", json={"reason": "late"}).status_code == 409
+    assert clients[first_donor].post(f"/api/transfers/{tid}/dispatch", json={"reason": "late"}).status_code == 409
+
+    # Current donor approves & dispatches -> 200
+    assert clients[second_donor].post(f"/api/transfers/{tid}/approve", json={"reason": "ok"}).status_code == 200
+    assert clients[second_donor].post(f"/api/transfers/{tid}/dispatch", json={"reason": "ship"}).status_code == 200
+
+    # Neither previous donor nor current donor can dispatch again -> HTTP 409!
+    assert clients[first_donor].post(f"/api/transfers/{tid}/dispatch", json={"reason": "dup"}).status_code == 409
+    assert clients[second_donor].post(f"/api/transfers/{tid}/dispatch", json={"reason": "dup"}).status_code == 409
+

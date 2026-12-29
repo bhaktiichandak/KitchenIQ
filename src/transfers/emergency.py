@@ -701,7 +701,8 @@ def check_and_escalate_overdue_urgent_requests(
     now_iso = now_dt.isoformat()
     escalations_created: list[dict[str, Any]] = []
 
-    with sqlite3.connect(transfer_store.sqlite_path) as conn:
+    with sqlite3.connect(transfer_store.sqlite_path, timeout=10.0) as conn:
+        conn.execute("BEGIN IMMEDIATE;")
         conn.row_factory = sqlite3.Row
         rows = conn.execute(
             """
@@ -752,10 +753,62 @@ def check_and_escalate_overdue_urgent_requests(
                 (tid, esc_count, cur_donor, next_donor, timeout_m, reason, now_iso),
             )
             if next_donor:
-                conn.execute(
-                    "UPDATE transfer_requests SET from_outlet_id = ?, escalation_count = ?, response_deadline_utc = ?, updated_at_utc = ? WHERE transfer_id = ?",
-                    (next_donor, esc_count, new_dl, now_iso, tid),
-                )
+                # Re-allocate tentative transfer_batches FEFO from next_donor so dispatch deducts the RIGHT donor's stock!
+                routes = transfer_store._routes()
+                policy = transfer_store._policy()
+                route = routes.get((next_donor, str(r["to_outlet_id"])))
+                lead_days = route.lead_time_days if route is not None else int(r["lead_time_days"] or 0)
+                est_cost = route.transport_cost(float(r["requested_qty"])) if route is not None else float(r["est_transport_cost_inr"] or 0.0)
+                arrival_d = now_dt.date() + timedelta(days=lead_days)
+                min_exp = (arrival_d + timedelta(days=policy.expiry_buffer_days)).isoformat()
+                try:
+                    new_allocs = transfer_store._allocate_donor_batches_conn(
+                        conn,
+                        from_outlet_id=next_donor,
+                        ingredient_id=str(r["ingredient_id"]),
+                        qty_needed=float(r["requested_qty"]),
+                        min_expiry_date=min_exp,
+                    )
+                    conn.execute("DELETE FROM transfer_batches WHERE transfer_id = ?", (tid,))
+                    for a in new_allocs:
+                        conn.execute(
+                            """
+                            INSERT INTO transfer_batches (transfer_id, source_batch_id, batch_code, expiry_date, allocated_qty)
+                            VALUES (?, ?, ?, ?, ?)
+                            """,
+                            (tid, a["source_batch_id"], a["batch_code"], a["expiry_date"], a["allocated_qty"]),
+                        )
+                    tm_row = conn.execute(
+                        "SELECT travel_minutes FROM route_travel_times WHERE from_outlet_id = ? AND to_outlet_id = ?",
+                        (next_donor, str(r["to_outlet_id"])),
+                    ).fetchone()
+                    tm_val = float(tm_row[0]) if tm_row and tm_row[0] is not None else None
+                    new_eta = format_route_eta(lead_days, tm_val)["eta_label"]
+                    conn.execute(
+                        """
+                        UPDATE transfer_requests
+                        SET from_outlet_id = ?, escalation_count = ?, response_deadline_utc = ?,
+                            lead_time_days = ?, expected_arrival_date = ?, est_transport_cost_inr = ?,
+                            eta_label = ?, updated_at_utc = ?
+                        WHERE transfer_id = ?
+                        """,
+                        (next_donor, esc_count, new_dl, lead_days, arrival_d.isoformat(), est_cost, new_eta, now_iso, tid),
+                    )
+                except TransferConflictError:
+                    # Next donor lacks eligible stock -> keep owner notified without leaving broken batch allocations
+                    reason = (
+                        f"No donor response from {cur_donor} within {timeout_m} min; "
+                        f"next donor {next_donor} lacked eligible stock — owner notified."
+                    )
+                    conn.execute(
+                        "UPDATE emergency_escalations SET next_donor_id = NULL, reason = ? WHERE transfer_id = ? AND step_num = ?",
+                        (reason, tid, esc_count),
+                    )
+                    conn.execute(
+                        "UPDATE transfer_requests SET escalation_count = ?, response_deadline_utc = ?, updated_at_utc = ? WHERE transfer_id = ?",
+                        (esc_count, new_dl, now_iso, tid),
+                    )
+                    next_donor = None
             else:
                 conn.execute(
                     "UPDATE transfer_requests SET escalation_count = ?, response_deadline_utc = ?, updated_at_utc = ? WHERE transfer_id = ?",
@@ -787,8 +840,10 @@ def enrich_transfer_record(
     *,
     now_utc: datetime | None = None,
 ) -> dict[str, Any]:
-    """Attach countdown seconds, escalation history, next ranked donor, and honest ETA note."""
-    ensure_emergency_schema(sqlite_path)
+    """Read-only enrichment: countdown seconds, overdue flag, escalation history, and honest ETA note.
+
+    NEVER writes to SQLite (no DDL, no inserts, no updates).
+    """
     now_dt = _now_utc_dt(now_utc)
     out = dict(rec)
     is_urgent = bool(int(out.get("is_urgent") or 0))
@@ -820,18 +875,50 @@ def enrich_transfer_record(
         out["seconds_remaining"] = None
         out["is_overdue"] = False
 
-    with sqlite3.connect(sqlite_path) as conn:
+    with sqlite3.connect(f"file:{sqlite_path.as_posix()}?mode=ro", uri=True) as conn:
         conn.row_factory = sqlite3.Row
-        esc = conn.execute(
-            "SELECT * FROM emergency_escalations WHERE transfer_id = ? ORDER BY step_num ASC",
-            (str(out["transfer_id"]),),
-        ).fetchall()
+        has_tbl = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='emergency_escalations'"
+        ).fetchone()
+        esc = (
+            conn.execute(
+                "SELECT * FROM emergency_escalations WHERE transfer_id = ? ORDER BY step_num ASC",
+                (str(out["transfer_id"]),),
+            ).fetchall()
+            if has_tbl
+            else []
+        )
     out["escalations"] = [dict(e) for e in esc]
     return out
 
 
+def was_reassigned_away_from(sqlite_path: Path, transfer_id: str, outlets: list[str]) -> bool:
+    """Return True if a transfer was previously assigned to any of ``outlets`` and escalated away."""
+    up = {str(o).strip().upper() for o in outlets}
+    if not up:
+        return False
+    with sqlite3.connect(f"file:{sqlite_path.as_posix()}?mode=ro", uri=True) as conn:
+        has_tbl = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='emergency_escalations'"
+        ).fetchone()
+        if not has_tbl:
+            return False
+        rows = conn.execute(
+            "SELECT from_donor_id FROM emergency_escalations WHERE transfer_id = ?",
+            (str(transfer_id),),
+        ).fetchall()
+    return any(str(r[0]).strip().upper() in up for r in rows)
+
+
 def count_emergency_worth_it_overrides(sqlite_path: Path) -> int:
-    ensure_emergency_schema(sqlite_path)
-    with sqlite3.connect(sqlite_path) as conn:
+    """Read-only count of worth-it gate overrides (never executes DDL or writes)."""
+    if not sqlite_path.exists():
+        return 0
+    with sqlite3.connect(f"file:{sqlite_path.as_posix()}?mode=ro", uri=True) as conn:
+        has_tbl = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='emergency_worth_it_overrides'"
+        ).fetchone()
+        if not has_tbl:
+            return 0
         row = conn.execute("SELECT COUNT(*) FROM emergency_worth_it_overrides").fetchone()
     return int(row[0] or 0) if row else 0

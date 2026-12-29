@@ -446,10 +446,51 @@ def create_app(
         rate_limit_db_path=db_path,
     )
 
+    from src.transfers.emergency import ensure_emergency_schema, check_and_escalate_overdue_urgent_requests
+    ensure_emergency_schema(transfer_store.sqlite_path)
+
+    import threading
+    from contextlib import asynccontextmanager
+
+    tick_lock = threading.Lock()
+    tick_stop = threading.Event()
+    tick_seconds = max(0, int(os.environ.get("KITCHENIQ_ESCALATION_TICK_SECONDS", "60") or "60"))
+
+    def _run_escalation_tick() -> None:
+        if not tick_lock.acquire(blocking=False):
+            return
+        try:
+            check_and_escalate_overdue_urgent_requests(transfer_store)
+        except Exception:
+            # Transient SQLite lock or shutdown — retry on next tick cleanly
+            pass
+        finally:
+            tick_lock.release()
+
+    def _ticker_loop() -> None:
+        while not tick_stop.wait(timeout=float(tick_seconds)):
+            _run_escalation_tick()
+
+    @asynccontextmanager
+    async def _lifespan(_app: FastAPI):
+        thread: threading.Thread | None = None
+        if tick_seconds > 0:
+            # On startup/restart, pick up any overdue urgent requests immediately once!
+            _run_escalation_tick()
+            thread = threading.Thread(target=_ticker_loop, name="kitcheniq-escalation-tick", daemon=True)
+            thread.start()
+        try:
+            yield
+        finally:
+            tick_stop.set()
+            if thread is not None:
+                thread.join(timeout=2.0)
+
     app = FastAPI(
         title="KitchenIQ Stage 6 API (v3 / v3_fixed)",
         version="0.7.0",
         description="Localhost-only authenticated API over synthetic KitchenIQ v3 / v3_fixed outputs.",
+        lifespan=_lifespan,
     )
     extra_origins = [
         o.strip().rstrip("/")
@@ -2157,9 +2198,9 @@ def create_app(
         outlet_id: str | None = None,
         user: AuthUser = Depends(require_roles("owner", "network_manager", "manager")),
     ) -> dict[str, Any]:
-        from src.transfers.emergency import check_and_escalate_overdue_urgent_requests, enrich_transfer_record
+        """Pure read-only transfer list (NEVER writes or escalates; overdue flags only)."""
+        from src.transfers.emergency import enrich_transfer_record
 
-        check_and_escalate_overdue_urgent_requests(transfer_store)
         if outlet_id:
             clean_oid = outlet_id.strip().upper()
             _check_outlet(user, clean_oid)
@@ -2298,10 +2339,21 @@ def create_app(
         body: TransferApproveRequest,
         user: AuthUser = Depends(require_roles("owner", "manager")),
     ) -> dict[str, Any]:
+        from src.transfers.emergency import was_reassigned_away_from
+
         try:
             existing = transfer_store.get_transfer(transfer_id)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        if (
+            user.role != "owner"
+            and existing["from_outlet_id"] not in user.outlets
+            and was_reassigned_away_from(transfer_store.sqlite_path, transfer_id, list(user.outlets))
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail=f"Transfer '{transfer_id}' was reassigned to {existing['from_outlet_id']} after timeout and can no longer be approved by a previous donor.",
+            )
         _check_outlet(user, existing["from_outlet_id"])
         try:
             return transfer_store.approve(
@@ -2355,10 +2407,21 @@ def create_app(
         body: TransferNoteRequest,
         user: AuthUser = Depends(require_roles("owner", "manager")),
     ) -> dict[str, Any]:
+        from src.transfers.emergency import was_reassigned_away_from
+
         try:
             existing = transfer_store.get_transfer(transfer_id)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        if (
+            user.role != "owner"
+            and existing["from_outlet_id"] not in user.outlets
+            and was_reassigned_away_from(transfer_store.sqlite_path, transfer_id, list(user.outlets))
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail=f"Transfer '{transfer_id}' was reassigned to {existing['from_outlet_id']} after timeout and can no longer be dispatched by a previous donor.",
+            )
         _check_outlet(user, existing["from_outlet_id"])
         try:
             return transfer_store.dispatch(
