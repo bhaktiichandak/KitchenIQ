@@ -376,6 +376,15 @@ export default function OrdersPage({
         </div>
       </header>
 
+      {actions.stale_data?.is_stale && (
+        <div
+          data-testid="stale-data-banner"
+          className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-950"
+        >
+          <strong>Stale data:</strong> {actions.stale_data.stale_message}
+        </div>
+      )}
+
       {smtpCheckMsg && (
         <div
           className={`rounded-xl border px-3.5 py-2.5 text-xs ${

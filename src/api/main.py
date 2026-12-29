@@ -927,7 +927,14 @@ def create_app(
                 detail=f"No live forecast found for mode='{mode}'. Upload sales first or generate synthetic continuation.",
             )
         fc_df = read_csv_safe(fc_path)
-        meta = _read_json(meta_path)
+        meta = dict(_read_json(meta_path))
+        from src.forecasting.live_engine import compute_live_staleness
+        staleness = compute_live_staleness(meta, mode=mode)
+        meta["is_stale"] = staleness["is_stale"]
+        meta["stale_message"] = staleness["stale_message"]
+        meta["system_today"] = staleness["system_today"]
+        meta["expected_yesterday"] = staleness["expected_yesterday"]
+        meta["yesterday"] = staleness["expected_yesterday"]
         uploaded_available = (EXTENDED_UPLOADED_DIR / "live_forecast_today.csv").exists()
 
         outlets_df = fc_df[["outlet_id", "outlet_name"]].drop_duplicates().sort_values("outlet_id")
@@ -1749,13 +1756,16 @@ def create_app(
         mode: Literal["synthetic", "uploaded"] = "synthetic",
         user: AuthUser = Depends(get_current_user),
     ) -> dict[str, Any]:
+        from src.forecasting.live_engine import compute_live_staleness
         _check_outlet(user, outlet_id)
-        return compute_shortage_risk_and_actions(
+        res = compute_shortage_risk_and_actions(
             outlet_id=outlet_id,
             ledger=ledger,
             mode=mode,
             approvals_db_path=db_path,
         )
+        res["stale_data"] = compute_live_staleness(mode=mode)
+        return res
 
     @app.get("/api/emails")
     def get_emails(

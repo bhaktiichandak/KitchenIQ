@@ -295,8 +295,10 @@ export default function TodayPage({
       {/* Headline */}
       <header className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="text-xs font-medium text-indigo-700">
-            {formatDayHeading(live.meta.today)}
+          <div className="text-xs font-medium text-indigo-700" data-testid="today-date-heading">
+            {live.meta.is_stale
+              ? `Forecast date: ${formatDayHeading(live.meta.today)} (stale — today is ${formatDayHeading(live.meta.system_today ?? new Date().toISOString().slice(0, 10))})`
+              : formatDayHeading(live.meta.today)}
             {weatherToday ? ` · ${weatherToday.weather_condition}, ${Math.round(weatherToday.temperature_c)}°C` : ""}
           </div>
           <div className="flex items-center gap-2 flex-wrap">
@@ -500,10 +502,14 @@ export default function TodayPage({
 
       {/* Compact stale-data notice */}
       {live.meta.is_stale && (
-        <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2">
+        <div
+          data-testid="stale-data-banner"
+          className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2"
+        >
           <span>
-            Sales data ends <strong>{formatShortDate(live.meta.max_sales_date)}</strong> (expected{" "}
-            {formatShortDate(live.meta.yesterday)}). Upload latest sales for fresh numbers.
+            <strong>Stale data:</strong>{" "}
+            {live.meta.stale_message ||
+              `Forecast uses data through ${formatShortDate(live.meta.max_sales_date)}; today is ${formatShortDate(live.meta.system_today ?? new Date().toISOString().slice(0, 10))}. Upload sales or refresh the data.`}
           </span>
           <label className="cursor-pointer font-semibold underline underline-offset-2 text-amber-900 shrink-0">
             Upload sales CSV

@@ -458,6 +458,56 @@ def run_2026_backtest_vs_lag7(
     return summary
 
 
+def compute_live_staleness(
+    meta: dict[str, Any] | None = None,
+    *,
+    mode: Literal["synthetic", "uploaded"] = "synthetic",
+    today: date | None = None,
+) -> dict[str, Any]:
+    """Recompute staleness dynamically against the current local date (or injected ``today``)."""
+    from src.orders.sales_progress import today_local_str
+
+    actual_today = today if today is not None else date.fromisoformat(today_local_str())
+    expected_yesterday = actual_today - timedelta(days=1)
+    m = meta
+    if m is None:
+        src_dir = EXTENDED_SYNTH_DIR if mode == "synthetic" else EXTENDED_UPLOADED_DIR
+        meta_path = src_dir / "live_forecast_metadata.json"
+        if meta_path.exists():
+            import json as _json
+            m = _json.loads(meta_path.read_text(encoding="utf-8"))
+        else:
+            m = {}
+    max_s = str(m.get("max_sales_date") or "").strip()[:10]
+    fc_today = str(m.get("today") or "").strip()[:10]
+    if not max_s:
+        return {
+            "is_stale": True,
+            "max_sales_date": "",
+            "forecast_date": fc_today,
+            "system_today": actual_today.isoformat(),
+            "expected_yesterday": expected_yesterday.isoformat(),
+            "stale_message": f"No forecast sales date available; today is {actual_today.day} {actual_today.strftime('%b')}. Upload sales or refresh the data.",
+        }
+    max_d = date.fromisoformat(max_s)
+    is_stale = max_d < expected_yesterday
+    msg = (
+        f"Forecast uses data through {max_d.day} {max_d.strftime('%b')}; "
+        f"today is {actual_today.day} {actual_today.strftime('%b')}. "
+        "Upload sales or refresh the data."
+        if is_stale
+        else ""
+    )
+    return {
+        "is_stale": is_stale,
+        "max_sales_date": max_s,
+        "forecast_date": fc_today,
+        "system_today": actual_today.isoformat(),
+        "expected_yesterday": expected_yesterday.isoformat(),
+        "stale_message": msg,
+    }
+
+
 if __name__ == "__main__":
     _, fc_meta = run_live_forecast(mode="synthetic", write_outputs=True)
     print("Live forecast meta:", {k: v for k, v in fc_meta.items() if k != "notes"})

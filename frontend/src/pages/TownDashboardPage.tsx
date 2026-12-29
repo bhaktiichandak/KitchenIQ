@@ -204,6 +204,16 @@ export default function TownDashboardPage({
         </div>
       </div>
 
+      {/* Stale-data banner */}
+      {data.stale_data?.is_stale && (
+        <div
+          data-testid="stale-data-banner"
+          className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-950"
+        >
+          <strong>Stale data:</strong> {data.stale_data.stale_message}
+        </div>
+      )}
+
       {/* Explicit Display-Only Disclaimer Banner */}
       <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950">
         <strong>Synthetic / Demo Data Notice:</strong> {data.disclaimer}

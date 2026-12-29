@@ -352,6 +352,15 @@ export interface LiveDayPoint {
   revenue_p90_inr: number;
 }
 
+export interface StaleDataInfo {
+  is_stale: boolean;
+  max_sales_date: string;
+  forecast_date: string;
+  system_today: string;
+  expected_yesterday: string;
+  stale_message: string;
+}
+
 export interface CafeLiveResponse {
   outlet_id: string;
   mode: "synthetic" | "uploaded";
@@ -363,6 +372,8 @@ export interface CafeLiveResponse {
     max_sales_date: string;
     is_stale: boolean;
     stale_message: string;
+    system_today?: string;
+    expected_yesterday?: string;
     source: { mode: string; data_source: string; is_synthetic: boolean; extra_rows: number };
     weather: { weather_source: string; is_live_weather: boolean; location: string; api_provider?: string; note?: string };
     optional_calendar_loaded: boolean;
@@ -608,6 +619,7 @@ export interface CafeActionsResponse {
   ordering_rule?: string;
   actions_to_order: ShortageActionRow[];
   items: ShortageActionRow[];
+  stale_data?: StaleDataInfo;
 }
 
 export function getLedger(outletId: string, reconcileIngredientId = "ING017"): Promise<LedgerResponse> {
@@ -1436,6 +1448,7 @@ export interface TownOverviewResponse {
   priority_alerts: TownAlertRow[];
   ingredient_matrix: TownIngredientRow[];
   sources: Record<string, string>;
+  stale_data?: StaleDataInfo;
   open_transfer_requests_count?: number;
   in_transit_transfers_count?: number;
   open_transfers?: {

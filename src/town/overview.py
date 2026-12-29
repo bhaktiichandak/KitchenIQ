@@ -530,9 +530,13 @@ def build_town_overview(
         },
     ]
 
+    from src.forecasting.live_engine import compute_live_staleness
+    stale_data = compute_live_staleness(mode=mode, today=today_d)
+
     return {
         "as_of_date": today_str,
         "forecast_date": fc_date_used,
+        "stale_data": stale_data,
         "sales_history_window": sales_window_label,
         "mode": mode,
         "read_only": True,
