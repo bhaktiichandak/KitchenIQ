@@ -355,6 +355,16 @@ def compute_intraday_replan(
                     **item_rec,
                     "status": "proposed",
                     "action": "emergency_transfer_recommended" if cannot_arrive_today else "urgent_order_draft",
+                    "emergency_request_action": (
+                        {
+                            "to_outlet_id": oid,
+                            "ingredient_id": iid,
+                            "shortfall_qty": gap,
+                            "cta": "Open Emergency Request",
+                        }
+                        if cannot_arrive_today
+                        else None
+                    ),
                     "note": (
                         SAME_DAY_UNMODELLED_NOTE
                         if cannot_arrive_today

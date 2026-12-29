@@ -1,0 +1,254 @@
+"""Phase 3 tests: Emergency Nearest Outlet, whole-day ETA, real-shortage worth-it gate,
+OUT01 & OUT04 role checks, timeout escalation, overrides on Town Dashboard, and edge cases.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from src.api.main import create_app
+from src.ledger.stock_ledger import StockLedger
+from src.transfers.emergency import (
+    DEFAULT_URGENT_TIMEOUT_MINUTES,
+    check_and_escalate_overdue_urgent_requests,
+    compute_emergency_worth_it,
+    create_emergency_request,
+    enrich_transfer_record,
+    format_route_eta,
+    set_travel_time,
+)
+from src.transfers.policy import TransferPolicy, TransferRoute
+from src.transfers.store import TransferConflictError, TransferStore, TransferValidationError
+
+
+def _seed_donor_stock(ledger: StockLedger, outlet_id: str, ingredient_id: str, qty: float, today_d: date, days_valid: int = 12) -> None:
+    ledger.add_opening_or_delivery(
+        event_type="opening_count",
+        event_date=today_d.isoformat(),
+        outlet_id=outlet_id,
+        ingredient_id=ingredient_id,
+        qty=qty,
+        expiry_date=(today_d + timedelta(days=days_valid)).isoformat(),
+        actor="seed",
+    )
+
+
+def _setup_app(tmp_path: Path):
+    app = create_app(
+        sqlite_path=tmp_path / "approvals.sqlite",
+        ledger_db_path=tmp_path / "ledger.sqlite",
+        auth_db_path=tmp_path / "auth.sqlite",
+        orders_db_path=tmp_path / "orders.sqlite",
+        intraday_db_path=tmp_path / "intraday.sqlite",
+    )
+    store = app.state.auth_store
+    store.create_user(username="p3_owner", display_name="Owner", password="OwnerPassword123!", role="owner")
+    store.create_user(username="p3_net", display_name="NetMgr", password="NetMgrPassword123!", role="network_manager")
+    store.create_user(username="p3_mgr1", display_name="Mgr1", password="Mgr1Password123!", role="manager", outlets=["OUT01"])
+    store.create_user(username="p3_mgr4", display_name="Mgr4", password="Mgr4Password123!", role="manager", outlets=["OUT04"])
+    store.create_user(username="p3_mgr2", display_name="Mgr2", password="Mgr2Password123!", role="manager", outlets=["OUT02"])
+    store.create_user(username="p3_stf4", display_name="Staff4", password="Staff4Password123!", role="staff", outlets=["OUT04"])
+    return app
+
+
+def _login(app, username: str, password: str) -> TestClient:
+    c = TestClient(app)
+    r = c.post("/api/auth/login", json={"username": username, "password": password})
+    assert r.status_code == 200, r.text
+    return c
+
+
+def test_eta_whole_days_until_travel_minutes_set() -> None:
+    e0 = format_route_eta(0, None)
+    assert e0["eta_label"] == "same day"
+    assert e0["eta_is_minutes"] is False
+    assert "hour" in e0["eta_note"].lower() and "no hour" in e0["eta_note"].lower()
+
+    e1 = format_route_eta(1, None)
+    assert e1["eta_label"] == "next day"
+    assert e1["eta_is_minutes"] is False
+
+    e2 = format_route_eta(2, None)
+    assert e2["eta_label"] == "in 2 days"
+
+    em = format_route_eta(1, 22.4)
+    assert em["eta_label"] == "~22 min"
+    assert em["eta_is_minutes"] is True
+
+
+def test_worth_it_uses_real_shortage_and_avoids_double_counting() -> None:
+    # Requesting 10 units when gross shortage is 6 and 4 are already on order -> ONLY 2 units count!
+    w = compute_emergency_worth_it(
+        requested_qty=10.0,
+        gross_shortage_qty=6.0,
+        on_order_po_qty=4.0,
+        inbound_transfer_qty=0.0,
+        unit_gross_margin_inr=200.0,
+        transport_cost_inr=280.0,
+        unit="kg",
+    )
+    assert w["real_shortage_qty"] == 2.0
+    assert w["covered_shortage_qty"] == 2.0
+    assert w["margin_saved_inr"] == 400.0
+    assert w["net_benefit_inr"] == 120.0
+    assert w["worth_it_passed"] is True
+    assert "synthetic assumption" in w["arithmetic"].lower()
+
+    # If normal PO already covers full shortage (6 on order vs 6 gross) -> real shortage = 0 -> gate FAILS!
+    w_dup = compute_emergency_worth_it(
+        requested_qty=10.0,
+        gross_shortage_qty=6.0,
+        on_order_po_qty=6.0,
+        inbound_transfer_qty=0.0,
+        unit_gross_margin_inr=200.0,
+        transport_cost_inr=280.0,
+        unit="kg",
+    )
+    assert w_dup["real_shortage_qty"] == 0.0
+    assert w_dup["margin_saved_inr"] == 0.0
+    assert w_dup["worth_it_passed"] is False
+
+
+def test_rbac_role_and_outlet_not_hardcoded_out01_plus_town_override_count(tmp_path: Path) -> None:
+    app = _setup_app(tmp_path)
+    today_d = date.today()
+    # Donors OUT02 & OUT03 have plenty of ING017; OUT01 & OUT04 are short receivers
+    _seed_donor_stock(app.state.ledger, "OUT02", "ING017", 400.0, today_d)
+    _seed_donor_stock(app.state.ledger, "OUT03", "ING017", 400.0, today_d)
+    _seed_donor_stock(app.state.ledger, "OUT01", "ING017", 1.0, today_d)
+    _seed_donor_stock(app.state.ledger, "OUT04", "ING017", 1.0, today_d)
+
+    anon = TestClient(app)
+    owner = _login(app, "p3_owner", "OwnerPassword123!")
+    net = _login(app, "p3_net", "NetMgrPassword123!")
+    mgr1 = _login(app, "p3_mgr1", "Mgr1Password123!")
+    mgr4 = _login(app, "p3_mgr4", "Mgr4Password123!")
+    mgr2 = _login(app, "p3_mgr2", "Mgr2Password123!")  # donor only!
+    stf4 = _login(app, "p3_stf4", "Staff4Password123!")
+
+    # Anonymous 401; staff/net/cross-outlet/donor 403
+    bad_body = {"to_outlet_id": "OUT04", "ingredient_id": "ING017", "requested_qty": 2.0, "gross_shortage_qty": 0.0, "override_reason": "imminent rush"}
+    assert anon.post("/api/transfers/emergency/request", json=bad_body).status_code == 401
+    assert stf4.post("/api/transfers/emergency/request", json=bad_body).status_code == 403
+    assert net.post("/api/transfers/emergency/request", json=bad_body).status_code == 403
+    assert mgr1.post("/api/transfers/emergency/request", json=bad_body).status_code == 403  # OUT01 mgr cannot act for OUT04
+    assert mgr2.post("/api/transfers/emergency/request", json=bad_body).status_code == 403  # donor mgr cannot override receiver
+
+    # OUT04 manager blocked from OUT01
+    assert mgr4.post(
+        "/api/transfers/emergency/request",
+        json={"to_outlet_id": "OUT01", "ingredient_id": "ING017", "requested_qty": 2.0, "gross_shortage_qty": 0.0, "override_reason": "no"},
+    ).status_code == 403
+
+    # Worth-it fails with gross_shortage=0 -> 400 without override_reason
+    r_no_ovr = mgr4.post(
+        "/api/transfers/emergency/request",
+        json={"to_outlet_id": "OUT04", "ingredient_id": "ING017", "requested_qty": 2.0, "gross_shortage_qty": 0.0},
+    )
+    assert r_no_ovr.status_code == 400
+
+    # OUT04 manager CAN override worth-it for OUT04 with reason
+    r_o4 = mgr4.post(
+        "/api/transfers/emergency/request",
+        json={"to_outlet_id": "OUT04", "ingredient_id": "ING017", "requested_qty": 2.0, "gross_shortage_qty": 0.0, "override_reason": "VIP catering booking"},
+    )
+    assert r_o4.status_code == 200, r_o4.text
+    j4 = r_o4.json()
+    assert j4["is_urgent"] is True
+    assert j4["worth_it_override_reason"] == "VIP catering booking"
+    assert j4["worth_it_override_by"] == "p3_mgr4"
+    assert j4["seconds_remaining"] is not None and j4["seconds_remaining"] > 0
+
+    # Duplicate urgent request for same (OUT04, ING017) -> 409
+    assert mgr4.post(
+        "/api/transfers/emergency/request",
+        json={"to_outlet_id": "OUT04", "ingredient_id": "ING017", "requested_qty": 2.0, "gross_shortage_qty": 5.0},
+    ).status_code == 409
+
+    # OUT01 manager CAN override worth-it for OUT01 with reason
+    r_o1 = mgr1.post(
+        "/api/transfers/emergency/request",
+        json={"to_outlet_id": "OUT01", "ingredient_id": "ING017", "requested_qty": 2.0, "gross_shortage_qty": 0.0, "override_reason": "Evening dinner cover"},
+    )
+    assert r_o1.status_code == 200, r_o1.text
+
+    # Town Dashboard shows exact override count (2) and open urgent count (2)
+    town = owner.get("/api/town/overview?mode=synthetic").json()
+    assert town["emergency_worth_it_overrides_count"] == 2
+    assert town["open_urgent_transfers_count"] == 2
+
+    # Only owner may edit travel_minutes
+    assert mgr4.put("/api/transfers/travel-times", json={"from_outlet_id": "OUT02", "to_outlet_id": "OUT04", "travel_minutes": 18}).status_code == 403
+    tt = owner.put("/api/transfers/travel-times", json={"from_outlet_id": "OUT02", "to_outlet_id": "OUT04", "travel_minutes": 18})
+    assert tt.status_code == 200
+    assert tt.json()["eta_label"] == "~18 min"
+
+
+def test_timeout_escalation_advances_donor_logs_and_notifies_owner(tmp_path: Path) -> None:
+    ledger = StockLedger(tmp_path / "ledger.sqlite")
+    tstore = TransferStore(ledger=ledger)
+    t0 = datetime(2026, 12, 29, 10, 0, tzinfo=timezone.utc)
+    today_d = t0.date()
+    _seed_donor_stock(ledger, "OUT02", "ING017", 400.0, today_d)
+    _seed_donor_stock(ledger, "OUT03", "ING017", 400.0, today_d)
+    _seed_donor_stock(ledger, "OUT01", "ING017", 1.0, today_d)
+
+    rec = create_emergency_request(
+        transfer_store=tstore,
+        to_outlet_id="OUT01",
+        ingredient_id="ING017",
+        requested_qty=5.0,
+        gross_shortage_qty=20.0,
+        actor="own_t",
+        actor_role="owner",
+        actor_outlets=["OUT01"],
+        timeout_minutes=DEFAULT_URGENT_TIMEOUT_MINUTES,
+        now_utc=t0,
+        today=today_d,
+    )
+    first_donor = rec["from_outlet_id"]
+    tid = rec["transfer_id"]
+    assert rec["seconds_remaining"] == 30 * 60
+
+    # At +10 min: NOT overdue -> no escalation
+    assert check_and_escalate_overdue_urgent_requests(tstore, now_utc=t0 + timedelta(minutes=10)) == []
+
+    # At +31 min: OVERDUE -> escalates to next ranked donor + notifies owner + logs!
+    esc1 = check_and_escalate_overdue_urgent_requests(tstore, now_utc=t0 + timedelta(minutes=31))
+    assert len(esc1) == 1
+    assert esc1[0]["from_donor_id"] == first_donor
+    assert esc1[0]["next_donor_id"] is not None and esc1[0]["next_donor_id"] != first_donor
+    assert esc1[0]["notified_owner"] is True
+
+    updated = enrich_transfer_record(tstore.get_transfer(tid), tstore.sqlite_path, now_utc=t0 + timedelta(minutes=32))
+    assert updated["from_outlet_id"] == esc1[0]["next_donor_id"]
+    assert updated["escalation_count"] == 1
+    assert len(updated["escalations"]) == 1
+    assert any("ESCALATED #1" in a["note"] for a in updated["audit_log"])
+
+    # At +62 min: no more donors -> notifies owner & logs!
+    esc2 = check_and_escalate_overdue_urgent_requests(tstore, now_utc=t0 + timedelta(minutes=62))
+    assert len(esc2) == 1
+    assert esc2[0]["next_donor_id"] is None
+    assert esc2[0]["notified_owner"] is True
+
+
+def test_nobody_can_donate_returns_conflict(tmp_path: Path) -> None:
+    ledger = StockLedger(tmp_path / "ledger.sqlite")
+    tstore = TransferStore(ledger=ledger)
+    try:
+        create_emergency_request(
+            transfer_store=tstore,
+            to_outlet_id="OUT04",
+            ingredient_id="ING017",
+            requested_qty=5.0,
+            actor="own",
+            actor_role="owner",
+            actor_outlets=["OUT04"],
+        )
+        raise AssertionError("Expected TransferConflictError when nobody can donate")
+    except TransferConflictError as exc:
+        assert "No eligible donor" in str(exc)

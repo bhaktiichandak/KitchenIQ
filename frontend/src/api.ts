@@ -1449,6 +1449,8 @@ export interface TownOverviewResponse {
   ingredient_matrix: TownIngredientRow[];
   sources: Record<string, string>;
   stale_data?: StaleDataInfo;
+  emergency_worth_it_overrides_count?: number;
+  open_urgent_transfers_count?: number;
   open_transfer_requests_count?: number;
   in_transit_transfers_count?: number;
   open_transfers?: {
@@ -1549,6 +1551,154 @@ export interface TransferRecord {
   reason: string;
   batches: TransferBatchRow[];
   audit_log: { audit_id: number; from_status: string | null; to_status: string; actor: string; actor_role: string; qty: number | null; note: string; timestamp_utc: string }[];
+  is_urgent?: boolean;
+  urgency?: string;
+  eta_label?: string;
+  eta_note?: string;
+  seconds_remaining?: number | null;
+  is_overdue?: boolean;
+  response_timeout_minutes?: number | null;
+  response_deadline_utc?: string | null;
+  escalation_count?: number;
+  escalations?: {
+    id: number;
+    step_num: number;
+    from_donor_id: string;
+    next_donor_id: string | null;
+    notified_owner: number;
+    timeout_minutes: number;
+    reason: string;
+    created_at_utc: string;
+  }[];
+  worth_it_passed?: number | boolean | null;
+  worth_it_override_reason?: string;
+  worth_it_override_by?: string | null;
+  real_shortage_qty?: number | null;
+  margin_saved_inr?: number | null;
+  net_benefit_inr?: number | null;
+}
+
+export interface RouteTravelTimeRow {
+  from_outlet_id: string;
+  to_outlet_id: string;
+  distance_km: number;
+  lead_time_days: number;
+  cold_chain_allowed: boolean;
+  fixed_cost_inr: number;
+  cost_per_unit_inr: number;
+  travel_minutes: number | null;
+  eta_label: string;
+  eta_note: string;
+  updated_by: string;
+  updated_at_utc: string;
+}
+
+export interface EmergencyWorthItDetail {
+  requested_qty: number;
+  gross_shortage_qty: number;
+  on_order_po_qty: number;
+  inbound_transfer_qty: number;
+  real_shortage_qty: number;
+  covered_shortage_qty: number;
+  unit_gross_margin_inr: number;
+  margin_saved_inr: number;
+  transport_cost_inr: number;
+  net_benefit_inr: number;
+  worth_it_passed: boolean;
+  is_synthetic_assumption: boolean;
+  arithmetic: string;
+}
+
+export interface EmergencyDonorRow {
+  rank: number;
+  from_outlet_id: string;
+  to_outlet_id: string;
+  ingredient_id: string;
+  ingredient_name: string;
+  unit: string;
+  requires_cold_chain: boolean;
+  available_qty: number;
+  donor_keep_qty: number;
+  max_transferable_qty: number;
+  suggested_qty: number;
+  lead_time_days: number;
+  distance_km: number;
+  transport_cost_inr: number;
+  eta_label: string;
+  eta_is_minutes: boolean;
+  travel_minutes: number | null;
+  eta_note: string;
+  worth_it: EmergencyWorthItDetail;
+}
+
+export interface EmergencyRankResponse {
+  to_outlet_id: string;
+  ingredient_id: string;
+  ingredient_name: string;
+  unit: string;
+  requested_qty: number;
+  gross_shortage_qty: number;
+  on_order_po_qty: number;
+  inbound_transfer_qty: number;
+  real_shortage_qty: number;
+  can_donate: boolean;
+  message: string;
+  ranked_donors: EmergencyDonorRow[];
+  rejected_donors: { from_outlet_id: string; reason: string }[];
+  assumptions_note: string;
+}
+
+export function getTransferTravelTimes(): Promise<{ routes: RouteTravelTimeRow[]; note: string }> {
+  return fetchJson("/api/transfers/travel-times");
+}
+
+export function putTransferTravelTime(payload: {
+  from_outlet_id: string;
+  to_outlet_id: string;
+  travel_minutes: number | null;
+}): Promise<RouteTravelTimeRow> {
+  return fetchJson("/api/transfers/travel-times", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getEmergencyRank(params: {
+  to_outlet_id: string;
+  ingredient_id: string;
+  requested_qty: number;
+  gross_shortage_qty?: number;
+  mode?: "synthetic" | "uploaded";
+}): Promise<EmergencyRankResponse> {
+  const q = new URLSearchParams({
+    to_outlet_id: params.to_outlet_id,
+    ingredient_id: params.ingredient_id,
+    requested_qty: String(params.requested_qty),
+    mode: params.mode ?? "synthetic",
+  });
+  if (params.gross_shortage_qty !== undefined) {
+    q.set("gross_shortage_qty", String(params.gross_shortage_qty));
+  }
+  return fetchJson(`/api/transfers/emergency/rank?${q.toString()}`);
+}
+
+export function postEmergencyRequest(payload: {
+  to_outlet_id: string;
+  ingredient_id: string;
+  requested_qty: number;
+  from_outlet_id?: string;
+  gross_shortage_qty?: number;
+  timeout_minutes?: number;
+  override_reason?: string;
+  reason?: string;
+  mode?: "synthetic" | "uploaded";
+}): Promise<TransferRecord> {
+  return fetchJson("/api/transfers/emergency/request", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
 }
 
 export interface TransferBenefitLayout {

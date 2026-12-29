@@ -23,6 +23,7 @@ import {
 } from "../api";
 import { Button } from "../components/ui/Button";
 import { useToast } from "../components/ui/Toast";
+import EmergencyTransferPanel from "../components/EmergencyTransferPanel";
 
 interface TransfersPageProps {
   outletId: string;
@@ -59,7 +60,12 @@ export default function TransfersPage({
   const scopeOutletId = isMainOutletView ? undefined : outletId;
   const isReadOnly = userRole === "network_manager" || userRole === "staff";
 
-  const [tab, setTab] = useState<"suggestions" | "workflow" | "benefit">("suggestions");
+  const [tab, setTab] = useState<"suggestions" | "workflow" | "emergency" | "benefit">("suggestions");
+  const [tickNow, setTickNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setTickNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
   const [meta, setMeta] = useState<TransfersMetaResponse | null>(null);
   const [sugs, setSugs] = useState<TransferSuggestionsResponse | null>(null);
   const [transfers, setTransfers] = useState<TransferRecord[]>([]);
@@ -234,12 +240,15 @@ export default function TransfersPage({
           </p>
         </div>
 
-        <div className="flex bg-slate-100 border border-slate-200 rounded-lg p-0.5 text-xs self-start sm:self-auto">
+        <div className="flex bg-slate-100 border border-slate-200 rounded-lg p-0.5 text-xs self-start sm:self-auto flex-wrap">
           <button type="button" onClick={() => setTab("suggestions")} className={`px-3 py-1.5 rounded-md font-medium cursor-pointer ${tab === "suggestions" ? "bg-white text-slate-900 shadow-2xs" : "text-slate-600"}`}>
             Suggestions ({sugs?.suggestions.length ?? 0})
           </button>
           <button type="button" onClick={() => setTab("workflow")} className={`px-3 py-1.5 rounded-md font-medium cursor-pointer ${tab === "workflow" ? "bg-white text-slate-900 shadow-2xs" : "text-slate-600"}`}>
             Requests ({transfers.length})
+          </button>
+          <button type="button" onClick={() => setTab("emergency")} className={`px-3 py-1.5 rounded-md font-medium cursor-pointer ${tab === "emergency" ? "bg-white text-red-800 shadow-2xs" : "text-slate-600"}`}>
+            Emergency
           </button>
           {canSeeBenefit && (
             <button type="button" onClick={() => setTab("benefit")} className={`px-3 py-1.5 rounded-md font-medium cursor-pointer ${tab === "benefit" ? "bg-white text-slate-900 shadow-2xs" : "text-slate-600"}`}>
@@ -412,6 +421,21 @@ export default function TransfersPage({
                           <span className={`px-2 py-0.5 rounded-full border text-[10px] font-semibold uppercase ${STATUS_BADGE[t.status]}`}>
                             {t.status.replace("_", " ")}
                           </span>
+                          {t.is_urgent && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-800 border border-red-200">
+                              URGENT
+                            </span>
+                          )}
+                          {t.is_urgent && t.status === "requested" && t.response_deadline_utc && (() => {
+                            const remSec = Math.max(0, Math.floor((Date.parse(t.response_deadline_utc) - tickNow) / 1000));
+                            const mm = Math.floor(remSec / 60);
+                            const ss = String(remSec % 60).padStart(2, "0");
+                            return (
+                              <span data-testid="urgent-countdown" className={`px-2 py-0.5 rounded-full text-[10px] font-semibold tabular-nums border ${remSec === 0 ? "bg-red-600 text-white border-red-700" : "bg-amber-50 text-amber-900 border-amber-300"}`}>
+                                {remSec === 0 ? "Response overdue" : `Donor reply in ${mm}:${ss}`}
+                              </span>
+                            );
+                          })()}
                           <span className="font-bold text-sm text-slate-900">
                             {t.transfer_id} · {t.from_outlet_id} → {t.to_outlet_id}
                           </span>
@@ -425,9 +449,23 @@ export default function TransfersPage({
                           )}
                         </div>
                         <div className="text-[11px] text-slate-500 mt-1">
-                          Synthetic transport cost: {formatInr(t.est_transport_cost_inr)} · Lead time {t.lead_time_days}d · ETA {t.expected_arrival_date}
+                          Synthetic transport cost: {formatInr(t.est_transport_cost_inr)} · Lead time {t.lead_time_days}d · ETA: <strong>{t.eta_label ?? t.expected_arrival_date}</strong>
                           {t.status === "received" && ` · Received ${t.received_qty}, Loss ${t.loss_qty}, Expired on arrival ${t.expired_on_arrival_qty}`}
                         </div>
+                        {t.is_urgent && t.worth_it_override_reason && (
+                          <div className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded px-2 py-1 mt-1">
+                            <strong>Worth-it override ({t.worth_it_override_by ?? "manager"}):</strong> {t.worth_it_override_reason}
+                          </div>
+                        )}
+                        {t.is_urgent && (t.escalations ?? []).length > 0 && (
+                          <div className="text-[11px] text-red-900 bg-red-50 border border-red-200 rounded px-2 py-1 mt-1 space-y-0.5">
+                            {(t.escalations ?? []).map((e) => (
+                              <div key={e.id}>
+                                <strong>Escalation #{e.step_num}:</strong> {e.reason}
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
 
                       <div className="flex flex-wrap gap-1.5">
@@ -533,6 +571,21 @@ export default function TransfersPage({
       )}
 
       {/* TAB 3: BENEFIT CHECK (3 SYNTHETIC LAYOUTS) */}
+      {!loading && tab === "emergency" && (
+        <EmergencyTransferPanel
+          outletId={outletId}
+          userRole={userRole}
+          userOutlets={userOutlets}
+          mode={mode}
+          meta={meta}
+          onCreated={() => {
+            setTab("workflow");
+            onDataChanged();
+            void load();
+          }}
+        />
+      )}
+
       {!loading && tab === "benefit" && benefitLoading && !benefit && (
         <div className="bg-white rounded-xl border border-slate-200 p-6 text-sm text-slate-500">
           Running 3-layout and 200-draw Monte Carlo benefit simulations…

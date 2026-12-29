@@ -550,7 +550,9 @@ export default function TownDashboardPage({
             <h2 className="text-sm font-bold text-slate-900">Outlet Transfers</h2>
             <p className="text-xs text-slate-600">
               <strong>{data.open_transfer_requests_count ?? 0}</strong> open request(s) ·{" "}
-              <strong>{data.in_transit_transfers_count ?? 0}</strong> in transit across town.
+              <strong>{data.in_transit_transfers_count ?? 0}</strong> in transit ·{" "}
+              <strong>{data.open_urgent_transfers_count ?? 0}</strong> urgent ·{" "}
+              <strong data-testid="town-overrides-count">{data.emergency_worth_it_overrides_count ?? 0}</strong> emergency worth-it override(s).
             </p>
             {(data.open_transfers ?? []).length > 0 && (
               <div className="flex flex-wrap gap-1.5 pt-1">

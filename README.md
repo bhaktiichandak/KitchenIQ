@@ -469,3 +469,15 @@ Accessible via **Today → Intraday Replan** (lazy-loaded so the default `Today`
   - Stock confidence strip (desktop): [31_phase2_stock_conf_desktop.png](docs/screenshots/31_phase2_stock_conf_desktop.png)
   - Today + CR panel (mobile): [32_phase2_today_cr_mobile.png](docs/screenshots/32_phase2_today_cr_mobile.png)
 - **Optional (not built):** `2.3` Staged decisions (~3–4h); `2.4` Low-confidence review flag form (~2–3h).
+
+---
+
+## 8. Phase 3: Emergency Nearest Outlet (`Transfers → Emergency`)
+
+- **Whole-day ETAs (honest, zero invented coordinates):** `route_travel_times` starts empty (`NULL`). Until an owner enters real `travel_minutes` per route (`PUT /api/transfers/travel-times`), ETAs show **`"same day"`** (`lead_time_days = 0`), **`"next day"`** (`1`), or **`"in N days"`** with the note `"travel_minutes not set — showing whole-day lead time from transfer_costs.csv (no hour ETA invented)"`.
+- **Donor ranking (`src/transfers/emergency.py`, `GET /api/transfers/emergency/rank`):** Ranks eligible donors by `travel_minutes` (when set) → `lead_time_days` → `transport_cost_inr` → available batch stock, respecting cold-chain rules, expiry buffer, minimum donor cover, and max surplus share. Cleanly handles `"Nobody can donate"`.
+- **Real-shortage margin-saved worth-it gate (synthetic assumption):** Computes `real_shortage = max(0, gross_shortage − open_po_on_order − inbound_transfer)` and `covered = min(requested_qty, real_shortage)` so requested quantities above the real shortage and shortages already covered by a normal order are never double-counted. Shows the full arithmetic and labels it **`synthetic assumption`**.
+- **Role- & outlet-scoped override (never hardcoded to `OUT01`):** Overriding a failed worth-it gate requires a written reason and is allowed strictly for **`owner`** or the **receiving outlet's `manager`** (`403` for donor manager, other-outlet manager, `staff`, and `network_manager`; `401` anonymous). Overrides persist in `emergency_worth_it_overrides` and `transfer_audit_log`, and their total count (**`emergency_worth_it_overrides_count`**) appears on the **Town Dashboard**.
+- **Urgent timeout escalation (default `30` min, configurable):** Overdue `requested` urgent transfers escalate to the next ranked donor and notify the owner (`emergency_escalations` + audit log). Request cards show a live **response countdown** and escalation history.
+- **Intraday Replan link:** Shortages where supplier lead time exceeds today's remaining hours attach an `emergency_request_action` pointing straight to **Transfers → Emergency**.
+- **No auto-execution:** Still requires donor approval + receiver confirmation + full audit log. All existing transfer tests (`tests/test_transfers.py`) stay unchanged and pass.

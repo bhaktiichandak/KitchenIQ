@@ -345,6 +345,26 @@ class TransferNoteRequest(BaseModel):
     reason: str = Field(default="", max_length=240)
 
 
+class TravelTimeUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    from_outlet_id: str = Field(..., min_length=2, max_length=12)
+    to_outlet_id: str = Field(..., min_length=2, max_length=12)
+    travel_minutes: float | None = Field(default=None, gt=0.0, le=1440.0)
+
+
+class EmergencyTransferCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    to_outlet_id: str = Field(..., min_length=2, max_length=12)
+    ingredient_id: str = Field(..., min_length=2, max_length=20)
+    requested_qty: float = Field(..., gt=0.0, le=10000.0)
+    from_outlet_id: str | None = Field(default=None, min_length=2, max_length=12)
+    gross_shortage_qty: float | None = Field(default=None, ge=0.0, le=10000.0)
+    timeout_minutes: int = Field(default=30, ge=1, le=240)
+    override_reason: str = Field(default="", max_length=300)
+    reason: str = Field(default="", max_length=300)
+    mode: Literal["synthetic", "uploaded"] = "synthetic"
+
+
 class TransferBatchReceiptInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     source_batch_id: int
@@ -2021,6 +2041,9 @@ def create_app(
         )
         open_tr = transfer_store.list_transfers(allowed_outlets=None)
         active_tr = [t for t in open_tr if t["status"] in ("requested", "approved", "in_transit")]
+        from src.transfers.emergency import count_emergency_worth_it_overrides
+        ov["emergency_worth_it_overrides_count"] = count_emergency_worth_it_overrides(ledger.sqlite_path)
+        ov["open_urgent_transfers_count"] = sum(1 for t in active_tr if bool(int(t.get("is_urgent") or 0)))
         ov["open_transfer_requests_count"] = sum(1 for t in active_tr if t["status"] in ("requested", "approved"))
         ov["in_transit_transfers_count"] = sum(1 for t in active_tr if t["status"] == "in_transit")
         ov["open_transfers"] = [
@@ -2134,14 +2157,115 @@ def create_app(
         outlet_id: str | None = None,
         user: AuthUser = Depends(require_roles("owner", "network_manager", "manager")),
     ) -> dict[str, Any]:
+        from src.transfers.emergency import check_and_escalate_overdue_urgent_requests, enrich_transfer_record
+
+        check_and_escalate_overdue_urgent_requests(transfer_store)
         if outlet_id:
             clean_oid = outlet_id.strip().upper()
             _check_outlet(user, clean_oid)
             allowed: list[str] | None = [clean_oid]
         else:
             allowed = None if user.role in ("owner", "network_manager") else list(user.outlets)
-        rows = transfer_store.list_transfers(allowed_outlets=allowed, status=status)
+        rows = [
+            enrich_transfer_record(r, transfer_store.sqlite_path)
+            for r in transfer_store.list_transfers(allowed_outlets=allowed, status=status)
+        ]
         return {"transfers": rows}
+
+    @app.get("/api/transfers/travel-times")
+    def get_transfer_travel_times(
+        user: AuthUser = Depends(require_roles("owner", "network_manager", "manager")),
+    ) -> dict[str, Any]:
+        from src.transfers.emergency import list_travel_times
+
+        return {
+            "routes": list_travel_times(transfer_store.sqlite_path),
+            "note": "Optional editable travel_minutes. When blank, ETAs use whole-day lead_time_days from transfer_costs.csv (same day / next day).",
+        }
+
+    @app.put("/api/transfers/travel-times")
+    def put_transfer_travel_times(
+        body: TravelTimeUpdateRequest,
+        user: AuthUser = Depends(require_roles("owner")),
+    ) -> dict[str, Any]:
+        from src.transfers.emergency import set_travel_time
+
+        try:
+            return set_travel_time(
+                transfer_store.sqlite_path,
+                from_outlet_id=body.from_outlet_id,
+                to_outlet_id=body.to_outlet_id,
+                travel_minutes=body.travel_minutes,
+                actor=user.username,
+            )
+        except TransferValidationError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/transfers/emergency/rank")
+    def get_emergency_rank(
+        to_outlet_id: str,
+        ingredient_id: str,
+        requested_qty: float = Query(gt=0.0, le=10000.0),
+        gross_shortage_qty: float | None = Query(default=None, ge=0.0, le=10000.0),
+        mode: Literal["synthetic", "uploaded"] = "synthetic",
+        user: AuthUser = Depends(require_roles("owner", "manager")),
+    ) -> dict[str, Any]:
+        from src.transfers.emergency import rank_emergency_donors
+
+        clean_to = to_outlet_id.strip().upper()
+        _check_outlet(user, clean_to)
+        try:
+            return rank_emergency_donors(
+                ledger=ledger,
+                to_outlet_id=clean_to,
+                ingredient_id=ingredient_id,
+                requested_qty=requested_qty,
+                gross_shortage_qty=gross_shortage_qty,
+                mode=mode,
+            )
+        except TransferValidationError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/transfers/emergency/request")
+    def post_emergency_request(
+        body: EmergencyTransferCreateRequest,
+        user: AuthUser = Depends(require_roles("owner", "manager")),
+    ) -> dict[str, Any]:
+        from src.transfers.emergency import create_emergency_request
+
+        clean_to = body.to_outlet_id.strip().upper()
+        _check_outlet(user, clean_to)
+        try:
+            return create_emergency_request(
+                transfer_store=transfer_store,
+                to_outlet_id=clean_to,
+                ingredient_id=body.ingredient_id,
+                requested_qty=body.requested_qty,
+                actor=user.username,
+                actor_role=user.role,
+                actor_outlets=list(user.outlets),
+                from_outlet_id=body.from_outlet_id,
+                gross_shortage_qty=body.gross_shortage_qty,
+                timeout_minutes=body.timeout_minutes,
+                override_reason=body.override_reason,
+                reason=body.reason,
+                mode=body.mode,
+            )
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except TransferConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except TransferValidationError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/transfers/emergency/escalate")
+    def post_emergency_escalate(
+        user: AuthUser = Depends(require_roles("owner", "manager")),
+    ) -> dict[str, Any]:
+        from src.transfers.emergency import check_and_escalate_overdue_urgent_requests
+
+        escalated = check_and_escalate_overdue_urgent_requests(transfer_store)
+        return {"escalated_count": len(escalated), "escalations": escalated}
 
     @app.post("/api/transfers/request")
     def post_transfer_request(
