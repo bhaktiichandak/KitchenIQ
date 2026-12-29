@@ -2215,3 +2215,168 @@ export function formatNum(val: number | null | undefined, digits = 2): string {
   if (val === null || val === undefined) return "—";
   return val.toLocaleString("en-IN", { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }
+
+// ── Phase 5: Promotions Calendar & Automatic Marketing Posters ──────
+export type PosterTemplateStyle = "cafe_warm" | "bold_special" | "fresh_mint";
+
+export interface PromoCalendarItem {
+  promo_id: number;
+  outlet_id: string;
+  event_date: string;
+  title: string;
+  event_type: "promotion" | "festival" | "campaign" | "local_event";
+  expected_uplift_pct: number;
+  status: "planned" | "approved" | "cancelled";
+  notes: string;
+  created_by: string;
+  updated_at_utc: string;
+}
+
+export interface PromoCalendarResponse {
+  outlet_id: string;
+  items: PromoCalendarItem[];
+  audit_log: { audit_id: number; action: string; entity_id: string; actor: string; detail: string; created_at_utc: string }[];
+}
+
+export interface PromoUpliftResponse {
+  outlet_id: string;
+  assumed_uplift_pct: number;
+  measured: boolean;
+  promo_days_with_real_orders: number;
+  baseline_days_with_real_orders: number;
+  measured_uplift_pct: number | null;
+  message: string;
+}
+
+export interface MarketingPoster {
+  poster_id: number;
+  outlet_id: string;
+  offer_id: string;
+  dish_name: string;
+  customer_label: string;
+  regular_price_inr: number;
+  discounted_price_inr: number;
+  discount_pct: number;
+  valid_until: string;
+  template_style: PosterTemplateStyle;
+  tagline: string;
+  tagline_source: string;
+  qr_url: string;
+  status: "draft" | "approved";
+  created_by: string;
+  approved_by: string | null;
+  approved_at_utc: string | null;
+  updated_at_utc: string;
+}
+
+export interface PostersListResponse {
+  outlet_id: string;
+  approved_only: boolean;
+  templates: PosterTemplateStyle[];
+  posters: MarketingPoster[];
+}
+
+export function getPromoCalendar(outletId: string): Promise<PromoCalendarResponse> {
+  return fetchJson(`/api/promotions/calendar?outlet_id=${encodeURIComponent(outletId)}`);
+}
+
+export function createPromoCalendar(payload: {
+  outlet_id: string;
+  event_date: string;
+  title: string;
+  event_type: "promotion" | "festival" | "campaign" | "local_event";
+  expected_uplift_pct: number;
+  status: "planned" | "approved" | "cancelled";
+  notes?: string;
+}): Promise<PromoCalendarItem> {
+  return fetchJson("/api/promotions/calendar", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updatePromoCalendar(
+  promoId: number,
+  payload: Partial<{
+    event_date: string;
+    title: string;
+    event_type: "promotion" | "festival" | "campaign" | "local_event";
+    expected_uplift_pct: number;
+    status: "planned" | "approved" | "cancelled";
+    notes: string;
+  }>
+): Promise<PromoCalendarItem> {
+  return fetchJson(`/api/promotions/calendar/${promoId}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deletePromoCalendar(promoId: number): Promise<{ deleted: boolean; promo_id: number }> {
+  return fetchJson(`/api/promotions/calendar/${promoId}`, { method: "DELETE" });
+}
+
+export function getPromoUplift(outletId: string): Promise<PromoUpliftResponse> {
+  return fetchJson(`/api/promotions/uplift?outlet_id=${encodeURIComponent(outletId)}`);
+}
+
+export function getMarketingPosters(outletId: string): Promise<PostersListResponse> {
+  return fetchJson(`/api/promotions/posters?outlet_id=${encodeURIComponent(outletId)}`);
+}
+
+export function generateMarketingPoster(payload: {
+  outlet_id: string;
+  offer_id: string;
+  template_style: PosterTemplateStyle;
+  mode?: "synthetic" | "uploaded";
+  use_llm?: boolean;
+}): Promise<MarketingPoster> {
+  return fetchJson("/api/promotions/posters/generate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateMarketingPoster(
+  posterId: number,
+  payload: { template_style?: PosterTemplateStyle; tagline?: string }
+): Promise<MarketingPoster> {
+  return fetchJson(`/api/promotions/posters/${posterId}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function approveMarketingPoster(
+  posterId: number,
+  mode: "synthetic" | "uploaded" = "synthetic"
+): Promise<MarketingPoster> {
+  return fetchJson(`/api/promotions/posters/${posterId}/approve?mode=${encodeURIComponent(mode)}`, {
+    method: "POST",
+  });
+}
+
+export async function fetchMarketingPosterSvg(
+  posterId: number,
+  templateStyle?: PosterTemplateStyle
+): Promise<string> {
+  const qs = templateStyle ? `?template_style=${encodeURIComponent(templateStyle)}` : "";
+  const resp = await fetch(`/api/promotions/posters/${posterId}/svg${qs}`, {
+    credentials: "include",
+  });
+  if (!resp.ok) {
+    let detail = `HTTP ${resp.status}`;
+    try {
+      const data = await resp.json();
+      if (data?.detail) detail = String(data.detail);
+    } catch {
+      // ignore non-json
+    }
+    throw new Error(detail);
+  }
+  return resp.text();
+}

@@ -89,7 +89,7 @@ from src.ledger.supplier_emails import (
     SupplierEmailWorkflow,
     get_smtp_status,
 )
-from src.orders.qr import build_qr_tables_payload, validate_outlet_id
+from src.orders.qr import build_qr_tables_payload, build_table_url, get_public_base_url, validate_outlet_id
 from src.orders.sales_progress import compute_sales_progress, today_local_str
 from src.orders.store import (
     DEFAULT_ORDERS_DB,
@@ -407,6 +407,43 @@ class IntradayDemoClearRequest(BaseModel):
     outlet_id: str = "OUT01"
 
 
+# ── Phase 5: Promotions Calendar & Automatic Marketing Posters ──────
+class PromoCalendarCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    outlet_id: str = "OUT01"
+    event_date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    title: str = Field(min_length=1, max_length=120)
+    event_type: Literal["promotion", "festival", "campaign", "local_event"] = "promotion"
+    expected_uplift_pct: float = Field(default=30.0, ge=0.0, le=200.0)
+    status: Literal["planned", "approved", "cancelled"] = "planned"
+    notes: str = Field(default="", max_length=300)
+
+
+class PromoCalendarUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    event_date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    title: str | None = Field(default=None, min_length=1, max_length=120)
+    event_type: Literal["promotion", "festival", "campaign", "local_event"] | None = None
+    expected_uplift_pct: float | None = Field(default=None, ge=0.0, le=200.0)
+    status: Literal["planned", "approved", "cancelled"] | None = None
+    notes: str | None = Field(default=None, max_length=300)
+
+
+class PosterGenerateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    outlet_id: str = "OUT01"
+    offer_id: str = Field(min_length=1, max_length=120)
+    template_style: Literal["cafe_warm", "bold_special", "fresh_mint"] = "cafe_warm"
+    mode: Literal["synthetic", "uploaded"] = "synthetic"
+    use_llm: bool = True
+
+
+class PosterUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    template_style: Literal["cafe_warm", "bold_special", "fresh_mint"] | None = None
+    tagline: str | None = Field(default=None, min_length=1, max_length=120)
+
+
 def _read_json(path: Path) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
@@ -418,13 +455,17 @@ def create_app(
     auth_db_path: Path | None = None,
     orders_db_path: Path | None = None,
     intraday_db_path: Path | None = None,
+    promotions_db_path: Path | None = None,
 ) -> FastAPI:
-    """Create the FastAPI application with injectable SQLite approvals, ledger, auth, orders & intraday DBs."""
+    """Create the FastAPI application with injectable SQLite approvals, ledger, auth, orders, intraday & promotions DBs."""
+    from src.promotions.store import DEFAULT_PROMOTIONS_DB, PromotionsStore
+
     db_path = Path(sqlite_path) if sqlite_path is not None else DEFAULT_APPROVALS_DB
     l_path = Path(ledger_db_path) if ledger_db_path is not None else DEFAULT_LEDGER_DB
     a_path = Path(auth_db_path) if auth_db_path is not None else DEFAULT_AUTH_DB
     o_path = Path(orders_db_path) if orders_db_path is not None else DEFAULT_ORDERS_DB
     i_path = Path(intraday_db_path) if intraday_db_path is not None else DEFAULT_INTRADAY_DB
+    p_path = Path(promotions_db_path) if promotions_db_path is not None else DEFAULT_PROMOTIONS_DB
     tools = KitchenIQTools(sqlite_path=db_path, dataset_version="v3_warmup")
     assistant = KitchenIQAssistant(tools=tools, llm_client=MockOfflineLLMClient())
     ledger = StockLedger(sqlite_path=l_path)
@@ -433,6 +474,7 @@ def create_app(
     auth_store = AuthStore(sqlite_path=a_path)
     order_store = CustomerOrderStore(sqlite_path=o_path)
     intraday_store = IntradayStore(sqlite_path=i_path)
+    promo_store = PromotionsStore(sqlite_path=p_path)
     mgr_toolbox = ManagerAssistantToolbox(
         ledger=ledger,
         order_store=order_store,
@@ -577,6 +619,7 @@ def create_app(
     app.state.ledger = ledger
     app.state.transfer_store = transfer_store
     app.state.intraday_store = intraday_store
+    app.state.promo_store = promo_store
     app.state.auth_store = auth_store
 
     def get_current_user(request: Request) -> AuthUser:
@@ -2823,6 +2866,230 @@ def create_app(
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    # ── Phase 5: Promotions Calendar & Automatic Marketing Posters ──────
+    def _find_eligible_approved_offer(oid: str, offer_id: str, mode: Literal["synthetic", "uploaded"]) -> tuple[dict[str, Any], str]:
+        """Strict gate: ONLY approved, unexpired, in-stock offers appear in build_cafe_menu()['active_offers']."""
+        menu = _build_menu_for_outlet(outlet_id=oid, mode=mode)
+        outlet_name = str(menu.get("outlet_name") or f"KitchenIQ {oid}")
+        for off in menu.get("active_offers") or []:
+            if str(off["offer_id"]) == offer_id:
+                return off, outlet_name
+        raise HTTPException(
+            status_code=409,
+            detail="Only approved, unexpired, in-stock offers can produce a marketing poster.",
+        )
+
+    def _poster_outlet_name(oid: str) -> str:
+        from src.orders.qr import ALLOWED_OUTLETS
+        return f"KitchenIQ {oid}" if oid in ALLOWED_OUTLETS else oid
+
+    @app.get("/api/promotions/calendar")
+    def list_promo_calendar(
+        outlet_id: str = "OUT01",
+        user: AuthUser = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        _check_outlet(user, outlet_id)
+        oid = outlet_id.strip().upper()
+        return {
+            "outlet_id": oid,
+            "items": promo_store.list_calendar(outlet_id=oid),
+            "audit_log": promo_store.list_audit_log(outlet_id=oid, limit=30),
+        }
+
+    @app.post("/api/promotions/calendar")
+    def create_promo_calendar(
+        body: PromoCalendarCreateRequest,
+        user: AuthUser = Depends(require_roles("owner", "manager")),
+    ) -> dict[str, Any]:
+        _check_outlet(user, body.outlet_id)
+        try:
+            return promo_store.create_calendar_item(
+                outlet_id=body.outlet_id,
+                event_date=body.event_date,
+                title=body.title,
+                event_type=body.event_type,
+                expected_uplift_pct=body.expected_uplift_pct,
+                status=body.status,
+                notes=body.notes,
+                actor=user.username,
+                actor_role=user.role,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.put("/api/promotions/calendar/{promo_id}")
+    def update_promo_calendar(
+        promo_id: int,
+        body: PromoCalendarUpdateRequest,
+        user: AuthUser = Depends(require_roles("owner", "manager")),
+    ) -> dict[str, Any]:
+        existing = promo_store.get_calendar_item(promo_id)
+        if existing is None:
+            raise HTTPException(status_code=404, detail=f"Promotion {promo_id} not found.")
+        _check_outlet(user, str(existing["outlet_id"]))
+        try:
+            return promo_store.update_calendar_item(
+                promo_id,
+                event_date=body.event_date,
+                title=body.title,
+                event_type=body.event_type,
+                expected_uplift_pct=body.expected_uplift_pct,
+                status=body.status,
+                notes=body.notes,
+                actor=user.username,
+                actor_role=user.role,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.delete("/api/promotions/calendar/{promo_id}")
+    def delete_promo_calendar(
+        promo_id: int,
+        user: AuthUser = Depends(require_roles("owner", "manager")),
+    ) -> dict[str, Any]:
+        existing = promo_store.get_calendar_item(promo_id)
+        if existing is None:
+            raise HTTPException(status_code=404, detail=f"Promotion {promo_id} not found.")
+        _check_outlet(user, str(existing["outlet_id"]))
+        promo_store.delete_calendar_item(promo_id, actor=user.username, actor_role=user.role)
+        return {"deleted": True, "promo_id": promo_id}
+
+    @app.get("/api/promotions/uplift")
+    def get_promo_uplift(
+        outlet_id: str = "OUT01",
+        user: AuthUser = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        _check_outlet(user, outlet_id)
+        return promo_store.measure_promotion_uplift(outlet_id=outlet_id, order_store=order_store)
+
+    @app.get("/api/promotions/posters")
+    def list_marketing_posters(
+        outlet_id: str = "OUT01",
+        user: AuthUser = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        _check_outlet(user, outlet_id)
+        oid = outlet_id.strip().upper()
+        # Staff may ONLY view/download/print already-approved posters for their outlet
+        approved_only = user.role == "staff"
+        return {
+            "outlet_id": oid,
+            "approved_only": approved_only,
+            "templates": ["cafe_warm", "bold_special", "fresh_mint"],
+            "posters": promo_store.list_posters(outlet_id=oid, approved_only=approved_only),
+        }
+
+    @app.post("/api/promotions/posters/generate")
+    def generate_marketing_poster(
+        body: PosterGenerateRequest,
+        user: AuthUser = Depends(require_roles("owner", "manager")),
+    ) -> dict[str, Any]:
+        from src.promotions.poster import generate_tagline
+
+        _check_outlet(user, body.outlet_id)
+        oid = body.outlet_id.strip().upper()
+        off, _outlet_name = _find_eligible_approved_offer(oid, body.offer_id, body.mode)
+        tagline, tag_src = generate_tagline(
+            dish_name=str(off["dish_name"]),
+            customer_label=str(off["customer_label"]),
+            use_llm=body.use_llm,
+        )
+        qr_url = build_table_url(get_public_base_url(), oid, "Walk-in")
+        return promo_store.upsert_poster_draft(
+            outlet_id=oid,
+            offer_id=str(off["offer_id"]),
+            dish_name=str(off["dish_name"]),
+            customer_label=str(off["customer_label"]),
+            regular_price_inr=float(off["original_price_inr"]),
+            discounted_price_inr=float(off["new_price_inr"]),
+            discount_pct=float(off["discount_pct"]),
+            valid_until=str(off["valid_until"]),
+            template_style=body.template_style,
+            tagline=tagline,
+            tagline_source=tag_src,
+            qr_url=qr_url,
+            actor=user.username,
+            actor_role=user.role,
+        )
+
+    @app.put("/api/promotions/posters/{poster_id}")
+    def edit_marketing_poster(
+        poster_id: int,
+        body: PosterUpdateRequest,
+        user: AuthUser = Depends(require_roles("owner", "manager")),
+    ) -> dict[str, Any]:
+        from src.promotions.poster import validate_tagline
+
+        existing = promo_store.get_poster(poster_id)
+        if existing is None:
+            raise HTTPException(status_code=404, detail=f"Poster {poster_id} not found.")
+        _check_outlet(user, str(existing["outlet_id"]))
+        clean_tag: str | None = None
+        if body.tagline is not None:
+            try:
+                clean_tag = validate_tagline(body.tagline)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+        try:
+            return promo_store.update_poster(
+                poster_id,
+                template_style=body.template_style,
+                tagline=clean_tag,
+                tagline_source="manager_edit",
+                actor=user.username,
+                actor_role=user.role,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/promotions/posters/{poster_id}/approve")
+    def approve_marketing_poster(
+        poster_id: int,
+        mode: Literal["synthetic", "uploaded"] = "synthetic",
+        user: AuthUser = Depends(require_roles("owner", "manager")),
+    ) -> dict[str, Any]:
+        existing = promo_store.get_poster(poster_id)
+        if existing is None:
+            raise HTTPException(status_code=404, detail=f"Poster {poster_id} not found.")
+        oid = str(existing["outlet_id"])
+        _check_outlet(user, oid)
+        # Re-verify offer is still approved, unexpired, and in stock before locking approval
+        _find_eligible_approved_offer(oid, str(existing["offer_id"]), mode)
+        return promo_store.approve_poster(poster_id, actor=user.username, actor_role=user.role)
+
+    @app.get("/api/promotions/posters/{poster_id}/svg")
+    def get_marketing_poster_svg(
+        poster_id: int,
+        template_style: Literal["cafe_warm", "bold_special", "fresh_mint"] | None = None,
+        user: AuthUser = Depends(get_current_user),
+    ):
+        from fastapi.responses import Response
+        from src.promotions.poster import render_poster_svg
+
+        existing = promo_store.get_poster(poster_id)
+        if existing is None:
+            raise HTTPException(status_code=404, detail=f"Poster {poster_id} not found.")
+        oid = str(existing["outlet_id"])
+        _check_outlet(user, oid)
+        if user.role == "staff" and existing["status"] != "approved":
+            raise HTTPException(status_code=403, detail="Staff can only view approved posters.")
+        tpl = template_style or str(existing["template_style"])
+        try:
+            svg = render_poster_svg(
+                outlet_name=_poster_outlet_name(oid),
+                dish_name=str(existing["dish_name"]),
+                customer_label=str(existing["customer_label"]),
+                regular_price_inr=float(existing["regular_price_inr"]),
+                discounted_price_inr=float(existing["discounted_price_inr"]),
+                discount_pct=float(existing["discount_pct"]),
+                valid_until=str(existing["valid_until"]),
+                template_style=tpl,
+                tagline=str(existing["tagline"]),
+                qr_url=str(existing["qr_url"]),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return Response(content=svg, media_type="image/svg+xml")
 
     @app.get("/api/assistant/ask")
     def _dummy_health_guard(user: AuthUser = Depends(get_current_user)) -> None:  # pragma: no cover

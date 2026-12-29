@@ -23,6 +23,7 @@ import { EmptyState } from "../components/ui/EmptyState";
 import { InfoTooltip } from "../components/ui/InfoTooltip";
 import { useToast } from "../components/ui/Toast";
 import { formatShortDate, friendlyError } from "../lib/labels";
+import { PostersStudio, PromotionCalendarPanel } from "../components/PromotionsPostersPanel";
 import type { Screen } from "../App";
 
 function VegDot({ dietaryType }: { dietaryType: string }) {
@@ -110,6 +111,8 @@ export default function MenuPage({
   const { showToast } = useToast();
   const canManage = !publicCustomerOnly && (userRole === "owner" || userRole === "manager");
   const [view, setView] = useState<"manager" | "customer">(publicCustomerOnly ? "customer" : "manager");
+  const [mgrTab, setMgrTab] = useState<"menu" | "posters" | "calendar">("menu");
+  const [posterOfferId, setPosterOfferId] = useState<string | null>(null);
   const [managerData, setManagerData] = useState<CafeMenuResponse | null>(null);
   const [customerData, setCustomerData] = useState<CustomerMenuResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -447,6 +450,53 @@ export default function MenuPage({
       {/* MANAGER VIEW */}
       {view === "manager" && managerData && (
         <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-1 bg-slate-100 border border-slate-200 rounded-lg p-1 w-fit text-xs">
+            <button
+              type="button"
+              onClick={() => setMgrTab("menu")}
+              className={`px-3 py-1.5 rounded-md font-medium cursor-pointer transition ${
+                mgrTab === "menu" ? "bg-white text-slate-900 shadow-xs" : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              Menu &amp; Offers
+            </button>
+            <button
+              type="button"
+              onClick={() => setMgrTab("posters")}
+              className={`px-3 py-1.5 rounded-md font-medium cursor-pointer transition ${
+                mgrTab === "posters" ? "bg-white text-slate-900 shadow-xs" : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              Posters (Today&apos;s Special)
+            </button>
+            <button
+              type="button"
+              onClick={() => setMgrTab("calendar")}
+              className={`px-3 py-1.5 rounded-md font-medium cursor-pointer transition ${
+                mgrTab === "calendar" ? "bg-white text-slate-900 shadow-xs" : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              Promotion Calendar
+            </button>
+          </div>
+
+          {mgrTab === "posters" && (
+            <PostersStudio
+              outletId={outletId}
+              mode={mode}
+              activeOffers={managerData.active_offers}
+              canManage={canManage}
+              initialOfferId={posterOfferId}
+              onClearInitialOffer={() => setPosterOfferId(null)}
+            />
+          )}
+
+          {mgrTab === "calendar" && (
+            <PromotionCalendarPanel outletId={outletId} canManage={canManage} />
+          )}
+
+          {mgrTab === "menu" && (
+            <div className="space-y-4">
           {!managerData.stock_loaded && (
             <EmptyState
               tone="amber"
@@ -603,13 +653,26 @@ export default function MenuPage({
                             <div className="rounded bg-white border border-emerald-200 p-2 text-[11px] text-slate-700">
                               {offer.customer_message}
                             </div>
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              onClick={() => void handleCopyMessage(offer.customer_message)}
-                            >
-                              Copy customer message
-                            </Button>
+                            <div className="flex flex-wrap gap-2">
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                onClick={() => void handleCopyMessage(offer.customer_message)}
+                              >
+                                Copy customer message
+                              </Button>
+                              {canManage && (
+                                <Button
+                                  size="sm"
+                                  onClick={() => {
+                                    setPosterOfferId(offer.offer_id);
+                                    setMgrTab("posters");
+                                  }}
+                                >
+                                  Create Poster
+                                </Button>
+                              )}
+                            </div>
                           </div>
                         )}
 
@@ -642,6 +705,8 @@ export default function MenuPage({
               ))}
             </ul>
           </Collapsible>
+            </div>
+          )}
         </div>
       )}
 

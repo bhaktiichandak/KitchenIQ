@@ -14,6 +14,7 @@ RUNTIME_SQLITE_PATHS = {
     "data/simulated/auth_v1.sqlite",
     "data/simulated/customer_orders_v1.sqlite",
     "data/simulated/intraday_replan_v1.sqlite",
+    "data/simulated/promotions_v1.sqlite",
 }
 
 

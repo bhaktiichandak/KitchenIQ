@@ -235,7 +235,7 @@ No admin rights or global installs are required. Run commands inside `<project-r
 python -m venv venv
 .\venv\Scripts\python.exe -m pip install -r requirements-stage6.txt
 
-# Automated test suite (188 tests: parity, anti-leakage, causality, ledger, batches, RBAC, stale-data banner, default-password LAN guard, emails, agentic PO email & grounding guard, PO qty edit, CSV import, insights, TreeSHAP Q&A, supplier RAG, Menu, QR deep links, printable table QRs, real_daily_sales exact-once & midnight TZ, today_local_date midnight & differing-machine-TZ, repo hygiene for DBs/.env/keys, verifier sign enforcement, sales progress, customer ordering/notifications/GST billing/privacy, security hardening/CSRF/rate limits, intraday 1 & 1b, Phase 2 uncertainty, transfers & emergency transfers, ML lifecycle, auth, API)
+# Automated test suite (191 tests: parity, anti-leakage, causality, ledger, batches, RBAC, stale-data banner, default-password LAN guard, emails, agentic PO email & grounding guard, PO qty edit, CSV import, insights, TreeSHAP Q&A, supplier RAG, Menu, QR deep links, printable table QRs, real_daily_sales exact-once & midnight TZ, today_local_date midnight & differing-machine-TZ, repo hygiene for DBs/.env/keys, verifier sign enforcement, sales progress, customer ordering/notifications/GST billing/privacy, security hardening/CSRF/rate limits, intraday 1 & 1b, Phase 2 uncertainty, transfers & emergency transfers, Phase 5 promotions & posters, ML lifecycle, auth, API)
 .\venv\Scripts\python.exe -m pytest -q tests/
 ```
 
@@ -492,3 +492,22 @@ Accessible via **Today → Intraday Replan** (lazy-loaded so the default `Today`
   - Urgent request & countdown (desktop): [37_phase3_urgent_countdown_desktop.png](docs/screenshots/37_phase3_urgent_countdown_desktop.png)
   - Ranked donors & override box (desktop): [38_phase3_emergency_ranked_desktop.png](docs/screenshots/38_phase3_emergency_ranked_desktop.png)
   - Ranked donors & override box (mobile): [39_phase3_emergency_ranked_mobile.png](docs/screenshots/39_phase3_emergency_ranked_mobile.png)
+
+---
+
+## 9. Phase 5: Promotions Calendar & Automatic Marketing Poster (`Menu → Posters / Promotion Calendar`)
+
+- **Isolated runtime DB:** `data/simulated/promotions_v1.sqlite` (explicitly gitignored and checked by `tests/test_repo_hygiene.py`).
+- **Promotion calendar (`src/promotions/store.py`):** Owner and own-outlet manager can add, approve, cancel, and delete planned campaigns, festivals, and promotions with full audit logging (`staff` & `network_manager` read-only `403`, `anon` `401`). Exports cleanly as forecast-compatible CSV (`export_calendar_csv`). Real uplift compares served/billed `real_daily_sales` on promo vs non-promo days; until real promo orders exist it honestly states `"No real promo orders yet — +30% uplift is an assumption."`
+- **Automatic marketing poster generator (`src/promotions/poster.py`):**
+  - **Strict eligibility gate:** ONLY **`approved`**, **unexpired**, **in-stock** offers (`build_cafe_menu()["active_offers"]`) can generate or approve a poster; unapproved, rejected, expired, or out-of-stock offers return **`HTTP 409`**.
+  - **Server-sourced facts only:** Dish name, crossed-out regular price, discounted price, discount `%`, valid-until date, outlet label, and table/walk-in QR SVG (`segno==1.6.6`) come strictly from the server (`extra="forbid"` rejects browser price tampering with `HTTP 422`).
+  - **Guarded AI tagline (no image-gen model for text or prices):** Default `mock_offline` writes clean taglines; optional `.env` Gemini/OpenAI writes only a short tagline (`<= 80` chars, **zero numbers**, **zero banned words**: `expiry`, `expired`, `old stock`, `leftover`, `waste`, `margin`, `cost`, `recipe`, `ingredient`, `profit`, `cogs`). Same validator runs on manager edits (`HTTP 400` on violation).
+  - **3 pure-SVG templates:** **`Cafe Warm`** (cream tabletop tent), **`Bold Special`** (dark chalkboard), and **`Fresh Mint`** (vertical story card). Export as **SVG**, **Print / Save as PDF**, and **PNG** (client-side `<canvas>` render, zero extra dependencies).
+  - **RBAC:** `owner` and own-outlet `manager` create, edit, regenerate taglines, and approve; **`staff`** can view/download/print **already-approved** posters only (`403` on drafts or edits); `network_manager` is read-only. Nothing is published automatically.
+- **Screenshots:**
+  - `Cafe Warm` (desktop): [40_phase5_poster_cafe_warm_desktop.png](docs/screenshots/40_phase5_poster_cafe_warm_desktop.png)
+  - `Bold Special` (desktop): [41_phase5_poster_bold_special_desktop.png](docs/screenshots/41_phase5_poster_bold_special_desktop.png)
+  - `Fresh Mint` (desktop): [42_phase5_poster_fresh_mint_desktop.png](docs/screenshots/42_phase5_poster_fresh_mint_desktop.png)
+  - Promotion Calendar (desktop): [43_phase5_promo_calendar_desktop.png](docs/screenshots/43_phase5_promo_calendar_desktop.png)
+  - Poster Studio (mobile): [44_phase5_poster_mobile.png](docs/screenshots/44_phase5_poster_mobile.png)
