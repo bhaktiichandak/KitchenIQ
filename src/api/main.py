@@ -1097,11 +1097,12 @@ def create_app(
                 fc_path = src_dir / "live_forecast_today.csv"
                 if fc_path.exists():
                     from datetime import date as _d
+                    from src.orders.sales_progress import today_local_str
                     fc_df = read_csv_safe(fc_path)
                     return compute_expiry_offers_from_df(
                         outlet_id=outlet_id,
                         batches_df=ledger.get_batches_df(outlet_id),
-                        today=_d.today(),
+                        today=_d.fromisoformat(today_local_str()),
                         forecast_df=fc_df,
                         sqlite_path=db_path,
                     )
@@ -1500,7 +1501,8 @@ def create_app(
             raise HTTPException(status_code=404, detail=f"Unknown outlet_id: {outlet_id}")
         outlet_name = str(match.iloc[0]["outlet_name"])
 
-        today_d = _d.today()
+        from src.orders.sales_progress import today_local_str
+        today_d = _d.fromisoformat(today_local_str())
         fc_date_d = _d.fromisoformat(fc_meta_today[:10]) if fc_meta_today else today_d
         ledger_balances = None
         offers_payload: dict[str, Any] = {"offers": [], "uplift_assumption_pct": 30.0}

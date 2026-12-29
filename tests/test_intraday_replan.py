@@ -276,7 +276,8 @@ def test_api_rbac_demo_reason_log_and_assistant_tool(tmp_path: Path) -> None:
     assert net_mgr.get("/api/intraday/replan?outlet_id=OUT01").status_code == 200
 
     # Writes blocked for staff, network_manager, cross-outlet manager, and confirm=false
-    seed_body = {"outlet_id": "OUT01", "scenario": "busy_day", "through_hour": 16, "confirm": True}
+    # Use 8 completed hours (through_hour=17) so a single 1% Poisson dip at 11:00 cannot break the 6h streak.
+    seed_body = {"outlet_id": "OUT01", "scenario": "busy_day", "through_hour": 17, "confirm": True}
     assert staff_o1.post("/api/intraday/demo/seed", json=seed_body).status_code == 403
     assert net_mgr.post("/api/intraday/demo/seed", json=seed_body).status_code == 403
     assert mgr_o2.post("/api/intraday/demo/seed", json=seed_body).status_code == 403

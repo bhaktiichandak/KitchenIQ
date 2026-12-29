@@ -258,11 +258,11 @@ def test_menu_offer_lifecycle_including_out_of_stock_and_non_mutating_forecast()
         assert not any(term in v for v in vals), f"Forbidden value containing '{term}' in customer menu"
 
 
-def test_menu_and_customer_endpoints_plus_failure_cases(tmp_path) -> None:
+def test_menu_and_customer_endpoints_plus_failure_cases(tmp_path, frozen_today: date) -> None:
     approvals_db = tmp_path / "approvals.sqlite"
     ledger_db = tmp_path / "ledger.sqlite"
     ledger = StockLedger(ledger_db)
-    today = date.today()
+    today = frozen_today
 
     # Seed generous unexpired stock for all ingredients + surplus Cream expiring in 2d + expired Milk batch
     ing_ids = read_csv_safe("data/processed/recipes.csv")["ingredient_id"].astype(str).unique()
