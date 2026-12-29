@@ -1558,8 +1558,11 @@ def create_app(
         user: AuthUser = Depends(require_roles("owner", "manager", "staff")),
     ) -> dict[str, Any]:
         _check_outlet(user, body.outlet_id)
-        if body.event_type == "opening_count" and user.role == "staff":
-            raise HTTPException(status_code=403, detail="Only managers or owners can record opening counts.")
+        if body.event_type in ("opening_count", "delivery", "physical_count_correction") and user.role == "staff":
+            raise HTTPException(
+                status_code=403,
+                detail="Only managers or owners can record opening counts, deliveries, or physical count corrections.",
+            )
         try:
             if body.event_type in ("opening_count", "delivery"):
                 if not body.expiry_date:

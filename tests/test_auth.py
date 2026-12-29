@@ -273,3 +273,75 @@ def test_full_role_and_outlet_permission_matrix(tmp_path: Path) -> None:
     assert "SPOOFED_USER" not in actors
     assert "SPOOF_BOSS" not in actors
     assert "SPOOF_MGR" not in actors
+
+
+def test_ledger_event_rbac_delivery_correction_and_opening(tmp_path: Path) -> None:
+    """Phase 6.2 Fix 1: only manager (own outlet) and owner may record opening/delivery/correction."""
+    approvals_db = tmp_path / "approvals.sqlite"
+    ledger_db = tmp_path / "ledger.sqlite"
+    auth_db = tmp_path / "auth.sqlite"
+    app = create_app(sqlite_path=approvals_db, ledger_db_path=ledger_db, auth_db_path=auth_db)
+    store = app.state.auth_store
+    today_s = date.today().isoformat()
+    exp_s = (date.today() + timedelta(days=5)).isoformat()
+
+    app.state.ledger.add_opening_or_delivery(
+        event_type="opening_count",
+        event_date=today_s,
+        outlet_id="OUT01",
+        ingredient_id="ING017",
+        qty=20.0,
+        expiry_date=exp_s,
+        actor="seed",
+    )
+
+    anon = TestClient(app)
+    owner = TestClient(app)
+    net_mgr = TestClient(app)
+    mgr_o1 = TestClient(app)
+    mgr_o2 = TestClient(app)
+    staff_o1 = TestClient(app)
+    create_user_and_login(owner, store, username="own_le", role="owner")
+    create_user_and_login(net_mgr, store, username="net_le", role="network_manager")
+    create_user_and_login(mgr_o1, store, username="m1_le", role="manager", outlets=["OUT01"])
+    create_user_and_login(mgr_o2, store, username="m2_le", role="manager", outlets=["OUT02"])
+    create_user_and_login(staff_o1, store, username="st_le", role="staff", outlets=["OUT01"])
+
+    def _bal() -> float:
+        rows = app.state.ledger.get_estimated_balances("OUT01", as_of_date=today_s)
+        return float(next(r["estimated_stock_qty"] for r in rows if r["ingredient_id"] == "ING017"))
+
+    before = _bal()
+    assert before == 20.0
+
+    for et, extra in (
+        ("opening_count", {"expiry_date": exp_s}),
+        ("delivery", {"expiry_date": exp_s}),
+        ("physical_count_correction", {}),
+    ):
+        payload = {"event_type": et, "event_date": today_s, "outlet_id": "OUT01", "ingredient_id": "ING017", "qty": 5.0, **extra}
+        assert anon.post("/api/ledger/event", json=payload).status_code == 401
+        assert staff_o1.post("/api/ledger/event", json=payload).status_code == 403
+        assert net_mgr.post("/api/ledger/event", json=payload).status_code == 403
+        assert mgr_o2.post("/api/ledger/event", json=payload).status_code == 403
+        assert _bal() == before, f"Stock must remain unchanged after rejected {et}"
+
+    # Manager own outlet: 200
+    assert mgr_o1.post(
+        "/api/ledger/event",
+        json={"event_type": "delivery", "event_date": today_s, "outlet_id": "OUT01", "ingredient_id": "ING017", "qty": 4.0, "expiry_date": exp_s},
+    ).status_code == 200
+    assert _bal() == 24.0
+    assert mgr_o1.post(
+        "/api/ledger/event",
+        json={"event_type": "physical_count_correction", "event_date": today_s, "outlet_id": "OUT01", "ingredient_id": "ING017", "qty": 22.0},
+    ).status_code == 200
+    assert _bal() == 22.0
+
+    # Owner: 200 on any outlet
+    assert owner.post(
+        "/api/ledger/event",
+        json={"event_type": "delivery", "event_date": today_s, "outlet_id": "OUT01", "ingredient_id": "ING017", "qty": 3.0, "expiry_date": exp_s},
+    ).status_code == 200
+    assert _bal() == 25.0
+
