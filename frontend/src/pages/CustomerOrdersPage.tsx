@@ -166,6 +166,9 @@ export default function CustomerOrdersPage({
           <p className="text-sm text-slate-600 mt-0.5">
             Track incoming customer orders from selection to serving, FEFO stock deduction, and GST billing.
           </p>
+          <p className="text-[11px] font-medium text-emerald-800 mt-1" data-testid="live-orders-data-label">
+            Data source: Real QR orders only (separate from synthetic sales and demo hourly data).
+          </p>
         </div>
         <Button size="sm" variant="secondary" onClick={() => void load()}>
           Refresh

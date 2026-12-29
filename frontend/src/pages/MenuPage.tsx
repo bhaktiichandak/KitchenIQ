@@ -395,6 +395,11 @@ export default function MenuPage({
                 }`
               : "Customer-ready menu board — shows only dish names, prices, active specials, and availability."}
           </p>
+          {view === "manager" && (
+            <p className="text-[11px] font-medium text-amber-800 mt-1" data-testid="menu-data-label">
+              Data source: Demo / synthetic menu &amp; forecast with live ledger availability (recipes and costs are assumptions).
+            </p>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">

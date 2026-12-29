@@ -49,6 +49,9 @@ export default function InsightsPage({
         <p className="text-sm text-slate-600">
           Estimated ingredient waste value and dish food-cost percentages for <strong>{outletId}</strong>.
         </p>
+        <p className="text-[11px] font-medium text-amber-800" data-testid="insights-data-label">
+          Data source: Demo / synthetic ledger waste events × assumed unit costs and recipes.
+        </p>
       </header>
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">

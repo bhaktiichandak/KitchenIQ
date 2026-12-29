@@ -543,6 +543,9 @@ export default function StockPage({
           <p className="text-sm text-slate-600 mt-0.5">
             One row per ingredient. Click any row to inspect, edit, or discard individual batches.
           </p>
+          <p className="text-[11px] font-medium text-amber-800 mt-1" data-testid="stock-data-label">
+            Data source: Local batch ledger (demo / synthetic when seeded via demo data; expiry offers assume +30% uplift).
+          </p>
         </div>
         <div className="flex flex-wrap gap-2">
           {ledger.has_stock_data && (
