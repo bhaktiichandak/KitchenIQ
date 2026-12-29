@@ -522,3 +522,31 @@ def test_max_tokens_config_and_finish_reason_fallback(tmp_path: Path, monkeypatc
     assert "MAX_TOKENS" in (res["fallback_reason"] or "")
     assert "cut off" in (res["fallback_reason"] or "").lower()
     assert "Forecast" in res["answer"]
+
+
+def test_production_verifier_enforces_numeric_signs_on_losses() -> None:
+    """Loss returned as negative (-192.07) must NOT pass as a +192.07 benefit; loss wording must pass."""
+    tool_out = [{"estimated_net_benefit_inr": -192.07, "regular_price_inr": 145.0, "discount_pct": 15.0}]
+
+    # Describing a loss (-192.07) as a positive gain/benefit MUST FAIL!
+    for bad_answer in (
+        "This 15.0% offer delivers +192.07 in benefit.",
+        "This 15.0% offer gives a net benefit of ₹192.07.",
+        "Estimated net benefit: +₹192.07.",
+        "Regular price is -₹145.0.",
+    ):
+        ok, issues = verify_answer_numbers(bad_answer, tool_out)
+        assert ok is False, f"Expected FAIL for sign flip: {bad_answer!r}"
+        assert any("Sign mismatch" in x for x in issues), f"Expected Sign mismatch in {issues!r}"
+
+    # Describing it faithfully as negative or a loss MUST PASS (including adjacent positive discount %)
+    for good_answer in (
+        "This 15.0% offer results in a loss of ₹192.07.",
+        "Net loss of ₹192.07 on a 15.0% discount (regular price ₹145.0).",
+        "Estimated net benefit is -₹192.07.",
+        "Estimated net benefit: ₹-192.07.",
+        "Estimated net benefit: −192.07.",
+        "- 15.0% discount, range 15.0-145.0.",
+    ):
+        ok, issues = verify_answer_numbers(good_answer, tool_out)
+        assert ok is True, f"Expected PASS for {good_answer!r}, got {issues}"

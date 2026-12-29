@@ -29,6 +29,13 @@ _TIME_RE = re.compile(r"\b(\d{1,2}):(\d{2})(?::(\d{2}))?\b")
 _LIST_ORDINAL_RE = re.compile(r"(?m)^\s*\d{1,2}\.\s+")
 _CODE_ID_RE = re.compile(r"\b(?:OUT|ING|SUP|ORD|INV|PO8?|EML|BASEV3|M)\d[A-Za-z0-9_\-]*\b", re.I)
 _NUMBER_RE = re.compile(r"(?<![A-Za-z0-9_])([0-9][0-9,]*(?:\.[0-9]+)?)(?![A-Za-z0-9_])")
+_SIGNED_NUMBER_RE = re.compile(
+    r"(?<![A-Za-z0-9_])"
+    r"(?:(?P<pre_sign>[+\-\u2212])(?:₹|\$|INR\s?)?|(?:₹|\$|INR\s?)(?P<post_sign>[+\-\u2212])?)?"
+    r"(?P<num>[0-9][0-9,]*(?:\.[0-9]+)?)"
+    r"(?![A-Za-z0-9_])"
+)
+_CLAUSE_SPLIT_RE = re.compile(r"[.;!?\n|—–]")
 _SUP_SEC_RE = re.compile(r"SUP\d{2}\.md", re.I)
 
 
@@ -61,10 +68,8 @@ def _collect_allowed_numbers_and_tokens(obj: Any, nums: set[float], date_time_st
     if isinstance(obj, (int, float)):
         val = float(obj)
         nums.add(val)
-        nums.add(abs(val))
         for dp in (0, 1, 2, 3):
             nums.add(round(val, dp))
-            nums.add(round(abs(val), dp))
         return
     if isinstance(obj, str):
         for m in _ISO_DATE_RE.finditer(obj):
@@ -75,10 +80,15 @@ def _collect_allowed_numbers_and_tokens(obj: Any, nums: set[float], date_time_st
             date_time_strs.add(m.group(0))
             nums.add(float(int(m.group(1))))
             nums.add(float(int(m.group(2))))
-        # Allow numbers appearing verbatim inside tool string excerpts (e.g. policy docs / notes)
-        for raw in _NUMBER_RE.findall(_CODE_ID_RE.sub(" ", obj)):
+        # Allow numbers appearing verbatim inside tool string excerpts, preserving sign
+        cleaned_str = _CODE_ID_RE.sub(" ", obj)
+        for m in _SIGNED_NUMBER_RE.finditer(cleaned_str):
+            raw = m.group("num")
+            sign = m.group("pre_sign") or m.group("post_sign")
             try:
                 v = float(raw.replace(",", ""))
+                if sign in ("-", "\u2212"):
+                    v = -v
                 nums.add(v)
                 nums.add(round(v, 2))
             except ValueError:
@@ -97,11 +107,27 @@ def _collect_allowed_numbers_and_tokens(obj: Any, nums: set[float], date_time_st
 
 
 def _is_number_allowed(val: float, allowed: set[float]) -> bool:
-    tol = 0.05 if val < 10.0 else max(0.05, 0.005 * abs(val))
+    tol = 0.05 if abs(val) < 10.0 else max(0.05, 0.005 * abs(val))
     for a in allowed:
         if abs(val - a) <= tol:
             return True
     return False
+
+
+_IMMEDIATE_LOSS_PREFIX_RE = re.compile(
+    r"(?:^|[\s(,;:])(?:loss|losses|deficit|shortfall|decline|drop|dropped|decrease|decreased|down|lower|negative|minus|losing)"
+    r"(?:\s+(?:of|by|is|was|around|about|approx\.?|approximately|roughly|:|-|–))?\s*"
+    r"(?:₹|\$|INR\s?)?$",
+    re.I,
+)
+
+
+def _clause_prefers_negative(prefix: str) -> bool:
+    """True only when a loss/negative phrase immediately governs the unsigned number."""
+    window = prefix[-48:]
+    parts = _CLAUSE_SPLIT_RE.split(window)
+    clause = parts[-1] if parts else window
+    return bool(_IMMEDIATE_LOSS_PREFIX_RE.search(clause))
 
 
 def verify_answer_numbers(
@@ -135,14 +161,35 @@ def verify_answer_numbers(
     # Allow 1-to-12-month day references only if the day integer is in allowed_nums
     # (already covered if the date appeared in tool output).
     seen_bad: set[str] = set()
-    for raw in _NUMBER_RE.findall(scrubbed):
-        clean = raw.replace(",", "")
+    for m in _SIGNED_NUMBER_RE.finditer(scrubbed):
+        raw_num = m.group("num")
+        raw_token = m.group(0).strip()
+        sign = m.group("pre_sign") or m.group("post_sign")
+        clean = raw_num.replace(",", "")
         try:
-            val = float(clean)
+            mag = float(clean)
         except ValueError:
             continue
-        if not _is_number_allowed(val, allowed_nums) and raw not in seen_bad:
-            seen_bad.add(raw)
-            unverified_issues.append(f"Unverified number: {raw}")
+
+        if sign in ("-", "\u2212"):
+            candidate_vals = [-mag]
+        elif sign == "+":
+            candidate_vals = [mag]
+        else:
+            prefix = scrubbed[: m.start()]
+            if _clause_prefers_negative(prefix):
+                candidate_vals = [-mag]
+            else:
+                candidate_vals = [mag]
+
+        if any(_is_number_allowed(cv, allowed_nums) for cv in candidate_vals):
+            continue
+        if raw_token in seen_bad:
+            continue
+        seen_bad.add(raw_token)
+        if any(_is_number_allowed(-cv, allowed_nums) for cv in candidate_vals):
+            unverified_issues.append(f"Sign mismatch for number: {raw_token}")
+        else:
+            unverified_issues.append(f"Unverified number: {raw_token}")
 
     return len(unverified_issues) == 0, unverified_issues
