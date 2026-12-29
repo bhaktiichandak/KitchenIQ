@@ -110,7 +110,7 @@ def test_cli_create_network_manager(tmp_path: Path, monkeypatch) -> None:
     assert u.can_access_outlet("OUT05") is True
 
 
-def test_town_rbac_and_network_manager_strictly_read_only(tmp_path: Path) -> None:
+def test_town_rbac_and_network_manager_strictly_read_only(tmp_path: Path, frozen_today: date) -> None:
     app, anon, owner, net_mgr, mgr_o1, staff_o1 = _make_town_clients(tmp_path)
 
     # GET /api/town/overview role matrix
@@ -137,11 +137,11 @@ def test_town_rbac_and_network_manager_strictly_read_only(tmp_path: Path) -> Non
     assert net_mgr.post("/api/emails/draft", json={
         "outlet_id": "OUT01", "ingredient_id": "ING017", "ingredient_name": "Paneer",
         "supplier_id": "SUP02", "supplier_name": "Deccan", "quantity": 10.0,
-        "unit": "kg", "unit_price": 350.0, "expected_arrival_date": (date.today() + timedelta(days=2)).isoformat(),
+        "unit": "kg", "unit_price": 350.0, "expected_arrival_date": (frozen_today + timedelta(days=2)).isoformat(),
     }).status_code == 403
 
 
-def test_seed_town_demo_requires_confirm_backs_up_and_protects_real_data(tmp_path: Path) -> None:
+def test_seed_town_demo_requires_confirm_backs_up_and_protects_real_data(tmp_path: Path, frozen_today: date) -> None:
     app, _, owner, net_mgr, mgr_o1, staff_o1 = _make_town_clients(tmp_path)
     ledger: StockLedger = app.state.ledger
 
@@ -157,11 +157,11 @@ def test_seed_town_demo_requires_confirm_backs_up_and_protects_real_data(tmp_pat
     # First real non-demo row blocks DEMO seed completely (HTTP 409)
     ledger.add_opening_or_delivery(
         event_type="opening_count",
-        event_date=date.today().isoformat(),
+        event_date=frozen_today.isoformat(),
         outlet_id="OUT01",
         ingredient_id="ING017",
         qty=25.0,
-        expiry_date=(date.today() + timedelta(days=5)).isoformat(),
+        expiry_date=(frozen_today + timedelta(days=5)).isoformat(),
         actor="real_mgr",
         note="Real stock count",
         is_demo=False,

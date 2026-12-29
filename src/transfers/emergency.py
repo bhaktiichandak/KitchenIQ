@@ -378,7 +378,8 @@ def rank_emergency_donors(
     to = str(to_outlet_id).strip().upper()
     iid = str(ingredient_id).strip().upper()
     req_q = max(0.0, float(requested_qty))
-    today_d = today if today is not None else date.today()
+    from src.orders import sales_progress
+    today_d = today if today is not None else sales_progress.today_local_date()
     policy = policy_override if policy_override is not None else load_transfer_policy()
     routes = routes_override if routes_override is not None else load_transfer_routes()
     ing_meta = load_ingredient_meta()
@@ -552,8 +553,9 @@ def create_emergency_request(
     to = str(to_outlet_id).strip().upper()
     iid = str(ingredient_id).strip().upper()
     timeout_m = max(1, min(240, int(timeout_minutes)))
+    from src.orders import sales_progress
     now_dt = _now_utc_dt(now_utc)
-    today_d = today if today is not None else now_dt.date()
+    today_d = today if today is not None else sales_progress.today_local_date()
 
     # Role + outlet check (NEVER hardcoded to OUT01!)
     if actor_role == "owner":
@@ -759,7 +761,9 @@ def check_and_escalate_overdue_urgent_requests(
                 route = routes.get((next_donor, str(r["to_outlet_id"])))
                 lead_days = route.lead_time_days if route is not None else int(r["lead_time_days"] or 0)
                 est_cost = route.transport_cost(float(r["requested_qty"])) if route is not None else float(r["est_transport_cost_inr"] or 0.0)
-                arrival_d = now_dt.date() + timedelta(days=lead_days)
+                from src.orders import sales_progress as _sp_esc
+                esc_today = _sp_esc.today_local_date(now_utc=now_utc) if now_utc is not None else _sp_esc.today_local_date()
+                arrival_d = esc_today + timedelta(days=lead_days)
                 min_exp = (arrival_d + timedelta(days=policy.expiry_buffer_days)).isoformat()
                 try:
                     new_allocs = transfer_store._allocate_donor_batches_conn(

@@ -259,12 +259,14 @@ def call_llm_turn(
                 "system_instruction": {"parts": [{"text": system_prompt}]},
                 "contents": contents,
                 "tools": [{"functionDeclarations": _to_gemini_decls(declarations)}],
-                "generationConfig": {"temperature": 0.1, "maxOutputTokens": 600},
+                "generationConfig": {"temperature": 0.1, "maxOutputTokens": 1500},
             },
             timeout=20.0,
         )
         data = resp.json()
-        parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+        cand0 = (data.get("candidates") or [{}])[0] or {}
+        finish_reason = cand0.get("finishReason")
+        parts = (cand0.get("content") or {}).get("parts", [])
         text_parts = []
         tcs = []
         for idx, p in enumerate(parts):
@@ -273,7 +275,12 @@ def call_llm_turn(
             elif "functionCall" in p:
                 fc = p["functionCall"]
                 tcs.append({"id": f"call_{idx}", "name": str(fc["name"]), "args": dict(fc.get("args") or {})})
-        return {"text": "\n".join(text_parts).strip(), "tool_calls": tcs, "raw_parts": copy.deepcopy(parts)}
+        return {
+            "text": "\n".join(text_parts).strip(),
+            "tool_calls": tcs,
+            "raw_parts": copy.deepcopy(parts),
+            "finish_reason": str(finish_reason) if finish_reason is not None else None,
+        }
 
     if provider == "openai":
         url = os.environ.get("KITCHENIQ_LLM_BASE_URL", "https://api.openai.com/v1/chat/completions").strip()
@@ -309,14 +316,16 @@ def call_llm_turn(
             json_body={
                 "model": model,
                 "temperature": 0.1,
-                "max_tokens": 600,
+                "max_tokens": 1500,
                 "messages": oai_msgs,
                 "tools": oai_tools,
             },
             timeout=20.0,
         )
         data = resp.json()
-        msg = data["choices"][0]["message"]
+        choice0 = data["choices"][0]
+        finish_reason = choice0.get("finish_reason")
+        msg = choice0["message"]
         tcs = []
         import json as _j
         for tc in msg.get("tool_calls") or []:
@@ -324,6 +333,10 @@ def call_llm_turn(
             raw_args = fn.get("arguments") or "{}"
             parsed_args = _j.loads(raw_args) if isinstance(raw_args, str) else dict(raw_args)
             tcs.append({"id": str(tc.get("id", "call_0")), "name": str(fn["name"]), "args": parsed_args})
-        return {"text": str(msg.get("content") or "").strip(), "tool_calls": tcs}
+        return {
+            "text": str(msg.get("content") or "").strip(),
+            "tool_calls": tcs,
+            "finish_reason": str(finish_reason) if finish_reason is not None else None,
+        }
 
     raise ValueError(f"Unsupported LLM provider: {provider}")

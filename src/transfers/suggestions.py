@@ -83,7 +83,8 @@ def generate_transfer_suggestions(
     filter_outlet_id: str | None = None,
 ) -> dict[str, Any]:
     """Compute batch-level transfer suggestions, rejected candidates, and skipped duplicates."""
-    today_d = today if today is not None else date.today()
+    from src.orders import sales_progress
+    today_d = today if today is not None else sales_progress.today_local_date()
     today_s = today_d.isoformat()
 
     if forecast_df is None:

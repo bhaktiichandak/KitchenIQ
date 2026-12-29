@@ -56,9 +56,9 @@ def test_env_loader_reads_dotenv_without_overriding(tmp_path: Path, monkeypatch)
     assert os.environ["TEST_KIQ_B"] == "already_set"
 
 
-def test_agent_grounding_guard_catches_hallucinated_price_and_accepts_exact(tmp_path: Path) -> None:
+def test_agent_grounding_guard_catches_hallucinated_price_and_accepts_exact(tmp_path: Path, frozen_today: date) -> None:
     ledger = StockLedger(tmp_path / "ledger.sqlite")
-    eta = (date.today() + timedelta(days=3)).isoformat()
+    eta = (frozen_today + timedelta(days=3)).isoformat()
 
     # 1. Hallucinated LLM price -> guard MUST reject & fall back to grounded draft
     res_bad = run_po_email_agent(
@@ -107,9 +107,9 @@ def test_agent_grounding_guard_catches_hallucinated_price_and_accepts_exact(tmp_
     assert res_good["body"] == good_text
 
 
-def test_agent_draft_api_rbac_smtp_send_and_failure_keeps_approved(tmp_path: Path, monkeypatch) -> None:
+def test_agent_draft_api_rbac_smtp_send_and_failure_keeps_approved(tmp_path: Path, monkeypatch, frozen_today: date) -> None:
     _, anon, owner, mgr_o1, mgr_o2, staff_o1 = _make_clients(tmp_path)
-    eta = (date.today() + timedelta(days=3)).isoformat()
+    eta = (frozen_today + timedelta(days=3)).isoformat()
     payload = {
         "outlet_id": "OUT01",
         "ingredient_id": "ING017",

@@ -558,6 +558,7 @@ class ManagerAssistantRunner:
         msgs.append({"role": "user", "content": f"Outlet: {outlet_id}\nQuestion: {q}"})
 
         llm_text = ""
+        finish_reason: str | None = None
         try:
             for _ in range(MAX_TOOL_CALLS_PER_TURN):
                 reply = caller(
@@ -570,6 +571,8 @@ class ManagerAssistantRunner:
                 tcs = reply.get("tool_calls") or []
                 if not tcs:
                     llm_text = str(reply.get("text") or "").strip()
+                    raw_fr = reply.get("finish_reason")
+                    finish_reason = str(raw_fr) if raw_fr is not None else None
                     break
                 asst_msg: dict[str, Any] = {"role": "assistant", "content": reply.get("text") or "", "tool_calls": tcs}
                 if reply.get("raw_parts"):
@@ -595,6 +598,8 @@ class ManagerAssistantRunner:
                     declarations=[],
                 )
                 llm_text = str(final_reply.get("text") or "").strip()
+                raw_fr = final_reply.get("finish_reason")
+                finish_reason = str(raw_fr) if raw_fr is not None else None
         except Exception as exc:
             err_detail = format_llm_error(exc)
             logger.warning("Manager assistant LLM call failed (%s); falling back to template.", err_detail)
@@ -608,6 +613,17 @@ class ManagerAssistantRunner:
                     _run_tool(t_name, t_args)
             final_answer = render_plain_template(executed_tools)
             verifier_passed = False
+
+        if not fallback_used and (finish_reason or "").strip().upper() in {"MAX_TOKENS", "LENGTH"}:
+            fr_label = (finish_reason or "").strip().upper()
+            logger.warning("Manager assistant LLM answer truncated (%s); falling back to template.", fr_label)
+            fallback_used = True
+            verifier_passed = False
+            fallback_reason = f"AI answer was cut off ({fr_label}); showing a verified summary."
+            if not executed_tools:
+                for t_name, t_args in _offline_route_tools(q, outlet_id):
+                    _run_tool(t_name, t_args)
+            final_answer = render_plain_template(executed_tools)
 
         if not fallback_used:
             if not executed_tools:

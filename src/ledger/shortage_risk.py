@@ -45,7 +45,8 @@ def compute_shortage_risk_and_actions(
     approvals_db_path=None,
 ) -> dict[str, Any]:
     """Compute live shortage risk & Today's Actions from the shared FEFO ledger."""
-    today_d = today if today is not None else date.today()
+    from src.orders import sales_progress
+    today_d = today if today is not None else sales_progress.today_local_date()
     if not ledger.has_stock_data(outlet_id):
         return {
             "ledger_initialized": False,

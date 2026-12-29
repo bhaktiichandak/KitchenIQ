@@ -284,7 +284,8 @@ class TransferStore:
         to = str(to_outlet_id).strip().upper()
         iid = str(ingredient_id).strip().upper()
         qty = round(float(requested_qty), 4)
-        today_d = today if today is not None else date.today()
+        from src.orders import sales_progress
+        today_d = today if today is not None else sales_progress.today_local_date()
 
         if frm == to:
             raise TransferValidationError("Donor and receiver outlets must be different.")
@@ -529,7 +530,8 @@ class TransferStore:
 
     def dispatch(self, *, transfer_id: str, actor: str, actor_role: str, today: date | None = None, note: str = "") -> dict[str, Any]:
         """Move status ``approved -> in_transit``: deducts exact donor batches atomically."""
-        today_s = (today if today is not None else date.today()).isoformat()
+        from src.orders import sales_progress
+        today_s = (today if today is not None else sales_progress.today_local_date()).isoformat()
         ts = _now_utc()
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE;")
@@ -611,7 +613,8 @@ class TransferStore:
         note: str = "",
     ) -> dict[str, Any]:
         """Confirm receipt per batch (partial allowed; expired-on-arrival never enters usable stock)."""
-        rec_d = receipt_date if receipt_date is not None else date.today()
+        from src.orders import sales_progress
+        rec_d = receipt_date if receipt_date is not None else sales_progress.today_local_date()
         rec_s = rec_d.isoformat()
         ts = _now_utc()
         receipt_map = {int(x["source_batch_id"]): round(float(x["received_qty"]), 4) for x in receipts}

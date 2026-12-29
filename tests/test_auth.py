@@ -121,11 +121,11 @@ def test_cli_has_owner_and_list_users(tmp_path: Path, capsys) -> None:
     assert "$argon2id$" not in out
 
 
-def test_full_role_and_outlet_permission_matrix(tmp_path: Path) -> None:
+def test_full_role_and_outlet_permission_matrix(tmp_path: Path, frozen_today: date) -> None:
     app = _setup_app(tmp_path)
     store: AuthStore = app.state.auth_store
-    today_s = date.today().isoformat()
-    exp_s = (date.today() + timedelta(days=5)).isoformat()
+    today_s = frozen_today.isoformat()
+    exp_s = (frozen_today + timedelta(days=5)).isoformat()
 
     # Clients
     anon = TestClient(app)
@@ -275,15 +275,15 @@ def test_full_role_and_outlet_permission_matrix(tmp_path: Path) -> None:
     assert "SPOOF_MGR" not in actors
 
 
-def test_ledger_event_rbac_delivery_correction_and_opening(tmp_path: Path) -> None:
+def test_ledger_event_rbac_delivery_correction_and_opening(tmp_path: Path, frozen_today: date) -> None:
     """Phase 6.2 Fix 1: only manager (own outlet) and owner may record opening/delivery/correction."""
     approvals_db = tmp_path / "approvals.sqlite"
     ledger_db = tmp_path / "ledger.sqlite"
     auth_db = tmp_path / "auth.sqlite"
     app = create_app(sqlite_path=approvals_db, ledger_db_path=ledger_db, auth_db_path=auth_db)
     store = app.state.auth_store
-    today_s = date.today().isoformat()
-    exp_s = (date.today() + timedelta(days=5)).isoformat()
+    today_s = frozen_today.isoformat()
+    exp_s = (frozen_today + timedelta(days=5)).isoformat()
 
     app.state.ledger.add_opening_or_delivery(
         event_type="opening_count",

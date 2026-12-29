@@ -23,9 +23,9 @@ from src.ledger.stock_ledger import StockLedger
 from tests.auth_helpers import create_user_and_login
 
 
-def test_batch_totals_equal_ingredient_totals_and_statuses(tmp_path: Path) -> None:
+def test_batch_totals_equal_ingredient_totals_and_statuses(tmp_path: Path, frozen_today: date) -> None:
     ledger = StockLedger(tmp_path / "ledger.sqlite")
-    today = date.today()
+    today = frozen_today
     seed_demo_opening_count(ledger, outlet_id="OUT01", today=today)
 
     balances = ledger.get_estimated_balances("OUT01", as_of_date=today.isoformat())
@@ -96,7 +96,7 @@ def test_fefo_depletion_order_and_expired_exclusion(tmp_path: Path) -> None:
     assert bal["expired_qty_excluded"] == 5.0
 
 
-def test_batch_api_add_edit_waste_rbac_and_errors(tmp_path: Path) -> None:
+def test_batch_api_add_edit_waste_rbac_and_errors(tmp_path: Path, frozen_today: date) -> None:
     app = create_app(
         sqlite_path=tmp_path / "approvals.sqlite",
         ledger_db_path=tmp_path / "ledger.sqlite",
@@ -110,7 +110,7 @@ def test_batch_api_add_edit_waste_rbac_and_errors(tmp_path: Path) -> None:
     create_user_and_login(mgr_o1, store, username="mgr1", role="manager", outlets=["OUT01"])
     create_user_and_login(staff_o1, store, username="stf1", role="staff", outlets=["OUT01"])
 
-    today = date.today()
+    today = frozen_today
     exp_ok = (today + timedelta(days=5)).isoformat()
     exp_old = (today - timedelta(days=2)).isoformat()
 
@@ -170,8 +170,8 @@ def test_batch_api_add_edit_waste_rbac_and_errors(tmp_path: Path) -> None:
     assert r_disc_exp.status_code == 200
 
 
-def test_stock_csv_upload_validation_rules(tmp_path: Path) -> None:
-    today = date.today()
+def test_stock_csv_upload_validation_rules(tmp_path: Path, frozen_today: date) -> None:
+    today = frozen_today
     d1 = (today + timedelta(days=1)).isoformat()
     d2 = (today + timedelta(days=5)).isoformat()
 

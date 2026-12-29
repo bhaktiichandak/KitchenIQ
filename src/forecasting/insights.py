@@ -25,7 +25,8 @@ def build_waste_and_margin_insights(
     forecast_df: pd.DataFrame,
     today: date | None = None,
 ) -> dict[str, Any]:
-    today_d = today if today is not None else date.today()
+    from src.orders import sales_progress
+    today_d = today if today is not None else sales_progress.today_local_date()
     ing_df = read_csv_safe(config.SIMULATED_DATA_DIR / "ingredients.csv")
     cost_map = {str(r.ingredient_id): float(r.default_unit_cost) for r in ing_df.itertuples(index=False)}
     name_map = {str(r.ingredient_id): str(r.ingredient_name) for r in ing_df.itertuples(index=False)}

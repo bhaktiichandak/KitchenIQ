@@ -250,7 +250,8 @@ def run_po_email_agent(
 ) -> dict[str, Any]:
     """Execute the 4-step tool-using PO email drafting agent and verify numeric grounding."""
     trace: list[dict[str, Any]] = []
-    today_s = date.today().isoformat()
+    from src.orders import sales_progress
+    today_s = sales_progress.today_local_str()
 
     # Step 1: Shortage & inventory position tool
     shortage_ctx: dict[str, Any] = {

@@ -1403,11 +1403,12 @@ def create_app(
         if body.status == "served" and not int(updated.get("stock_depleted", 0)):
             oid = str(updated["outlet_id"])
             if ledger.has_stock_data(oid):
+                from src.orders import sales_progress as _sp_dep
                 dep_qty = ledger.deplete_for_customer_order(
                     outlet_id=oid,
                     order_number=str(updated["order_number"]),
                     items=updated["items"],
-                    as_of_date=_d.today().isoformat(),
+                    as_of_date=_sp_dep.today_local_str(),
                     actor=user.username,
                 )
                 order_store.mark_stock_depleted(order_id=order_id, total_depleted_qty=dep_qty)
@@ -1674,13 +1675,13 @@ def create_app(
         body: BatchCreateRequest,
         user: AuthUser = Depends(require_roles("owner", "manager")),
     ) -> dict[str, Any]:
-        from datetime import date as _d
+        from src.orders import sales_progress as _sp_ev
 
         _check_outlet(user, body.outlet_id)
         try:
             return ledger.add_opening_or_delivery(
                 event_type="delivery",
-                event_date=body.event_date or _d.today().isoformat(),
+                event_date=body.event_date or _sp_ev.today_local_str(),
                 outlet_id=body.outlet_id,
                 ingredient_id=body.ingredient_id,
                 qty=body.qty,
@@ -1722,7 +1723,7 @@ def create_app(
         body: BatchWasteRequest,
         user: AuthUser = Depends(require_roles("owner", "manager", "staff")),
     ) -> dict[str, Any]:
-        from datetime import date as _d
+        from src.orders import sales_progress as _sp_ev
 
         try:
             existing = ledger.get_batch(batch_id)
@@ -1731,7 +1732,7 @@ def create_app(
         _check_outlet(user, str(existing["outlet_id"]))
         try:
             return ledger.record_waste(
-                event_date=body.event_date or _d.today().isoformat(),
+                event_date=body.event_date or _sp_ev.today_local_str(),
                 outlet_id=str(existing["outlet_id"]),
                 ingredient_id=str(existing["ingredient_id"]),
                 qty=body.qty,

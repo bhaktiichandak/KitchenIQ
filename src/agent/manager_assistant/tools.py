@@ -550,8 +550,9 @@ class ManagerAssistantToolbox:
     def _get_expiry_offers(self, oid: str, mode: Literal["synthetic", "uploaded"]) -> dict[str, Any]:
         fc_df, fc_src = self._load_forecast_df(mode)
         if self.ledger.has_stock_data(oid):
+            from src.orders import sales_progress
             res = compute_expiry_offers_from_df(
-                outlet_id=oid, batches_df=self.ledger.get_batches_df(oid), today=date.today(), forecast_df=fc_df, sqlite_path=self.approvals_db_path
+                outlet_id=oid, batches_df=self.ledger.get_batches_df(oid), today=sales_progress.today_local_date(), forecast_df=fc_df, sqlite_path=self.approvals_db_path
             )
         else:
             res = compute_expiry_offers(outlet_id=oid, mode=mode, sqlite_path=self.approvals_db_path)

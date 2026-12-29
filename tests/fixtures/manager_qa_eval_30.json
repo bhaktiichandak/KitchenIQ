@@ -130,7 +130,8 @@
     "outlets": ["OUT01"],
     "expected_tools": ["get_expiry_offers"],
     "expect_refused": false,
-    "expect_substring": "Expiry Offers"
+    "expect_any_substrings": ["offer", "discount"],
+    "expect_tool_keys": ["offer_count", "expired_excluded_count"]
   },
   {
     "id": "Q14",

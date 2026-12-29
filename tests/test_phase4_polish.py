@@ -29,9 +29,9 @@ def _make_app_clients(tmp_path: Path):
     return app, anon, owner, mgr_o1, staff_o1
 
 
-def test_po_draft_quantity_edit_server_validation_and_rbac(tmp_path: Path) -> None:
+def test_po_draft_quantity_edit_server_validation_and_rbac(tmp_path: Path, frozen_today: date) -> None:
     _, anon, owner, mgr_o1, staff_o1 = _make_app_clients(tmp_path)
-    exp_s = (date.today() + timedelta(days=4)).isoformat()
+    exp_s = (frozen_today + timedelta(days=4)).isoformat()
 
     # Lookup real supplier constraints for OUT01 / ING017 (Paneer)
     si = read_csv_safe("data/simulated/supplier_items.csv")
@@ -94,10 +94,10 @@ def test_po_draft_quantity_edit_server_validation_and_rbac(tmp_path: Path) -> No
     assert any(a["action"] == "quantity_edited" and a["actor"] == "mgr1" for a in audit)
 
 
-def test_atomic_stock_csv_import_to_live_ledger(tmp_path: Path, monkeypatch) -> None:
+def test_atomic_stock_csv_import_to_live_ledger(tmp_path: Path, monkeypatch, frozen_today: date) -> None:
     monkeypatch.setattr("src.forecasting.uploads.UPLOADED_STOCK_CSV", tmp_path / "up_stock.csv")
     _, anon, owner, mgr_o1, staff_o1 = _make_app_clients(tmp_path)
-    today = date.today()
+    today = frozen_today
     d1 = (today + timedelta(days=2)).isoformat()
     d2 = (today + timedelta(days=8)).isoformat()
 

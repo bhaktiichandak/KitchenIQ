@@ -243,10 +243,10 @@ def test_server_computes_order_totals_and_rejects_tampered_prices(tmp_path: Path
     assert bill["grand_total_inr"] == round(exp_sub + exp_half + exp_half, 2)
 
 
-def test_missing_role_and_outlet_matrix_plus_audit_and_calendar_hardening(tmp_path: Path, monkeypatch) -> None:
+def test_missing_role_and_outlet_matrix_plus_audit_and_calendar_hardening(tmp_path: Path, monkeypatch, frozen_today: date) -> None:
     _, anon, owner, mgr_o1, mgr_o2, staff_o1 = _make_clients(tmp_path)
-    today_s = date.today().isoformat()
-    exp_s = (date.today() + timedelta(days=4)).isoformat()
+    today_s = frozen_today.isoformat()
+    exp_s = (frozen_today + timedelta(days=4)).isoformat()
 
     # Keep upload tests strictly isolated from local data/extended/uploaded/
     monkeypatch.setattr(

@@ -112,9 +112,9 @@ def test_worth_it_uses_real_shortage_and_avoids_double_counting() -> None:
     assert w_dup["worth_it_passed"] is False
 
 
-def test_rbac_role_and_outlet_not_hardcoded_out01_plus_town_override_count(tmp_path: Path) -> None:
+def test_rbac_role_and_outlet_not_hardcoded_out01_plus_town_override_count(tmp_path: Path, frozen_today: date) -> None:
     app = _setup_app(tmp_path)
-    today_d = date.today()
+    today_d = frozen_today
     # Donors OUT02 & OUT03 have plenty of ING017; OUT01 & OUT04 are short receivers
     _seed_donor_stock(app.state.ledger, "OUT02", "ING017", 400.0, today_d)
     _seed_donor_stock(app.state.ledger, "OUT03", "ING017", 400.0, today_d)
@@ -254,13 +254,13 @@ def test_nobody_can_donate_returns_conflict(tmp_path: Path) -> None:
         assert "No eligible donor" in str(exc)
 
 
-def test_get_transfers_never_writes_even_for_overdue_and_network_manager(tmp_path: Path, monkeypatch) -> None:
+def test_get_transfers_never_writes_even_for_overdue_and_network_manager(tmp_path: Path, monkeypatch, frozen_today: date) -> None:
     """Phase 3 follow-up #1: GET /api/transfers is 100% read-only (shows overdue; never escalates/writes)."""
     import sqlite3
 
     monkeypatch.setenv("KITCHENIQ_ESCALATION_TICK_SECONDS", "0")
     app = _setup_app(tmp_path)
-    today_d = date.today()
+    today_d = frozen_today
     _seed_donor_stock(app.state.ledger, "OUT02", "ING017", 400.0, today_d)
     _seed_donor_stock(app.state.ledger, "OUT03", "ING017", 400.0, today_d)
     _seed_donor_stock(app.state.ledger, "OUT01", "ING017", 1.0, today_d)
@@ -312,7 +312,7 @@ def test_get_transfers_never_writes_even_for_overdue_and_network_manager(tmp_pat
     assert after[3] == 1
 
 
-def test_reassigned_previous_donor_gets_409_and_cannot_double_dispatch(tmp_path: Path, monkeypatch) -> None:
+def test_reassigned_previous_donor_gets_409_and_cannot_double_dispatch(tmp_path: Path, monkeypatch, frozen_today: date) -> None:
     """Phase 3 follow-up #2: after escalation, previous donor gets 409 on approve/dispatch; only one donor can ship."""
     import sqlite3
 
@@ -321,7 +321,7 @@ def test_reassigned_previous_donor_gets_409_and_cannot_double_dispatch(tmp_path:
     app.state.auth_store.create_user(
         username="p3_mgr3", display_name="Mgr3", password="Mgr3Password123!", role="manager", outlets=["OUT03"]
     )
-    today_d = date.today()
+    today_d = frozen_today
     _seed_donor_stock(app.state.ledger, "OUT02", "ING017", 400.0, today_d)
     _seed_donor_stock(app.state.ledger, "OUT03", "ING017", 400.0, today_d)
     _seed_donor_stock(app.state.ledger, "OUT04", "ING017", 1.0, today_d)

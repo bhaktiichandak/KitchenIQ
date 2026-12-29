@@ -208,10 +208,10 @@ def test_customer_select_order_lifecycle_gst_billing_and_privacy(tmp_path: Path)
     assert mr.json()["unread_count"] == 0
 
 
-def test_customer_order_fefo_depletion_excludes_expired_and_blocks_unavailable(tmp_path: Path) -> None:
+def test_customer_order_fefo_depletion_excludes_expired_and_blocks_unavailable(tmp_path: Path, frozen_today: date) -> None:
     ledger_path = tmp_path / "ledger.sqlite"
     ledger = StockLedger(sqlite_path=ledger_path)
-    today = date.today()
+    today = frozen_today
     past = (today - timedelta(days=2)).isoformat()
     soon = (today + timedelta(days=1)).isoformat()
     later = (today + timedelta(days=6)).isoformat()

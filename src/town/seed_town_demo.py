@@ -142,7 +142,8 @@ def seed_town_demo_ledger(
     if replace_existing_demo and db_path.exists():
         _clear_demo_rows_only(db_path)
 
-    today_d = today if today is not None else date.today()
+    from src.orders import sales_progress
+    today_d = today if today is not None else sales_progress.today_local_date()
     open_d = today_d - timedelta(days=opening_days_ago)
     yesterday_d = today_d - timedelta(days=1)
     open_str = open_d.isoformat()

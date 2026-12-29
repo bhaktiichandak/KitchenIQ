@@ -236,7 +236,8 @@ def compute_expiry_offers(
     sqlite_path: Path | None = None,
 ) -> dict[str, Any]:
     """Compute FEFO-allocated Expiry Offers for one outlet from uploaded current stock."""
-    today_d = today if today is not None else date.today()
+    from src.orders import sales_progress
+    today_d = today if today is not None else sales_progress.today_local_date()
     s_path = Path(stock_path) if stock_path is not None else UPLOADED_STOCK_CSV
     db_path = Path(sqlite_path) if sqlite_path is not None else (config.SIMULATED_DATA_DIR / "approvals_v3.sqlite")
 

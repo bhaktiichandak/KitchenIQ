@@ -25,5 +25,5 @@ def _committed_forecast_start_date() -> date:
 def frozen_today(monkeypatch: pytest.MonkeyPatch) -> date:
     """Freeze app-level ``today_local_str`` to the loaded forecast start date (keeps real DB clocks intact)."""
     fixed = _committed_forecast_start_date()
-    monkeypatch.setattr("src.orders.sales_progress.today_local_str", lambda tz_name=None: fixed.isoformat())
+    monkeypatch.setattr("src.orders.sales_progress.today_local_str", lambda now_utc=None, tz_name=None: fixed.isoformat())
     return fixed

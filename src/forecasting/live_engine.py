@@ -214,7 +214,8 @@ def run_live_forecast(
     write_outputs: bool = True,
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
     """Generate recursive LightGBM forecast for ``today`` + next 7 days (8 days total)."""
-    today_d = today if today is not None else date.today()
+    from src.orders import sales_progress
+    today_d = today if today is not None else sales_progress.today_local_date()
     yesterday_d = today_d - timedelta(days=1)
     today_ts = pd.Timestamp(today_d)
 

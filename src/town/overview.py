@@ -150,7 +150,8 @@ def build_town_overview(
     today: date | None = None,
 ) -> dict[str, Any]:
     """Build read-only Town Dashboard payload across all 5 outlets."""
-    today_d = today if today is not None else date.today()
+    from src.orders import sales_progress
+    today_d = today if today is not None else sales_progress.today_local_date()
     today_str = today_d.isoformat()
     sale_date_local = today_local_str() if today is None else today_str
 

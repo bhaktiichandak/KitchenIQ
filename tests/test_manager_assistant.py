@@ -458,3 +458,67 @@ def test_http_retry_backoff_on_429_and_5xx_and_busy_fallback_message(tmp_path: P
     res = app.state.mgr_assistant.ask(message="What is today's forecast?", user=owner_user, outlet_id="OUT01", llm_caller=_raise_429)
     assert res["fallback_used"] is True
     assert "AI is busy, showing a verified summary" in (res["fallback_reason"] or "")
+
+
+def test_max_tokens_config_and_finish_reason_fallback(tmp_path: Path, monkeypatch) -> None:
+    import httpx
+
+    captured_body: dict = {}
+
+    def _fake_post(url, headers=None, json=None, timeout=None):
+        captured_body.update(json or {})
+        req = httpx.Request("POST", url)
+        return httpx.Response(
+            200,
+            json={
+                "candidates": [{
+                    "finishReason": "MAX_TOKENS",
+                    "content": {"parts": [{"text": "Today expects 100 plates and then got cut"}]},
+                }]
+            },
+            request=req,
+        )
+
+    monkeypatch.setattr(asst_provider.httpx, "post", _fake_post)
+    reply = asst_provider.call_llm_turn(
+        provider="gemini",
+        model="gemini-3.5-flash-lite",
+        system_prompt="sys",
+        messages=[{"role": "user", "content": "Forecast?"}],
+        declarations=[],
+        api_key="AIzaFAKEKEY000000000000000000000000000",
+    )
+    assert captured_body["generationConfig"]["maxOutputTokens"] == 1500
+    assert reply["finish_reason"] == "MAX_TOKENS"
+
+    # Runner treats MAX_TOKENS as incomplete and falls back to the grounded template
+    app, _, _, _, _ = _make_clients(tmp_path)
+    owner_user = AuthUser(user_id=1, username="own", display_name="Owner", role="owner", outlets=["OUT01"], is_active=True)
+
+    calls = {"n": 0}
+
+    def _truncated_caller(**kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return {
+                "text": "",
+                "tool_calls": [{"id": "c1", "name": "get_forecast_today_and_7d", "args": {"outlet_id": "OUT01"}}],
+                "finish_reason": "STOP",
+            }
+        return {
+            "text": "Today expects cut off",
+            "tool_calls": [],
+            "finish_reason": "MAX_TOKENS",
+        }
+
+    res = app.state.mgr_assistant.ask(
+        message="What is today's forecast?",
+        user=owner_user,
+        outlet_id="OUT01",
+        llm_caller=_truncated_caller,
+    )
+    assert res["fallback_used"] is True
+    assert res["verifier_passed"] is False
+    assert "MAX_TOKENS" in (res["fallback_reason"] or "")
+    assert "cut off" in (res["fallback_reason"] or "").lower()
+    assert "Forecast" in res["answer"]

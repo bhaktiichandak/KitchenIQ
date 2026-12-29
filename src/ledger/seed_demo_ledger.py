@@ -59,7 +59,8 @@ def seed_demo_opening_count(
     today: date | None = None,
     opening_days_ago: int = 3,
 ) -> dict[str, Any]:
-    today_d = today if today is not None else date.today()
+    from src.orders import sales_progress
+    today_d = today if today is not None else sales_progress.today_local_date()
     open_d = today_d - timedelta(days=opening_days_ago)
     yesterday_d = today_d - timedelta(days=1)
     open_str = open_d.isoformat()

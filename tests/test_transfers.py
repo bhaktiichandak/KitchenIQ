@@ -86,10 +86,10 @@ def test_legacy_ledger_migration_backs_up_and_preserves_every_row(tmp_path: Path
     ]
 
 
-def test_full_workflow_rbac_batch_expiry_and_town_integration(tmp_path: Path) -> None:
+def test_full_workflow_rbac_batch_expiry_and_town_integration(tmp_path: Path, frozen_today: date) -> None:
     app, anon, owner, net_mgr, mgr_o1, mgr_o2, staff_o1 = _make_clients(tmp_path)
     ledger: StockLedger = app.state.ledger
-    today = date.today()
+    today = frozen_today
     exp_s = (today + timedelta(days=7)).isoformat()
 
     # Donor OUT02 has 60 kg Paneer batch; receiver OUT01 has 0
@@ -177,9 +177,9 @@ def test_full_workflow_rbac_batch_expiry_and_town_integration(tmp_path: Path) ->
     assert mgr_o1.post(f"/api/transfers/{tid}/receive", json={"receipts": [{"source_batch_id": sbid, "received_qty": 13.0}]}).status_code == 409
 
 
-def test_edge_cases_stock_changed_after_approval_cold_chain_and_expired_on_arrival(tmp_path: Path) -> None:
+def test_edge_cases_stock_changed_after_approval_cold_chain_and_expired_on_arrival(tmp_path: Path, frozen_today: date) -> None:
     ledger = StockLedger(tmp_path / "edge.sqlite")
-    today = date.today()
+    today = frozen_today
     exp_ok = (today + timedelta(days=5)).isoformat()
 
     # 1. Cold-chain blocked route fixture rejects chilled/frozen items
@@ -270,10 +270,10 @@ def test_benefit_simulation_reports_all_three_layouts_deterministically() -> Non
     assert balanced["transport_cost_inr"] == 0.0
 
 
-def test_branch_outlet_scoping_and_main_outlet_full_view(tmp_path: Path) -> None:
+def test_branch_outlet_scoping_and_main_outlet_full_view(tmp_path: Path, frozen_today: date) -> None:
     app, anon, owner, net_mgr, mgr_o1, mgr_o2, staff_o1 = _make_clients(tmp_path)
     ledger: StockLedger = app.state.ledger
-    today = date.today()
+    today = frozen_today
     exp_s = (today + timedelta(days=7)).isoformat()
 
     # Seed transfer OUT02 -> OUT03 (does NOT involve OUT01 or OUT04)

@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -63,6 +63,13 @@ def today_local_str(now_utc: datetime | None = None, tz_name: str | None = None)
     if now.tzinfo is None:
         now = now.replace(tzinfo=timezone.utc)
     return now.astimezone(get_business_tz(tz_name)).date().isoformat()
+
+
+def today_local_date(now_utc: datetime | None = None, tz_name: str | None = None) -> date:
+    """Return business-timezone today as a ``date`` (always delegates to ``today_local_str``)."""
+    if now_utc is None and tz_name is None:
+        return date.fromisoformat(today_local_str())
+    return date.fromisoformat(today_local_str(now_utc=now_utc, tz_name=tz_name))
 
 
 def get_assumed_hourly_curve() -> dict[int, float]:

@@ -335,7 +335,8 @@ class StockLedger:
     ) -> dict[str, Any]:
         """Atomically import validated multi-batch stock CSV rows into ledger_batches (all-or-nothing)."""
         units = _ing_unit_map()
-        ev_d = event_date or date.today().isoformat()
+        from src.orders import sales_progress
+        ev_d = event_date or sales_progress.today_local_str()
         ts = _now_utc()
         has_batch_col = "batch_id" in df.columns
         imported = 0
@@ -424,7 +425,8 @@ class StockLedger:
         """Update remaining quantity on one specific batch and log the adjustment."""
         if new_qty < 0.0:
             raise ValueError("new_qty cannot be negative.")
-        ev_d = event_date or date.today().isoformat()
+        from src.orders import sales_progress
+        ev_d = event_date or sales_progress.today_local_str()
         ts = _now_utc()
         with sqlite3.connect(self.sqlite_path) as conn:
             conn.row_factory = sqlite3.Row
@@ -868,7 +870,8 @@ class StockLedger:
         as_of_date: str | None = None,
     ) -> dict[str, list[dict[str, Any]]]:
         """Return active batches grouped by ingredient_id with days_left and status (ok/use_first/expired)."""
-        as_of_d = date.fromisoformat((as_of_date or date.today().isoformat())[:10])
+        from src.orders import sales_progress
+        as_of_d = date.fromisoformat((as_of_date or sales_progress.today_local_str())[:10])
         df = self.get_batches_df(outlet_id)
         grouped: dict[str, list[dict[str, Any]]] = {}
         for row in df.itertuples(index=False):
@@ -903,7 +906,8 @@ class StockLedger:
 
     def get_estimated_balances(self, outlet_id: str, *, as_of_date: str | None = None) -> list[dict[str, Any]]:
         """Return estimated stock per ingredient with expired qty separated, on-order qty, batch list & last count."""
-        as_of = as_of_date or date.today().isoformat()
+        from src.orders import sales_progress
+        as_of = as_of_date or sales_progress.today_local_str()
         ing = read_csv_safe(config.SIMULATED_DATA_DIR / "ingredients.csv").sort_values("ingredient_id")
         on_order = self.get_open_on_order_map(outlet_id)
         batches_by_ing = self.get_batches_for_outlet(outlet_id, as_of_date=as_of)
@@ -980,7 +984,8 @@ class StockLedger:
         as_of_date: str | None = None,
     ) -> dict[str, Any]:
         """Exact ledger reconciliation for one ingredient: opening + delivery - sales×recipe - waste (+ count adj) = current."""
-        as_of = as_of_date or date.today().isoformat()
+        from src.orders import sales_progress
+        as_of = as_of_date or sales_progress.today_local_str()
         ing = read_csv_safe(config.SIMULATED_DATA_DIR / "ingredients.csv").set_index("ingredient_id")
         if ingredient_id not in ing.index:
             raise ValueError(f"Unknown ingredient_id: {ingredient_id}")
