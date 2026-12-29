@@ -7,7 +7,7 @@ Older historical backtest replay (`2025-12-01`–`2025-12-28`), policy evaluatio
 > **Key Disclaimers**
 > - **Synthetic data only:** All historical sales (`2024-01-01`–`2025-12-31`), 2026 continuation sales (`2026-01-01`–`2026-12-20`), recipes, costs, demo stock counts, and supplier profiles are synthetic.
 > - **Not real-world validated:** Accuracy metrics, uplift assumptions, and Rupee figures are proof-of-concept simulations — never real-world savings or guaranteed demand.
-> - **Human-in-the-loop & dry-run only:** Nothing is ordered, emailed, or published automatically. Actions require signing in (`owner` / `manager` / `staff`) with Argon2id-hashed passwords and HttpOnly session cookies, and every write is attributed to the logged-in user. Supplier replies are **not** read automatically.
+> - **Human-in-the-loop & dry-run only:** Nothing is ordered, emailed, or published automatically. Actions use **demo accounts with local login** (`owner` / `manager` / `staff` / read-only `network_manager`, Argon2id-hashed passwords, HttpOnly session cookies, 5 failed attempts / 15-min lockout; no default passwords ship with the repo), and every write is attributed to the logged-in user. Supplier replies are **not** read automatically.
 > - **Default offline assistant (`mock_offline`), optional live LLM via `.env`:** When no API key is configured, the Manager Assistant runs 100% offline with a deterministic tool router (`mock_offline`). Optional live tool-calling uses `.env` only (`KITCHENIQ_LLM_PROVIDER=gemini|openai`, `KITCHENIQ_LLM_API_KEY`, `KITCHENIQ_LLM_MODEL` defaulting to verified `gemini-3.5-flash-lite` or `gpt-5.4-mini` — `gemini-2.0-flash` was shut down June 2026).
 
 ---
@@ -16,14 +16,14 @@ Older historical backtest replay (`2025-12-01`–`2025-12-28`), policy evaluatio
 
 ### 1.1 Cafe Home (Today) — Forecast, Prep, Actions & Expiry Offers
 - **Today's & 7-day forecast (`src/forecasting/live_engine.py`):** Recursive LightGBM forecast for `today` + next `7` days per outlet and dish (`P10–P90` range + regular-price revenue estimate), powered by **no-key live Open-Meteo Nagpur weather** (`21.1466, 79.0882`) with a clearly labelled historical monthly fallback if blocked.
-- **No silent stale filling:** Uses the system clock (`date.today()`). If sales history does not reach yesterday, it refuses to fabricate missing days and displays **`"data stale, upload sales till <yesterday>"`**.
+- **Dynamic stale-data warning:** Compares `max_sales_date` against the system clock (`today - 1 day`) on every request. When sales history does not reach yesterday, **`Today`**, **`Orders`**, and **`Town Dashboard`** show an amber banner (*`"Stale data: Forecast uses data through <date>; today is <today>. Upload sales or refresh the data."`*), `Today` labels its date heading as `Forecast date: ... (stale — today is ...)`, and every `Town Dashboard` KPI shows its own `Date:`. See [35_stale_data_banner_desktop.png](docs/screenshots/35_stale_data_banner_desktop.png).
 - **Today's prep list:** Dish forecast units and standardized `recipes.csv` ingredient quantities (`P50` likely, `P90` high).
 - **Today's Actions — Shortage Risk (`src/ledger/shortage_risk.py`):** Reuses the **exact frozen `baseline_sS` rule** (`policy_parameters.csv` + `src/inventory/warmup_config.py` + primary supplier in `supplier_items.csv`). Subtracts open `draft + approved + sent` orders so the same shortage is not ordered twice. Clicking **`Draft Email`** creates a `draft` PO immediately and updates `On Order`.
 - **Expiry Offers (`src/forecasting/expiry_offers.py`):** Reads directly from the **same FEFO stock ledger** when populated (or from an uploaded stock CSV). Scans `0..3` days left (**strictly excludes expired stock**), allocates demand FEFO, uses a **fixed `15%` discount** matching an assumed **`+30%` uplift**, requires partner ingredients to cover normal + extra plates, computes `net_benefit = extra × (disc_price − other_ing_cost) − normal × disc_amt − ₹250` (no sunk-cost double-count), and displays **break-even uplift %** (~`21%`) plus **`"Reduce next order or check transfer"`** whenever clearance `< 50%`.
 - **CSV Uploads (`src/forecasting/uploads.py`):** Upload `Sales CSV` (auto-depletes the stock ledger **idempotently**, once per `(sale_date, outlet_id)`, and keeps uploaded history separate in `data/extended/uploaded/`), `Current Stock CSV`, and `Optional Events/Promos CSV`.
 
 ### 1.2 Stock Ledger & Supplier Email Drafts (`src/ledger/`)
-- **FEFO batch ledger (`stock_ledger.py`):** Tracks `opening_count`, `delivery`, `sales_depletion` (automatic, strictly once per date/outlet), `waste` (FEFO or single-batch discard), and `physical_count_correction` (including single-batch quantity edits with exact variance) inside gitignored `data/simulated/ledger_v1.sqlite`. Optional `batch_id` (`batch_code`) supported per batch; **expired batches (`days_left < 0`) never count as usable stock**.
+- **FEFO batch ledger (`stock_ledger.py`):** Tracks `opening_count`, `delivery`, `sales_depletion` (automatic, strictly once per date/outlet), `waste` (FEFO or single-batch discard), and `physical_count_correction` (including single-batch quantity edits with exact variance) inside gitignored `data/simulated/ledger_v1.sqlite`. **Staff permissions:** `staff` may record `waste` and mark **manager-approved** PO deliveries received (`POST /api/emails/{draft_id}/receive` on their own outlet), but `POST /api/ledger/event` rejects `staff` (`HTTP 403`) on `opening_count`, `delivery`, and `physical_count_correction` (only `manager` on own outlet and `owner` allowed; `network_manager` read-only `403`; anonymous `401`). Optional `batch_id` (`batch_code`) supported per batch; **expired batches (`days_left < 0`) never count as usable stock**.
 - **Stock screen & multi-batch CSVs:** One row per ingredient with total usable quantity, batch count, soonest expiry, and status (`OK` / `Use first` / `Expired`). Clicking a row expands its batches (`Batch ID`, `Qty`, `Expiry`, `Days left`, `OK`/`Use first`/`Expired`) with **`Edit qty`** (`manager`/`owner`) and **`Discard`** (`staff`/`manager`/`owner`). Stock CSV uploads accept multiple rows per ingredient/outlet with optional `batch_id`, rejecting duplicate `batch_id`s, exact duplicate rows, negative quantities, invalid dates, and unknown IDs. Three multi-batch demo CSVs live in `data/examples/`: `sample_current_stock_demo.csv`, `sample_surplus_stock_demo.csv`, and `sample_multibatch_stock_demo.csv`. Offer and `use_first` cards display exact `batch_label`, `batch_qty`, and expiry date.
 - **Worked Reconciliation:** Exact identity breakdown per ingredient (`Opening + Deliveries − Sales × recipe − Waste ± Count adj = Current estimated stock`, showing each auto-depleted sales day and `identity diff: 0.0000`).
 - **Supplier PO Email Drafts (`supplier_emails.py`):** Full lifecycle **`draft → approved → sent (dry-run preview until SMTP configured) → received`** (or `rejected`).
@@ -230,17 +230,17 @@ No admin rights or global installs are required. Run commands inside `<project-r
 ### 2.1 Install Dependencies & Run Tests
 
 ```powershell
-# Fresh Python virtual environment with pinned dependencies
+# Fresh Python virtual environment with pinned dependencies (includes matplotlib==3.11.2 for lifecycle/tests)
 python -m venv venv
 .\venv\Scripts\python.exe -m pip install -r requirements-stage6.txt
 
-# Automated test suite (116 tests: parity, anti-leakage, causality, ledger, batches, emails, agentic PO email & grounding guard, PO qty edit, CSV import, insights, TreeSHAP Q&A, supplier RAG, Menu, QR deep links, printable table QRs, real_daily_sales exact-once & midnight TZ, sales progress, customer ordering/notifications/GST billing/privacy, security hardening/CSRF/rate limits/RBAC, single-counted shortage demand, auth, API)
+# Automated test suite (177 tests: parity, anti-leakage, causality, ledger, batches, RBAC, stale-data banner, default-password LAN guard, emails, agentic PO email & grounding guard, PO qty edit, CSV import, insights, TreeSHAP Q&A, supplier RAG, Menu, QR deep links, printable table QRs, real_daily_sales exact-once & midnight TZ, sales progress, customer ordering/notifications/GST billing/privacy, security hardening/CSRF/rate limits, intraday 1 & 1b, Phase 2 uncertainty, transfers, ML lifecycle, auth, API)
 .\venv\Scripts\python.exe -m pytest -q tests/
 ```
 
-### 2.2 Refresh Data to Yesterday & Rebuild Today + 7-Day Forecast
+### 2.2 Before a Demo — Refresh Data to Yesterday & Rebuild Today + 7-Day Forecast
 
-Because the original `generate_dataset.py` is absent from the repository, `extend_2026.py` builds a **new, clearly labelled synthetic continuation** (`2026-01-01` → `yesterday`) without touching `data/raw/restaurant_sales.csv`.
+Because the original `generate_dataset.py` is absent from the repository, run `extend_2026.py` + `live_engine.py` **before a demo** so `Today`, `Orders`, and `Town Dashboard` do not show a stale-data banner. This builds a **new, clearly labelled synthetic continuation** (`2026-01-01` → `yesterday`) without touching `data/raw/restaurant_sales.csv`.
 
 ```powershell
 # Extend synthetic 2026 sales up to yesterday (data/extended/synthetic/)
@@ -299,6 +299,7 @@ Default startup (`.\start-kitchen-iq.ps1`) binds strictly to **`127.0.0.1` (loca
 > `.\start-kitchen-iq.ps1 -Lan` exposes the **ENTIRE Vite app — INCLUDING the staff login page — to everyone on that Wi-Fi network**, not only the customer menu.
 > - **Recommended for demos:** use a **phone hotspot** or trusted private home network.
 > - **NEVER use LAN mode on public Wi-Fi** (cafes, airports, shared office guest networks).
+> - **Default/weak password guard:** `start-kitchen-iq.ps1 -Lan` runs `python -m src.auth.cli check-default-passwords` and **refuses to start** while any active account uses a common/default demo password unless you explicitly pass **`-ConfirmWeakLanPasswords`**.
 > - **Firewall:** if Windows Firewall prompts, allow TCP port **`5173`** on your **Private** profile only.
 
 ```powershell
