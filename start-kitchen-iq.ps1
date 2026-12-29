@@ -2,7 +2,8 @@
     [switch]$NoBrowser,
     [switch]$Lan,
     [string]$LanIp = "",
-    [string]$OutletId = "OUT01"
+    [string]$OutletId = "OUT01",
+    [switch]$ConfirmWeakLanPasswords
 )
 
 $ErrorActionPreference = "Stop"
@@ -38,6 +39,7 @@ if ($Lan) {
     Write-Host "  Use a phone hotspot or trusted private network for demos." -ForegroundColor Yellow
     Write-Host "  NEVER use LAN mode on public Wi-Fi." -ForegroundColor Red
     Write-Host "  Firewall: Allow TCP port 5173 on your Private/Wi-Fi profile only if prompted." -ForegroundColor Yellow
+    Write-Host "  LAN mode refuses to start while default/common demo passwords are in use unless -ConfirmWeakLanPasswords is passed." -ForegroundColor Yellow
     Write-Host ""
 }
 
@@ -81,6 +83,20 @@ if ($LASTEXITCODE -ne 0) {
     }
 }
 Write-Host "  [OK] Owner account configured" -ForegroundColor Green
+
+# 2b. In LAN mode, refuse to start while default/common demo passwords are still in use
+if ($Lan) {
+    & $PythonExe -m src.auth.cli check-default-passwords
+    if ($LASTEXITCODE -ne 0) {
+        if (-not $ConfirmWeakLanPasswords) {
+            Write-Host "  ERROR: Refusing LAN mode while default/common demo password(s) are in use." -ForegroundColor Red
+            Write-Host "  Reset them with: .\$PythonExe -m src.auth.cli reset-password --username <name>" -ForegroundColor Yellow
+            Write-Host "  Or re-run with -ConfirmWeakLanPasswords to confirm explicitly." -ForegroundColor Yellow
+            exit 1
+        }
+        Write-Host "  WARNING: Proceeding in LAN mode with -ConfirmWeakLanPasswords override." -ForegroundColor Yellow
+    }
+}
 
 # 3. Check Node.js & npm
 $NodeCmd = Get-Command node -ErrorAction SilentlyContinue

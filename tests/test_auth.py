@@ -345,3 +345,24 @@ def test_ledger_event_rbac_delivery_correction_and_opening(tmp_path: Path) -> No
     ).status_code == 200
     assert _bal() == 25.0
 
+
+def test_cli_check_default_passwords_never_prints_secret(tmp_path: Path, capsys) -> None:
+    """Phase 6.2 Fix 6: LAN guard detects default/common demo passwords without leaking them."""
+    from src.auth import cli as auth_cli
+
+    db = tmp_path / "auth_pw_check.sqlite"
+    store = AuthStore(db)
+    store.create_user(username="weak_u", display_name="Weak", password="Password123!", role="owner")
+    rc_weak = auth_cli.main(["--db", str(db), "check-default-passwords"])
+    out_weak = capsys.readouterr().out
+    assert rc_weak == 2
+    assert "weak_u" in out_weak
+    assert "Password123!" not in out_weak
+
+    store.reset_password(username="weak_u", new_password="UniqueStrongPass!#9876")
+    rc_ok = auth_cli.main(["--db", str(db), "check-default-passwords"])
+    out_ok = capsys.readouterr().out
+    assert rc_ok == 0
+    assert "UniqueStrongPass" not in out_ok
+
+

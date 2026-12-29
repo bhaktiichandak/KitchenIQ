@@ -16,7 +16,18 @@ import getpass
 import sys
 from pathlib import Path
 
+from argon2 import PasswordHasher
+from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
+
 from src.auth.store import ALLOWED_ROLES, DEFAULT_AUTH_DB, MIN_PASSWORD_LENGTH, AuthStore
+
+# Common demo/default passwords checked ONLY locally against stored Argon2id hashes (never printed).
+COMMON_DEMO_PASSWORDS: tuple[str, ...] = (
+    "password", "password1", "password123", "Password123!",
+    "demo1234", "demo12345", "Demo1234!", "DemoPassword123!",
+    "admin123", "admin1234", "Admin1234!", "owner1234", "Owner1234!",
+    "kitcheniq", "kitcheniq123", "KitchenIQ123!", "12345678", "123456789", "qwerty123",
+)
 
 
 def _prompt_password() -> str:
@@ -39,6 +50,10 @@ def main(argv: list[str] | None = None) -> int:
 
     sub.add_parser("has-owner", help="Exit 0 if an active owner account exists, else 1")
     sub.add_parser("list-users", help="List all accounts (without password hashes)")
+    sub.add_parser(
+        "check-default-passwords",
+        help="Exit 0 if no active account uses a common/default demo password; exit 2 otherwise (never prints secrets)",
+    )
 
     p_owner = sub.add_parser("create-owner", help="Create the owner account interactively")
     p_owner.add_argument("--username", help="Owner username (prompted if omitted)")
@@ -62,6 +77,26 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "has-owner":
         return 0 if store.has_owner() else 1
+
+    if args.cmd == "check-default-passwords":
+        hasher = PasswordHasher()
+        flagged: list[str] = []
+        with store._connect() as conn:
+            rows = conn.execute("SELECT username, password_hash FROM users WHERE is_active = 1").fetchall()
+        for r in rows:
+            pw_hash = str(r["password_hash"])
+            for cand in COMMON_DEMO_PASSWORDS:
+                try:
+                    if hasher.verify(pw_hash, cand):
+                        flagged.append(str(r["username"]))
+                        break
+                except (VerifyMismatchError, InvalidHashError, VerificationError):
+                    continue
+        if flagged:
+            print(f"WEAK_OR_DEFAULT_PASSWORD_DETECTED: {', '.join(flagged)}")
+            return 2
+        print("OK: No active account uses a known default/common demo password.")
+        return 0
 
     if args.cmd == "list-users":
         users = store.list_users()
