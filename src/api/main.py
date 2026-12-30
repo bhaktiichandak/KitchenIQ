@@ -308,6 +308,8 @@ class CustomerOrderBillRequest(BaseModel):
 
 class MarkNotificationsReadRequest(BaseModel):
     model_config = {"extra": "forbid"}
+    outlet_id: str = Field(..., min_length=1, max_length=20)
+    notif_id: int | None = None
 
 
 class IntradayLogOutlierRequest(BaseModel):
@@ -315,8 +317,6 @@ class IntradayLogOutlierRequest(BaseModel):
     outlet_id: str = Field(..., min_length=1, max_length=20)
     mode: Literal["synthetic", "uploaded"] = "synthetic"
     source: Literal["real", "demo"] = "real"
-    outlet_id: str = Field(..., min_length=1, max_length=20)
-    notif_id: int | None = None
 
 
 class TownDemoSeedRequest(BaseModel):
