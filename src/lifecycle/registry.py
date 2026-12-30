@@ -106,6 +106,15 @@ def save_model_version(
     return vdir
 
 
+def _load_lgb_booster(path: Path) -> lgb.Booster:
+    """Load a LightGBM text model safely even if Windows git autocrlf introduced CRLF."""
+    raw = path.read_bytes()
+    if b"\r\n" in raw or b"\r" in raw:
+        model_str = raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+        return lgb.Booster(model_str=model_str)
+    return lgb.Booster(model_file=str(path))
+
+
 def load_model_version(version_id: str, *, registry_dir: Path = lc.REGISTRY_DIR) -> tuple[dict[str, Any], float, dict[str, Any]]:
     vdir = Path(registry_dir) / version_id
     if not vdir.exists():
@@ -124,9 +133,9 @@ def load_model_version(version_id: str, *, registry_dir: Path = lc.REGISTRY_DIR)
         else:
             boosters["point"] = boosters["p50"]
     else:
-        boosters = {label: lgb.Booster(model_file=str(vdir / f"lightgbm_{label}.txt")) for label in ("p10", "p50", "p90")}
+        boosters = {label: _load_lgb_booster(vdir / f"lightgbm_{label}.txt") for label in ("p10", "p50", "p90")}
         pt_path = vdir / "lightgbm_point.txt"
-        boosters["point"] = lgb.Booster(model_file=str(pt_path)) if pt_path.exists() else boosters["p50"]
+        boosters["point"] = _load_lgb_booster(pt_path) if pt_path.exists() else boosters["p50"]
     return boosters, float(cal["padding_units"]), manifest
 
 

@@ -235,7 +235,7 @@ No admin rights or global installs are required. Run commands inside `<project-r
 python -m venv venv
 .\venv\Scripts\python.exe -m pip install -r requirements-stage6.txt
 
-# Automated test suite (195 tests: parity, anti-leakage, causality, ledger, batches, RBAC, stale-data banner, default-password LAN guard, emails, agentic PO email & grounding guard, PO qty edit, CSV import, insights, TreeSHAP Q&A, supplier RAG, Menu, QR deep links, printable table QRs, real_daily_sales exact-once & midnight TZ, today_local_date midnight & differing-machine-TZ, repo hygiene for DBs/.env/keys/registry, verifier sign enforcement, sales progress, customer ordering/notifications/GST billing/privacy, security hardening/CSRF/rate limits, intraday 1 & 1b, Phase 2 uncertainty, transfers & emergency transfers, Phase 4 monthly retraining & challengers, Phase 5 promotions & posters, ML lifecycle, auth, API)
+# Automated test suite (196 tests: parity, anti-leakage, causality, ledger, batches, RBAC, stale-data banner, default-password LAN guard, emails, agentic PO email & grounding guard, PO qty edit, CSV import, insights, TreeSHAP Q&A, supplier RAG, Menu, QR deep links, printable table QRs, real_daily_sales exact-once & midnight TZ, today_local_date midnight & differing-machine-TZ, repo hygiene for DBs/.env/keys/registry, verifier sign enforcement, sales progress, customer ordering/notifications/GST billing/privacy, security hardening/CSRF/rate limits, intraday 1 & 1b, Phase 2 uncertainty, transfers & emergency transfers, Phase 4 monthly retraining & challengers + CRLF-safe model loader, Phase 5 promotions & posters, ML lifecycle, auth, API)
 .\venv\Scripts\python.exe -m pytest -q tests/
 ```
 
@@ -534,7 +534,7 @@ Accessible via **Today → Intraday Replan** (lazy-loaded so the default `Today`
   | `xgboost_full` *(`xgboost==3.5.0`, optional import)* | `21.51%` | `7.739` | `-1.311` | `87.97%` | `29.45` | Lost WAPE & outside `75–85%` band |
   - *Note:* The large demo gain reflects domain shift between raw `2024–2025` (`v0`) and the `2026` `synthetic_continuation_v1` generator — **NOT real-world drift evidence**.
 - **Proposal-only by default (`AUTO_PROMOTE_ENABLED = False`):** Monthly runs only **train, score, log, and propose**. Promotion requires an explicit **owner click** (`POST /api/lifecycle/promote` with `confirm=true`) or setting `KITCHENIQ_AUTO_PROMOTE=1`. `GET /api/lifecycle/status` is strictly read-only.
-- **Backup-first hygiene & 1-command rollback:** Generated `models/registry/monthly_*/`, `monthly_retrain_log.json`, and `*.bak.*` backups are gitignored and checked by `tests/test_repo_hygiene.py`. Every pointer or log write creates a timestamped `.bak.<ts>` copy first.
+- **Backup-first hygiene & 1-command rollback:** Generated `models/registry/monthly_*/`, `monthly_retrain_log.json`, and `*.bak.*` backups are gitignored and checked by `tests/test_repo_hygiene.py`. Every pointer or log write creates a timestamped `.bak.<ts>` copy first. `.gitattributes` marks `models/**/*.txt -text` / `models/**/*.pkl binary`, and `registry.py` normalizes CRLF on load so Windows clones never corrupt LightGBM models.
   ```powershell
   # Manual run (real data check only — skips if no new real days)
   .\venv\Scripts\python.exe -m src.lifecycle.monthly_retrain

@@ -1,0 +1,3 @@
+# Prevent Git autocrlf on Windows from corrupting LightGBM text model files
+models/**/*.txt -text
+models/**/*.pkl binary

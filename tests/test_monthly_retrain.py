@@ -211,3 +211,22 @@ def test_lifecycle_api_rbac_and_get_never_writes(tmp_path: Path) -> None:
     prom_body = {"version_id": "v0_optimized_baseline", "confirm": True}
     assert net.post("/api/lifecycle/promote", json=prom_body).status_code == 403
     assert owner.post("/api/lifecycle/promote", json={**prom_body, "confirm": False}).status_code == 400
+
+
+def test_load_model_version_tolerates_crlf_line_endings(tmp_path: Path) -> None:
+    """Windows git autocrlf can rewrite LightGBM .txt files with CRLF; loader must normalize safely."""
+    src_dir = lc.REGISTRY_DIR / "v0_optimized_baseline"
+    dst_dir = tmp_path / "v0_crlf"
+    dst_dir.mkdir(parents=True)
+    for name in ("calibration.json", "manifest.json"):
+        (dst_dir / name).write_bytes((src_dir / name).read_bytes())
+    for name in ("lightgbm_point.txt", "lightgbm_p10.txt", "lightgbm_p50.txt", "lightgbm_p90.txt"):
+        raw = (src_dir / name).read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+        (dst_dir / name).write_bytes(raw)
+
+    orig_boosters, orig_pad, _ = load_model_version("v0_optimized_baseline", registry_dir=lc.REGISTRY_DIR)
+    crlf_boosters, crlf_pad, _ = load_model_version("v0_crlf", registry_dir=tmp_path)
+    assert crlf_pad == orig_pad
+    for key in ("point", "p10", "p50", "p90"):
+        assert crlf_boosters[key].num_trees() == orig_boosters[key].num_trees()
+        assert crlf_boosters[key].model_to_string() == orig_boosters[key].model_to_string()
