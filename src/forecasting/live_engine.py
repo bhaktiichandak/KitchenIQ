@@ -36,7 +36,27 @@ UPLOADED_STOCK_CSV: Path = EXTENDED_UPLOADED_DIR / "uploaded_stock.csv"
 OPTIONAL_CALENDAR_CSV: Path = config.PROJECT_ROOT / "data" / "extended" / "optional_calendar_events.csv"
 
 
-def _load_models_and_calibration() -> tuple[dict[str, Any], float]:
+def _load_models_and_calibration(
+    *,
+    registry_dir: Path | None = None,
+    use_registry: bool = True,
+) -> tuple[dict[str, Any], float, dict[str, Any]]:
+    """Load the ACTIVE registry version first; fall back to frozen models/optimized/ if absent."""
+    if use_registry:
+        from src.lifecycle import config as lc
+        from src.lifecycle.registry import get_active_pointer, load_model_version
+
+        rdir = Path(registry_dir) if registry_dir is not None else lc.REGISTRY_DIR
+        ptr = get_active_pointer(registry_dir=rdir)
+        active_ver = ptr.get("active_version")
+        if active_ver and (rdir / str(active_ver) / "manifest.json").exists():
+            boosters, pad, manifest = load_model_version(str(active_ver), registry_dir=rdir)
+            return boosters, float(pad), {
+                "model_version": str(active_ver),
+                "model_algorithm": str(manifest.get("algorithm") or "lightgbm"),
+                "model_source": f"registry:{active_ver}",
+            }
+
     models = {
         "point": joblib.load(config.OPTIMIZED_MODELS_DIR / "lightgbm_point.pkl"),
         "p10": joblib.load(config.OPTIMIZED_MODELS_DIR / "lightgbm_p10.pkl"),
@@ -44,7 +64,11 @@ def _load_models_and_calibration() -> tuple[dict[str, Any], float]:
         "p90": joblib.load(config.OPTIMIZED_MODELS_DIR / "lightgbm_p90.pkl"),
     }
     cal = json.loads((config.OPTIMIZED_MODELS_DIR / "calibration.json").read_text(encoding="utf-8"))
-    return models, float(cal["padding_units"])
+    return models, float(cal["padding_units"]), {
+        "model_version": "optimized_fallback",
+        "model_algorithm": "lightgbm",
+        "model_source": "models/optimized/",
+    }
 
 
 def _load_optional_calendar(path: Path = OPTIONAL_CALENDAR_CSV) -> dict[str, dict[tuple[str, str], dict[str, Any]]]:
@@ -212,6 +236,8 @@ def run_live_forecast(
     force_weather_fallback: bool = False,
     calendar_path: Path = OPTIONAL_CALENDAR_CSV,
     write_outputs: bool = True,
+    registry_dir: Path | None = None,
+    use_registry: bool = True,
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
     """Generate recursive LightGBM forecast for ``today`` + next 7 days (8 days total)."""
     from src.orders import sales_progress
@@ -238,7 +264,7 @@ def run_live_forecast(
     )
     cal_ov_by_date = _load_optional_calendar(calendar_path)
 
-    models, pad = _load_models_and_calibration()
+    models, pad, model_info = _load_models_and_calibration(registry_dir=registry_dir, use_registry=use_registry)
     feature_meta = load_model_feature_metadata()
     hist_dem = _build_history_demand_dict(combined, cutoff_exclusive=today_ts)
 
@@ -305,8 +331,9 @@ def run_live_forecast(
         "optional_calendar_loaded": bool(cal_ov_by_date),
         "optional_calendar_dates_count": len(cal_ov_by_date),
         "calibration_padding_units": pad,
+        **model_info,
         "notes": [
-            "Forecast uses existing LightGBM models (models/optimized/lightgbm_*.pkl) recursively; no retraining.",
+            f"Forecast uses {model_info['model_source']} ({model_info['model_algorithm']}) recursively; no retraining.",
             "Future promos/events default to None/0 unless provided via data/extended/optional_calendar_events.csv.",
             "LightGBM splits flat beyond training time_index max (2025-09-30).",
             "Total day/revenue low-high range is a summed band across dishes, not a calibrated outlet interval.",
@@ -342,7 +369,7 @@ def run_2026_backtest_vs_lag7(
         for r in ext.itertuples(index=False)
     }
 
-    models, pad = _load_models_and_calibration()
+    models, pad, _model_info = _load_models_and_calibration()
     feature_meta = load_model_feature_metadata()
 
     # Origins every 7 days across 2026 so each origin has a full 7-day target window inside 2026

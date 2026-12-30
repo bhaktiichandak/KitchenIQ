@@ -444,6 +444,22 @@ class PosterUpdateRequest(BaseModel):
     tagline: str | None = Field(default=None, min_length=1, max_length=120)
 
 
+# ── Phase 4: Monthly Retraining & Owner Promotion ───────────────────
+class MonthlyRetrainRunRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    confirm: bool = False
+    demo_synthetic: bool = False
+    include_xgboost: bool = True
+    force: bool = True
+
+
+class LifecyclePromoteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version_id: str = Field(min_length=1, max_length=120)
+    confirm: bool = False
+    reason: str = Field(default="", max_length=300)
+
+
 def _read_json(path: Path) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
@@ -2208,7 +2224,9 @@ def create_app(
     def get_lifecycle_status(
         user: AuthUser = Depends(require_roles("owner", "network_manager")),
     ) -> dict[str, Any]:
-        """Read-only ML lifecycle, drift monitor, and champion/challenger status."""
+        """Pure read-only ML lifecycle, drift monitor, monthly retrain & champion/challenger status."""
+        from src.lifecycle.monthly_retrain import load_monthly_retrain_log, next_first_of_month
+
         drift_path = lc_config.LIFECYCLE_REPORTS_DIR / "drift_status.json"
         ti_path = lc_config.LIFECYCLE_REPORTS_DIR / "time_index_study.json"
         ro_path = lc_config.LIFECYCLE_REPORTS_DIR / "rolling_origin.json"
@@ -2220,7 +2238,23 @@ def create_app(
         ro = json.loads(ro_path.read_text(encoding="utf-8")) if ro_path.exists() else None
         sh = json.loads(sh_path.read_text(encoding="utf-8")) if sh_path.exists() else None
         gate_log = json.loads(gate_log_path.read_text(encoding="utf-8")) if gate_log_path.exists() else []
+        retrain_log = load_monthly_retrain_log()
+        last_run = retrain_log[-1] if retrain_log else None
+        # Pending owner proposal = latest retrain run that passed gate and isn't already active
         ptr = get_active_pointer()
+        pending_proposal = None
+        for item in reversed(retrain_log):
+            if item.get("pending_owner_approval") and item.get("challenger_version") != ptr.get("active_version"):
+                pending_proposal = {
+                    "version_id": item.get("challenger_version"),
+                    "winner_candidate": item.get("winner_candidate"),
+                    "evidence_label": item.get("evidence_label"),
+                    "is_demo_synthetic": bool(item.get("is_demo_synthetic")),
+                    "champion_scores": item.get("champion_scores"),
+                    "challenger_scores": item.get("challenger_scores"),
+                    "gate_decision": item.get("gate_decision"),
+                }
+                break
         versions = list_versions()
         active_manifest = next((v for v in versions if v.get("version_id") == ptr.get("active_version")), None)
 
@@ -2233,8 +2267,58 @@ def create_app(
             "time_index_winner": ti.get("winner") if ti else None,
             "rolling_origin_summary": ro.get("summary_mean_wape_pct") if ro else None,
             "shock_disclaimer": sh.get("disclaimer") if sh else None,
-            "note": "Real 2024-2025 data only. Earlier hyperparameter tuning used all of 2024-2025; gains on synthetic shocks prove nothing about real accuracy.",
+            "auto_promote_enabled": lc_config.is_auto_promote_enabled(),
+            "last_monthly_run": last_run,
+            "recent_monthly_runs": retrain_log[-5:],
+            "pending_proposal": pending_proposal,
+            "next_run_date": next_first_of_month(),
+            "rollback_command": r".\venv\Scripts\python.exe -m src.lifecycle.registry rollback",
+            "note": "Gains on synthetic or stationary data prove nothing about real drift. Earlier hyperparameter tuning used all of 2024-2025.",
         }
+
+    retrain_lock = threading.Lock()
+
+    @app.post("/api/lifecycle/monthly-retrain/run")
+    def run_lifecycle_monthly_retrain(
+        body: MonthlyRetrainRunRequest,
+        user: AuthUser = Depends(require_roles("owner")),
+    ) -> dict[str, Any]:
+        """Owner-only 'Run now' monthly retraining trigger (proposal-only by default)."""
+        from src.lifecycle.monthly_retrain import run_monthly_retrain
+
+        if not body.confirm:
+            raise HTTPException(status_code=400, detail="Confirmation required (confirm=true) to run monthly retraining.")
+        if not retrain_lock.acquire(blocking=False):
+            raise HTTPException(status_code=409, detail="A monthly retraining run is already in progress.")
+        try:
+            return run_monthly_retrain(
+                force=body.force,
+                demo_synthetic=body.demo_synthetic,
+                include_xgboost=body.include_xgboost,
+                intraday_db_path=i_path,
+                orders_db_path=o_path,
+            )
+        finally:
+            retrain_lock.release()
+
+    @app.post("/api/lifecycle/promote")
+    def promote_lifecycle_model(
+        body: LifecyclePromoteRequest,
+        user: AuthUser = Depends(require_roles("owner")),
+    ) -> dict[str, Any]:
+        """Owner-only explicit promotion of a registered challenger model (backups active.json first)."""
+        from src.lifecycle.monthly_retrain import promote_version_by_owner
+
+        if not body.confirm:
+            raise HTTPException(status_code=400, detail="Confirmation required (confirm=true) to promote a model version.")
+        try:
+            return promote_version_by_owner(
+                version_id=body.version_id,
+                actor=user.username,
+                reason=body.reason,
+            )
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.get("/api/transfers")
     def get_transfers(

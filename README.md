@@ -235,7 +235,7 @@ No admin rights or global installs are required. Run commands inside `<project-r
 python -m venv venv
 .\venv\Scripts\python.exe -m pip install -r requirements-stage6.txt
 
-# Automated test suite (191 tests: parity, anti-leakage, causality, ledger, batches, RBAC, stale-data banner, default-password LAN guard, emails, agentic PO email & grounding guard, PO qty edit, CSV import, insights, TreeSHAP Q&A, supplier RAG, Menu, QR deep links, printable table QRs, real_daily_sales exact-once & midnight TZ, today_local_date midnight & differing-machine-TZ, repo hygiene for DBs/.env/keys, verifier sign enforcement, sales progress, customer ordering/notifications/GST billing/privacy, security hardening/CSRF/rate limits, intraday 1 & 1b, Phase 2 uncertainty, transfers & emergency transfers, Phase 5 promotions & posters, ML lifecycle, auth, API)
+# Automated test suite (195 tests: parity, anti-leakage, causality, ledger, batches, RBAC, stale-data banner, default-password LAN guard, emails, agentic PO email & grounding guard, PO qty edit, CSV import, insights, TreeSHAP Q&A, supplier RAG, Menu, QR deep links, printable table QRs, real_daily_sales exact-once & midnight TZ, today_local_date midnight & differing-machine-TZ, repo hygiene for DBs/.env/keys/registry, verifier sign enforcement, sales progress, customer ordering/notifications/GST billing/privacy, security hardening/CSRF/rate limits, intraday 1 & 1b, Phase 2 uncertainty, transfers & emergency transfers, Phase 4 monthly retraining & challengers, Phase 5 promotions & posters, ML lifecycle, auth, API)
 .\venv\Scripts\python.exe -m pytest -q tests/
 ```
 
@@ -511,3 +511,45 @@ Accessible via **Today → Intraday Replan** (lazy-loaded so the default `Today`
   - `Fresh Mint` (desktop): [42_phase5_poster_fresh_mint_desktop.png](docs/screenshots/42_phase5_poster_fresh_mint_desktop.png)
   - Promotion Calendar (desktop): [43_phase5_promo_calendar_desktop.png](docs/screenshots/43_phase5_promo_calendar_desktop.png)
   - Poster Studio (mobile): [44_phase5_poster_mobile.png](docs/screenshots/44_phase5_poster_mobile.png)
+
+---
+
+## 10. Phase 4: Monthly Retraining & Challengers (`src/lifecycle/monthly_retrain.py`)
+
+> **Honest caveat:** Gains on synthetic or stationary data **prove nothing about real drift**. Earlier hyperparameter tuning used all of `2024–2025`.
+
+- **Live champion registered (`models/registry/v0_optimized_baseline`):** Exact byte-copy of `models/optimized/` (never modifies `models/optimized/`), with verified identical `75`-feature schema (`train_end = 2025-09-30`, `val_end = 2025-11-30`, `data_max_date_seen = 2025-12-31`). `src/forecasting/live_engine.py` now loads the **`ACTIVE` registry version** first (`models/registry/active.json`), falling back to `models/optimized/` only when `active.json` is absent.
+- **Strict pre-training checks (skips & logs exact reason if any fail):**
+  1. Runs on **day 1 of a month** only unless `--force` is passed.
+  2. Complete days only (`date < as_of_date`), every row labelled by `data_source` (`raw_2024_2025`, `uploaded_sales`, `real_qr_orders`, or explicit `--demo-synthetic` `synthetic_continuation_v1`).
+  3. **Fair gate:** Validation window MUST be strictly **after** the champion's seen-data cutoff (`2025-12-31`). With no newer complete real days, the run **skips** cleanly with: **`"no new complete real days since the champion's training end"`**.
+  4. Contiguous date check (rejects gaps breaking `lag_1` / `lag_7` / `lag_14` / `lag_28`).
+  5. Reads past `intraday_anomaly_logs` (completed days only) without mutating any DB.
+- **Challengers compared on the exact same held-out window (`--demo-synthetic`, `as_of=2026-12-01`, `val=2026-11-01..2026-11-30` — *demonstration only, not evidence*):**
+  | Model | WAPE (%) | MAE | Bias (plates) | P10–P90 Coverage (%) | Mean Width | Gate Outcome |
+  | :--- | ---: | ---: | ---: | ---: | ---: | :--- |
+  | Champion `v0_optimized_baseline` | `26.24%` | `9.440` | `-3.824` | `59.95%` | `19.02` | — |
+  | **`lgbm_full`** | **`20.09%`** | **`7.226`** | `-0.325` | **`84.27%`** | `24.60` | **Winner · Proposed** (`+6.15 pp`) |
+  | `lgbm_warm_start` *(from pre-val champion)* | `20.17%` | `7.255` | `-0.191` | `84.80%` | `25.28` | Runner-up (`+6.07 pp`) |
+  | `xgboost_full` *(`xgboost==3.5.0`, optional import)* | `21.51%` | `7.739` | `-1.311` | `87.97%` | `29.45` | Lost WAPE & outside `75–85%` band |
+  - *Note:* The large demo gain reflects domain shift between raw `2024–2025` (`v0`) and the `2026` `synthetic_continuation_v1` generator — **NOT real-world drift evidence**.
+- **Proposal-only by default (`AUTO_PROMOTE_ENABLED = False`):** Monthly runs only **train, score, log, and propose**. Promotion requires an explicit **owner click** (`POST /api/lifecycle/promote` with `confirm=true`) or setting `KITCHENIQ_AUTO_PROMOTE=1`. `GET /api/lifecycle/status` is strictly read-only.
+- **Backup-first hygiene & 1-command rollback:** Generated `models/registry/monthly_*/`, `monthly_retrain_log.json`, and `*.bak.*` backups are gitignored and checked by `tests/test_repo_hygiene.py`. Every pointer or log write creates a timestamped `.bak.<ts>` copy first.
+  ```powershell
+  # Manual run (real data check only — skips if no new real days)
+  .\venv\Scripts\python.exe -m src.lifecycle.monthly_retrain
+
+  # Explicit demo run (stamped "demonstration only, not evidence")
+  .\venv\Scripts\python.exe -m src.lifecycle.monthly_retrain --force --demo-synthetic
+
+  # One-command rollback to previous champion
+  .\venv\Scripts\python.exe -m src.lifecycle.registry rollback
+  ```
+- **Windows Task Scheduler (monthly on day 1 at 06:00 AM):**
+  ```powershell
+  schtasks /create /tn "KitchenIQ_Monthly_Retrain" /sc MONTHLY /d 1 /st 06:00 /tr "powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \"Set-Location 'C:\path\to\KitchenIQ'; .\venv\Scripts\python.exe -m src.lifecycle.monthly_retrain\""
+  ```
+- **Screenshots (Town Dashboard Lifecycle Card):**
+  - Desktop card: [45_phase4_town_lifecycle_desktop.png](docs/screenshots/45_phase4_town_lifecycle_desktop.png)
+  - Owner `Run now` confirmation modal: [46_phase4_retrain_modal_desktop.png](docs/screenshots/46_phase4_retrain_modal_desktop.png)
+  - Mobile card: [47_phase4_town_lifecycle_mobile.png](docs/screenshots/47_phase4_town_lifecycle_mobile.png)

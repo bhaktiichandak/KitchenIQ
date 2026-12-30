@@ -15,6 +15,8 @@ import {
   formatInr,
   getLifecycleStatus,
   getTownOverview,
+  postLifecyclePromote,
+  postMonthlyRetrainRun,
   postTownSeedDemo,
 } from "../api";
 import { Button } from "../components/ui/Button";
@@ -96,6 +98,12 @@ export default function TownDashboardPage({
   const [error, setError] = useState<string | null>(null);
   const [onlyImbalanced, setOnlyImbalanced] = useState(true);
   const [chartOutletId, setChartOutletId] = useState<string>("OUT01");
+  const [showRetrainModal, setShowRetrainModal] = useState(false);
+  const [retrainDemoMode, setRetrainDemoMode] = useState(false);
+  const [retrainBusy, setRetrainBusy] = useState(false);
+  const [retrainMsg, setRetrainMsg] = useState<string | null>(null);
+  const [showPromoteModal, setShowPromoteModal] = useState(false);
+  const [promoteReason, setPromoteReason] = useState("Owner reviewed held-out gate metrics");
   const [seedModalOpen, setSeedModalOpen] = useState(false);
   const [seedConfirmed, setSeedConfirmed] = useState(false);
   const [seeding, setSeeding] = useState(false);
@@ -490,7 +498,7 @@ export default function TownDashboardPage({
               <h2 className="text-sm font-bold text-slate-900">Model Health &amp; Drift (2024–2025 Held-Out)</h2>
               <p className="text-[11px] text-slate-500">
                 Active version: <strong>{lifecycle.active_pointer.active_version ?? "—"}</strong>
-                {lifecycle.active_manifest ? ` (${lifecycle.active_manifest.window_type}, ${lifecycle.active_manifest.train_start} → ${lifecycle.active_manifest.train_end})` : ""}
+                {lifecycle.active_manifest ? ` (${lifecycle.active_manifest.window_type ?? "baseline"}, ${lifecycle.active_manifest.train_start} → ${lifecycle.active_manifest.train_end})` : ""}
                 {" · "}Source: {lifecycle.drift.data_source}
               </p>
             </div>
@@ -541,6 +549,149 @@ export default function TownDashboardPage({
               {lifecycle.drift.alert_reasons.join(" · ")}
             </div>
           )}
+
+          {/* Phase 4: Monthly Retraining, Proposal Gate & Rollback */}
+          <div className="pt-2.5 border-t border-slate-100 space-y-2 text-xs">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <div className="space-y-0.5 text-slate-700">
+                <div>
+                  <strong>Monthly retrain:</strong> Next scheduled <strong>{lifecycle.next_run_date ?? "—"}</strong> ·{" "}
+                  Auto-promote: <strong>{lifecycle.auto_promote_enabled ? "ON" : "OFF (owner approval required)"}</strong>
+                </div>
+                {lifecycle.last_monthly_run ? (
+                  <div className="text-[11px] text-slate-600">
+                    Last run: <strong>{lifecycle.last_monthly_run.status}</strong> ({lifecycle.last_monthly_run.as_of_date ?? lifecycle.last_monthly_run.timestamp_utc.slice(0, 10)})
+                    {lifecycle.last_monthly_run.evidence_label ? ` · ${lifecycle.last_monthly_run.evidence_label}` : ""}
+                    {lifecycle.last_monthly_run.skip_reason ? ` — ${lifecycle.last_monthly_run.skip_reason}` : ""}
+                    {lifecycle.last_monthly_run.winner_candidate && lifecycle.last_monthly_run.gate_decision
+                      ? ` — Winner: ${lifecycle.last_monthly_run.winner_candidate} (${lifecycle.last_monthly_run.gate_decision.wape_improvement_pp >= 0 ? "+" : ""}${lifecycle.last_monthly_run.gate_decision.wape_improvement_pp} pp WAPE)`
+                      : ""}
+                  </div>
+                ) : (
+                  <div className="text-[11px] text-slate-500">Last run: none yet.</div>
+                )}
+                <div className="text-[10px] text-slate-500 font-mono">
+                  Rollback: {lifecycle.rollback_command ?? ".\\venv\\Scripts\\python.exe -m src.lifecycle.registry rollback"}
+                </div>
+              </div>
+
+              {userRole === "owner" && (
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {lifecycle.pending_proposal && (
+                    <Button size="sm" onClick={() => setShowPromoteModal(true)}>
+                      Promote {lifecycle.pending_proposal.winner_candidate}
+                    </Button>
+                  )}
+                  <Button size="sm" variant="secondary" disabled={retrainBusy} onClick={() => setShowRetrainModal(true)}>
+                    {retrainBusy ? "Running…" : "Run now"}
+                  </Button>
+                </div>
+              )}
+            </div>
+
+            {retrainMsg && (
+              <div className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-1.5 text-[11px] text-slate-800">
+                {retrainMsg}
+              </div>
+            )}
+
+            <p className="text-[10px] text-slate-400">{lifecycle.note}</p>
+
+            {showRetrainModal && (
+              <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 space-y-2 text-xs text-amber-950">
+                <div className="font-semibold">Confirm Monthly Retrain Run</div>
+                <p className="text-[11px]">
+                  This trains candidate challengers (LightGBM full, warm-start, optional XGBoost) only if complete days exist strictly
+                  after the live champion&apos;s cutoff. <strong>Proposal-only:</strong> it never replaces the active model automatically.
+                </p>
+                <label className="flex items-center gap-2 text-[11px]">
+                  <input
+                    type="checkbox"
+                    checked={retrainDemoMode}
+                    onChange={(e) => setRetrainDemoMode(e.target.checked)}
+                  />
+                  <span>Include synthetic continuation (<strong>demonstration only, not evidence</strong>)</span>
+                </label>
+                <div className="flex gap-2">
+                  <Button
+                    size="sm"
+                    disabled={retrainBusy}
+                    onClick={async () => {
+                      setRetrainBusy(true);
+                      setRetrainMsg(null);
+                      try {
+                        const res = await postMonthlyRetrainRun({
+                          confirm: true,
+                          demo_synthetic: retrainDemoMode,
+                          include_xgboost: true,
+                          force: true,
+                        });
+                        setRetrainMsg(
+                          `Run ${String(res.status ?? "done")}: ${String(res.skip_reason ?? res.challenger_version ?? "")} (${String(res.evidence_label ?? "")})`
+                        );
+                        setShowRetrainModal(false);
+                        const refreshed = await getLifecycleStatus().catch(() => null);
+                        if (refreshed) setLifecycle(refreshed);
+                      } catch (err) {
+                        setRetrainMsg(err instanceof Error ? err.message : "Retrain run failed.");
+                      } finally {
+                        setRetrainBusy(false);
+                      }
+                    }}
+                  >
+                    Confirm Run Now
+                  </Button>
+                  <Button size="sm" variant="secondary" onClick={() => setShowRetrainModal(false)}>
+                    Cancel
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {showPromoteModal && lifecycle.pending_proposal && (
+              <div className="rounded-lg border border-indigo-300 bg-indigo-50 p-3 space-y-2 text-xs text-indigo-950">
+                <div className="font-semibold">
+                  Confirm Promotion → {lifecycle.pending_proposal.version_id}
+                </div>
+                <p className="text-[11px]">
+                  Evidence: <strong>{lifecycle.pending_proposal.evidence_label}</strong>. Previous active pointer is backed up
+                  automatically and rollback stays one command.
+                </p>
+                <input
+                  type="text"
+                  value={promoteReason}
+                  onChange={(e) => setPromoteReason(e.target.value)}
+                  className="w-full rounded border border-indigo-200 bg-white px-2 py-1 text-xs"
+                  placeholder="Reason for promotion"
+                />
+                <div className="flex gap-2">
+                  <Button
+                    size="sm"
+                    onClick={async () => {
+                      try {
+                        await postLifecyclePromote({
+                          version_id: lifecycle.pending_proposal!.version_id,
+                          confirm: true,
+                          reason: promoteReason,
+                        });
+                        setShowPromoteModal(false);
+                        setRetrainMsg(`Promoted ${lifecycle.pending_proposal!.version_id} as active champion.`);
+                        const refreshed = await getLifecycleStatus().catch(() => null);
+                        if (refreshed) setLifecycle(refreshed);
+                      } catch (err) {
+                        setRetrainMsg(err instanceof Error ? err.message : "Promotion failed.");
+                      }
+                    }}
+                  >
+                    Confirm Promote
+                  </Button>
+                  <Button size="sm" variant="secondary" onClick={() => setShowPromoteModal(false)}>
+                    Cancel
+                  </Button>
+                </div>
+              </div>
+            )}
+          </div>
         </section>
       )}
 

@@ -20,7 +20,23 @@ FROZEN_MODELS_DIR: Path = PROJECT_ROOT / "models" / "optimized"
 REGISTRY_DIR: Path = PROJECT_ROOT / "models" / "registry"
 ACTIVE_POINTER_JSON: Path = REGISTRY_DIR / "active.json"
 GATE_LOG_JSON: Path = REGISTRY_DIR / "gate_log.json"
+MONTHLY_RETRAIN_LOG_JSON: Path = REGISTRY_DIR / "monthly_retrain_log.json"
 LIFECYCLE_REPORTS_DIR: Path = PROJECT_ROOT / "reports" / "ml_lifecycle"
+
+# Phase 4: proposal-only by default (owner must click Promote with confirmation)
+AUTO_PROMOTE_ENABLED: bool = False
+RETRAIN_MIN_VAL_DAYS: int = 14
+NO_NEW_REAL_DAYS_REASON: str = "no new complete real days since the champion's training end"
+
+
+def is_auto_promote_enabled() -> bool:
+    import os
+    raw = os.environ.get("KITCHENIQ_AUTO_PROMOTE", "").strip().lower()
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    if raw in ("0", "false", "no", "off"):
+        return False
+    return AUTO_PROMOTE_ENABLED
 
 # Shock-year schedule (at least 1 full normal year first: 2024-01-01 .. 2025-01-31)
 NORMAL_PRE_END = "2025-01-31"
@@ -63,4 +79,19 @@ LGBM_COMMON_PARAMS = {
     "random_state": STUDY_SEED,
     "n_jobs": -1,
     "verbose": -1,
+}
+
+# Lightweight deterministic XGBoost parameters (optional challenger)
+XGB_COMMON_PARAMS = {
+    "n_estimators": 140,
+    "learning_rate": 0.06,
+    "max_depth": 6,
+    "min_child_weight": 20,
+    "subsample": 0.85,
+    "colsample_bytree": 0.85,
+    "random_state": STUDY_SEED,
+    "n_jobs": -1,
+    "tree_method": "hist",
+    "enable_categorical": True,
+    "verbosity": 0,
 }

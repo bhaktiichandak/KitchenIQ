@@ -71,3 +71,25 @@ def test_no_env_or_api_keys_tracked_in_git() -> None:
                 continue
             hits.append(f"{rel}:{lineno}: matched secret pattern")
     assert not hits, f"Potential API key(s) tracked in git: {hits}"
+
+
+def test_no_generated_monthly_models_or_logs_tracked_in_git() -> None:
+    """Phase 4 registry hygiene: only committed baseline versions stay tracked in models/registry/."""
+    allowed_registry_dirs = {"v0_optimized_baseline", "v1_expanding_20250930", "v2_rolling365_20250930"}
+    out = subprocess.check_output(["git", "ls-files", "models/registry/"], cwd=ROOT, text=True)
+    bad: list[str] = []
+    for raw in out.splitlines():
+        rel = raw.strip().replace("\\", "/")
+        if not rel:
+            continue
+        parts = rel.split("/")
+        if len(parts) == 3:
+            if parts[2] not in ("active.json", "gate_log.json"):
+                bad.append(rel)
+        elif len(parts) >= 4:
+            if parts[2] not in allowed_registry_dirs:
+                bad.append(rel)
+    assert not bad, f"Generated registry model/log file(s) tracked in git: {bad}"
+    for ig in ("models/registry/monthly_20261201_full/", "models/registry/monthly_retrain_log.json", "models/registry/active.json.bak.1"):
+        proc = subprocess.run(["git", "check-ignore", "-q", ig], cwd=ROOT)
+        assert proc.returncode == 0, f"Registry runtime path is NOT gitignored: {ig}"

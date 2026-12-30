@@ -1840,11 +1840,65 @@ export interface LifecycleStatusResponse {
     fallback_to_baseline: boolean;
     recommended_model: string;
   } | null;
+  auto_promote_enabled?: boolean;
+  last_monthly_run?: {
+    run_id: string;
+    timestamp_utc: string;
+    as_of_date?: string;
+    status: string;
+    skip_reason?: string;
+    evidence_label?: string;
+    is_demo_synthetic?: boolean;
+    champion_version?: string;
+    challenger_version?: string;
+    winner_candidate?: string;
+    champion_scores?: { wape_pct: number; coverage_pct?: number };
+    challenger_scores?: Record<string, { wape_pct: number; coverage_pct?: number }>;
+    pending_owner_approval?: boolean;
+    next_run_date?: string;
+    gate_decision?: { promote: boolean; wape_improvement_pp: number; reasons: string[] };
+  } | null;
+  pending_proposal?: {
+    version_id: string;
+    winner_candidate: string;
+    evidence_label: string;
+    is_demo_synthetic: boolean;
+    champion_scores?: { wape_pct: number; coverage_pct?: number };
+    challenger_scores?: Record<string, { wape_pct: number; coverage_pct?: number }>;
+    gate_decision?: { promote: boolean; wape_improvement_pp: number; reasons: string[] };
+  } | null;
+  next_run_date?: string;
+  rollback_command?: string;
   note: string;
 }
 
 export function getLifecycleStatus(): Promise<LifecycleStatusResponse> {
   return fetchJson("/api/lifecycle/status");
+}
+
+export function postMonthlyRetrainRun(payload: {
+  confirm: boolean;
+  demo_synthetic?: boolean;
+  include_xgboost?: boolean;
+  force?: boolean;
+}): Promise<Record<string, unknown>> {
+  return fetchJson("/api/lifecycle/monthly-retrain/run", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function postLifecyclePromote(payload: {
+  version_id: string;
+  confirm: boolean;
+  reason?: string;
+}): Promise<Record<string, unknown>> {
+  return fetchJson("/api/lifecycle/promote", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
 }
 
 export interface IntradayHourlyPoint {

@@ -1,0 +1,17 @@
+{
+  "padding_units": 0.22929098829648353,
+  "target_coverage": 0.8,
+  "method": "sort quantiles then widen bounds and clip lower at zero",
+  "validation_fitted": {
+    "coverage_pct": 80.01147117866361,
+    "mean_width": 22.348414878853866,
+    "below_pct": 9.406366504158301,
+    "above_pct": 10.58216231717809
+  },
+  "retrospective_test": {
+    "coverage_pct": 78.31819513624377,
+    "mean_width": 23.00776593161403,
+    "below_pct": 8.262525637269265,
+    "above_pct": 13.41927922648696
+  }
+}

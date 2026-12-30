@@ -18,3 +18,6 @@ data/simulated/promotions_v1.sqlite
 data/extended/uploaded/
 frontend/node_modules/
 frontend/dist/
+models/registry/monthly_*/
+models/registry/monthly_retrain_log.json
+models/registry/*.bak.*
