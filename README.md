@@ -134,8 +134,8 @@ Older historical backtest replay (`2025-12-01`–`2025-12-28`), policy evaluatio
   - Thresholds in `src/lifecycle/config.py`: alert on rolling 28d `WAPE > 30%`, `|bias| > 5 plates`, or `coverage < 70%`; **fallback to `fallback_lag_7`** when model rolling WAPE exceeds `lag_7` rolling WAPE on the exact same days for **`N = 5` consecutive days**.
   - Current real `2025-10..2025-12` status: WAPE **`18.85%`** vs `lag_7` **`30.79%`**, bias **`-0.46`**, coverage **`80.23%`**, `0` worse days → **Healthy** (`alert_active=False`, `fallback_to_baseline=False`).
 - **Champion/Challenger Gate & Rollback (`models/registry/`):**
-  - `v1_expanding_20250930` active (`WAPE 18.94%`, `coverage 80.0%`).
-  - `v2_rolling365_20250930` **rejected** (`WAPE 19.30%`, `-0.36 pp` vs required `+0.50 pp` margin).
+  - Historical study models kept in registry: `v1_expanding_20250930` (`WAPE 18.94%`, `coverage 80.0%`); `v2_rolling365_20250930` **rejected** (`WAPE 19.30%`, `-0.36 pp` vs required `+0.50 pp` margin).
+  - **Currently active live champion (`models/registry/active.json`):** **`v0_optimized_baseline`** (exact byte-copy of `models/optimized/`, activated in Phase 4 — see Section 10).
   - CLI: `.\venv\Scripts\python.exe -m src.lifecycle.train --window-type expanding|rolling` · `.\venv\Scripts\python.exe -m src.lifecycle.registry list|rollback`.
 
 ### 1.9 Login, Roles & Account CLI (`src/auth/`)
@@ -143,7 +143,7 @@ Older historical backtest replay (`2025-12-01`–`2025-12-28`), policy evaluatio
   - **`owner`:** Full access across all 5 outlets (`OUT01–OUT05`), Town Dashboard, demo seeding, Dec 2025 Replay overview, and historical replay approvals.
   - **`network_manager`:** Read-only Town Dashboard and cross-outlet read-only views across all 5 outlets. Blocked (`HTTP 403`) from every write, approve, reject, order, send, waste, bill, upload, and seed endpoint. Existing `auth_v1.sqlite` databases are safely migrated (timestamped `.bak` copy created first; all users and password hashes preserved unchanged).
   - **`manager`:** Scoped strictly to assigned outlet(s). Can draft/edit/approve/reject/send PO emails, approve/reject expiry offers, choose customer menu labels, and upload CSVs for their outlet(s).
-  - **`staff`:** Scoped strictly to assigned outlet(s). Can view Today/Orders/Stock/Menu/Ask, record waste/counts/deliveries, and mark approved deliveries received. Blocked (`HTTP 403`) from ordering, approvals, uploads, demo seeding, and replay screens.
+  - **`staff`:** Scoped strictly to assigned outlet(s). Can view Today/Orders/Stock/Menu/Ask, record `waste`, and mark **manager-approved** PO deliveries received (`POST /api/emails/{draft_id}/receive`). Blocked (`HTTP 403`) on `opening_count`, `delivery`, and `physical_count_correction` via `POST /api/ledger/event`, ordering, approvals, uploads, demo seeding, and replay screens.
 - **Public read-only Customer Menu:** `GET /api/customer/menu` stays accessible without login (via `"View Today's Customer Menu →"` on the Sign in screen).
 - **Security implementation:** `argon2-cffi` (Argon2id) password hashing, opaque SHA-256-hashed session tokens stored in SQLite (`data/simulated/auth_v1.sqlite`, gitignored), `HttpOnly` + `SameSite=Lax` cookies (12h expiry), logout revocation, and SQLite-backed login rate limiting (`5` failed attempts / `15` min per IP+username → `HTTP 429`).
 - **No default passwords — manage accounts in the terminal:**
@@ -287,7 +287,9 @@ npm.cmd run dev
 Open **`http://127.0.0.1:5173`**, go to **`Stock Ledger & Emails`**, and click **`Load DEMO Opening Count (3d ago)`** (for `OUT01`), **or** call the API directly:
 
 ```powershell
-Invoke-RestMethod -Method Post "http://127.0.0.1:8000/api/ledger/seed-demo?outlet_id=OUT01"
+# Requires an authenticated owner or manager session cookie (anonymous calls return HTTP 401):
+# Recommended: click "Load DEMO Opening Count (3d ago)" in the UI, or for all 5 outlets run:
+.\venv\Scripts\python.exe -m src.town.seed_town_demo --confirm
 ```
 
 This creates synthetic DEMO opening stock dated `today - 3 days`, automatically runs **3 days of idempotent sales depletion** + `2.0 kg` DEMO Paneer waste, leaves **4 near-shortage items** (`Chicken`, `Paneer`, `Milk`, `Cabbage`), **1 near-expiry surplus Cream batch** (feeding Expiry Offers), and **1 pre-expired Milk batch** (`3.50 L`, strictly excluded).
@@ -326,7 +328,7 @@ Then:
 flowchart LR
     Raw["Raw Synthetic Sales<br/>(2024-2025, 91,375 rows)"] --> Hist["History + Extension/Upload<br/>(synthetic/ vs uploaded/ separate)"]
     Weather["Open-Meteo Nagpur<br/>(no key; labelled fallback)"] --> Live["Recursive Live Engine<br/>(today + 7 days)"]
-    Models["Frozen LightGBM Models<br/>(models/optimized/*.pkl)"] --> Live
+    Models["Active Registry Champion<br/>(v0_optimized_baseline; fallback models/optimized/*.pkl)"] --> Live
     Models --> QA["Manager Q&A<br/>(TreeSHAP pred_contrib=True;<br/>expected plates only)"]
     Hist --> Live
     Hist --> Ledger[("FEFO Stock Ledger & Emails<br/>ledger_v1.sqlite (gitignored)")]
@@ -347,7 +349,7 @@ flowchart LR
 
 ## 4. Limitations (Read Before Using)
 
-- **Synthetic data:** Raw `2024–2025` sales (`0` historical stock-outs), the `2026` continuation (`synthetic_continuation_v1`; original `generate_dataset.py` is missing), demo opening counts, waste events, costs, and supplier profiles are synthetic.
+- **Synthetic data & unknown source/license:** Raw `2024–2025` sales (`data/raw/restaurant_sales.csv`, `91,375` rows, `is_synthetic == True`, `0` historical stock-outs), the `2026` continuation (`synthetic_continuation_v1`; original `generate_dataset.py` is missing), demo opening counts, waste events, costs, and supplier profiles are synthetic. **There is no `LICENSE` file or provenance metadata for `data/raw/restaurant_sales.csv` in this repository — its original creator, external source, and license are unknown.**
 - **No customer/footfall data:** Manager Q&A reports **expected plates only**. Feature contributions (`pred_contrib=True`) reflect what the LightGBM model weighs, **not proven real-world causes**.
 - **2026 forecast error vs simple baseline:** On `50` weekly origins in the synthetic `2026` continuation (`43,750` rows), **LightGBM `p50` scored `WAPE = 23.68%` (`MAE = 8.40`, `bias = -1.99`)** vs **`WAPE = 29.43%` (`MAE = 10.44`, `bias = -0.01`)** for **"same weekday last week" (`lag_7`)**. `P10–P90` coverage was **`69.08%`** (Dec 2025 replay: `77.12%`).
 - **Assumed `+30%` sales uplift:** Expiry Offers assume `+30%` extra demand at a fixed `15%` discount (break-even uplift `20.6%–21.0%`), and clear very little surplus (`1.9%–11.0%` across demos), triggering `"Reduce next order or check transfer"`.
@@ -355,7 +357,7 @@ flowchart LR
 - **Security limits (LOCAL USE ONLY):** Authentication (`argon2-cffi` + HttpOnly `SameSite=Lax` cookies) is designed for local localhost (`127.0.0.1`) use only. **Set `KITCHENIQ_COOKIE_SECURE=1` behind HTTPS** (leave unset only on local `http://127.0.0.1`), and set `KITCHENIQ_ALLOWED_ORIGINS` (comma-separated) to match your real frontend origin. All state-changing routes (`POST`/`PUT`/`PATCH`/`DELETE`) enforce CSRF checks (`Origin`, `Referer`, `Sec-Fetch-Site`). Public customer routes enforce a **`16 KB`** body limit (`HTTP 413`), SQLite rate limits per IP and per table (`HTTP 429`), order caps (`15` distinct items, `10`/dish, `25` total servings, `3` open orders/table), and duplicate-submit rejection (`idempotency_key` + `15s` identical-order check → `HTTP 409`). Global `POST /api/cafe/upload-calendar` and `GET /api/audit-log` are **owner-only**, and email audit logs on `/api/emails` and `/api/ledger` are scoped to the user's outlet(s). Proper reverse-proxy hosting, a managed database, centralized rate limiting, and real SMTP/identity controls are required before any real-world or internet-facing deployment.
 - **Duplicate guard scope:** Cross-policy conflict blocking (`HTTP 409`) covers **`purchase_order` items only** on the Replay Recommendations screen. In the Stage 8 ledger, duplicate open PO drafts per `(outlet_id, ingredient_id)` also return `HTTP 409`.
 - **Other caveats:** Upstream Dec 2025 backtest forecasts use realized weather (`optimistic`); `recipes.csv` contains standardized assumptions; the Manager Assistant defaults to `mock_offline` whenever `KITCHENIQ_LLM_PROVIDER` is unset/`mock_offline` or `KITCHENIQ_LLM_API_KEY` is blank — Gemini (`gemini-3.5-flash-lite`) or OpenAI (`gpt-5.4-mini`) is used only when both provider and key are set in gitignored `.env` (verified by `tests/test_repo_hygiene.py`); offline mock eval pass rates measure the deterministic router only, NOT live LLM quality; no substitute/alternate ingredient mapping exists in the dataset; real cafe data must not be sent to any third-party LLM without the owner's consent and a provider data policy check; `baseline_adapter.py` exposes day-0 orders only (`28` rows), while Stage 4 evaluates rolling 7-day `(s, S)`.
-- **Demo script:** See [DEMO_SCRIPT.md](DEMO_SCRIPT.md) for the pre-demo checklist (including data refresh + confirming `mock_offline` vs live Gemini), timed 5-minute walkthrough, fallback screenshots, and 10 hardest Q&As.
+- **Demo scripts:** See [docs/demo_script.md](docs/demo_script.md) (5–7 min end-to-end verified flow: forecast → stock → draft order → QR order → bill → owner dashboard) and [DEMO_SCRIPT.md](DEMO_SCRIPT.md) (pre-demo checklist, fallback screenshots, and 10 hardest Q&As).
 
 ---
 
