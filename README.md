@@ -235,7 +235,7 @@ No admin rights or global installs are required. Run commands inside `<project-r
 python -m venv venv
 .\venv\Scripts\python.exe -m pip install -r requirements-stage6.txt
 
-# Automated test suite (202 tests: parity, anti-leakage, causality, ledger, batches, RBAC, stale-data banner, default-password LAN guard, emails, agentic PO email & grounding guard, PO qty edit, CSV import, insights, TreeSHAP Q&A, supplier RAG, Menu, QR deep links, printable table QRs, real_daily_sales exact-once & midnight TZ, today_local_date midnight & differing-machine-TZ, repo hygiene for DBs/.env/keys/registry, verifier sign enforcement, sales progress, customer ordering/notifications/GST billing/privacy, security hardening/CSRF/rate limits, intraday 1 & 1b + explicit log-outlier route, Phase 2 uncertainty, transfers & emergency transfers + hard limits + 2-instance escalation, Phase 4 monthly retraining & challengers + CRLF-safe model loader + calibration-recheck notice, Phase 5 promotions & posters + SVG escaping, ML lifecycle, auth, API)
+# Automated test suite (206 tests: parity, anti-leakage, causality, ledger, batches, RBAC, stale-data banner, default-password LAN guard, emails, agentic PO email & grounding guard, PO qty edit, CSV import, insights, TreeSHAP Q&A, supplier RAG, Menu, QR deep links, printable table QRs, real_daily_sales exact-once & midnight TZ, today_local_date midnight & differing-machine-TZ, repo hygiene for DBs/.env/keys/registry, verifier sign enforcement, sales progress, customer ordering/notifications/GST billing/privacy, security hardening/CSRF/rate limits, intraday 1 & 1b + explicit log-outlier route, Phase 2 uncertainty, transfers & emergency transfers + hard limits + 2-instance escalation, Phase 4 monthly retraining & challengers + CRLF-safe model loader + calibration-recheck notice, Phase 5 promotions & posters + SVG escaping, Phase 6.1 cache safety / copy isolation / model reload / gzip / WAL backup, ML lifecycle, auth, API)
 .\venv\Scripts\python.exe -m pytest -q tests/
 ```
 
@@ -562,3 +562,20 @@ Accessible via **Today → Intraday Replan** (lazy-loaded so the default `Today`
   - Desktop card: [45_phase4_town_lifecycle_desktop.png](docs/screenshots/45_phase4_town_lifecycle_desktop.png)
   - Owner `Run now` confirmation modal: [46_phase4_retrain_modal_desktop.png](docs/screenshots/46_phase4_retrain_modal_desktop.png)
   - Mobile card: [47_phase4_town_lifecycle_mobile.png](docs/screenshots/47_phase4_town_lifecycle_mobile.png)
+
+---
+
+## 11. Phase 6.1: Performance (`reports/perf/phase61_targets.json`, `phase61_results.json`)
+
+- **Frozen targets commit:** `5a87bff` (`2026-12-30 12:42:46 +0530`, committed **alone** before any optimization). Targets were not changed after seeing results; missed targets are marked **FAIL**.
+- **Profile-driven fixes (zero new dependencies; all caches return copies):**
+  - Replaced nested pandas `.loc` / `itertuples` loops inside `compute_expiry_offers` with plain Python dicts/lists and passed `batches_df` directly (removed temp CSV disk round-trip in `shortage_risk.py`).
+  - Cached `has_stock_data(oid)` once per outlet in `transfers/suggestions.py` (`483` SQLite connections → `5`).
+  - Replaced `128` `sort_values()` calls inside `shortage_risk.py` with a single dict minimum.
+  - Added `src/perf_cache.py` (`read_csv_cached`, keyed by `(path, mtime_ns, size)`, always returns `df.copy()`), cached `load_combined_sales_history` (returns copies), cached the active LightGBM `p50` model in `explain_today.py` (reads `models/registry/active.json` first and reloads on change), and string-filtered dates before `pd.to_datetime` in `_build_history_demand_dict`.
+  - Cached `segno` QR SVG strings (`src/orders/qr.py`), reused already-fetched policy rows in `/api/recommendations`, added built-in `GZipMiddleware(minimum_size=1024)` (`src/api/main.py`).
+  - **SQLite WAL A/B test (kept `DELETE` mode):** On `ledger_v1.sqlite` (`213 KB`, Windows per-request connect), `DELETE` (`read p95=1.52 ms`, `write p95=1.80 ms`) beat `WAL` (`read p95=2.28 ms`, `write p95=2.07 ms`), so WAL was **not enabled** (`.gitignore` already ignores `*.sqlite-wal`/`*.sqlite-shm`).
+  - **Frontend polling & bundle:** Kept staff notifications (`4s`) and staff live orders (`5s`) unchanged even in hidden tabs; only customer order status (`MenuPage.tsx`) pauses when hidden and refreshes on return. Bundle (code split skipped): `index-CdP1GHIR.js` = `1,011.18 kB` raw / `267.00 kB` gzip; `index-CTgNWvUl.css` = `46.90 kB` raw / `8.85 kB` gzip.
+- **Measured results (`100` OK calls/route, `0` errors, `5` cold restarts, isolated temp DB copies; `0` regressions on the other 31 routes):**
+  - **PASS (7/11 p95 + GZip):** `/api/transfers/suggestions` (`2,892 → 218 ms`, `13.3×`), `/api/cafe/explain` (`898 → 206 ms`, `4.4×`), `/api/customer/menu` (`374 → 66.7 ms`, `5.6×`), `/api/cafe/actions` (`338 → 60.6 ms`, `5.6×`), `/api/cafe/expiry-offers` (`305 → 45.5 ms`, `6.7×`), `/api/cafe/menu` (`296 → 49.9 ms`, `5.9×`), `/api/cafe/qr-tables` (`74.1 → 16.9 ms`, `4.4×`), `/api/intraday/noon-eval` gzip (`222,176 B → 13,316 B`, `16.7×`).
+  - **FAIL (4/11 p95 — kept honestly):** `/api/intraday/replan` (`2,863 → 259.3 ms` uncached vs `<= 250 ms`), `/api/town/overview` (`2,510 → 317.5 ms` vs `<= 250 ms`), `/api/recommendations` (`512 → 238.2 ms` vs `<= 100 ms`), `/api/transfers/emergency/rank` (`100.1 → 72.1 ms` vs `<= 60 ms`).

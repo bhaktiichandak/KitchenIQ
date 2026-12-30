@@ -80,19 +80,62 @@ def _pretty_feature(feat: str) -> str:
     return feat.replace("_", " ").capitalize()
 
 
+_EXPLAIN_MODEL_CACHE: dict[tuple[Any, ...], tuple[Any, str]] = {}
+
+
+def _get_cached_explain_p50_model() -> tuple[Any, str]:
+    """Load active p50 booster (registry ``active.json`` first, fallback to ``models/optimized``).
+
+    Cached by ``(active.json sig, model_file sig)`` so promote/rollback reloads immediately.
+    """
+    from src.lifecycle import config as lc
+    from src.lifecycle.registry import get_active_pointer, load_model_version
+    from src.perf_cache import file_sig
+
+    ptr_sig = file_sig(lc.ACTIVE_POINTER_JSON)
+    ptr = get_active_pointer(registry_dir=lc.REGISTRY_DIR)
+    active_ver = ptr.get("active_version")
+    if active_ver and (lc.REGISTRY_DIR / str(active_ver) / "manifest.json").exists():
+        vdir = lc.REGISTRY_DIR / str(active_ver)
+        m_sig = file_sig(vdir / "lightgbm_p50.txt")
+        key = ("registry", str(active_ver), ptr_sig, m_sig)
+        cached = _EXPLAIN_MODEL_CACHE.get(key)
+        if cached is not None:
+            return cached
+        boosters, _pad, _mf = load_model_version(str(active_ver), registry_dir=lc.REGISTRY_DIR)
+        entry = (boosters["p50"], str(active_ver))
+        _EXPLAIN_MODEL_CACHE.clear()
+        _EXPLAIN_MODEL_CACHE[key] = entry
+        return entry
+
+    pkl_path = config.OPTIMIZED_MODELS_DIR / "lightgbm_p50.pkl"
+    key = ("optimized_pkl", "", ptr_sig, file_sig(pkl_path))
+    cached = _EXPLAIN_MODEL_CACHE.get(key)
+    if cached is not None:
+        return cached
+    model = joblib.load(pkl_path)
+    booster = model.booster_ if hasattr(model, "booster_") else model
+    entry = (booster, "optimized_pkl")
+    _EXPLAIN_MODEL_CACHE.clear()
+    _EXPLAIN_MODEL_CACHE[key] = entry
+    return entry
+
+
 def _load_today_context(
     *,
     outlet_id: str,
     mode: Literal["synthetic", "uploaded"] = "synthetic",
     today: date | None = None,
 ) -> dict[str, Any]:
+    from src.perf_cache import read_csv_cached
+
     src_dir = EXTENDED_SYNTH_DIR if mode == "synthetic" else EXTENDED_UPLOADED_DIR
     fc_path = src_dir / "live_forecast_today.csv"
     meta_path = src_dir / "live_forecast_metadata.json"
     if not fc_path.exists() or not meta_path.exists():
         raise FileNotFoundError(f"Live forecast files missing for mode='{mode}' in {src_dir}")
 
-    fc_df = read_csv_safe(fc_path)
+    fc_df = read_csv_cached(fc_path)
     meta = json.loads(meta_path.read_text(encoding="utf-8"))
     today_d = today if today is not None else date.fromisoformat(str(meta["today"]))
     today_str = today_d.isoformat()
@@ -132,9 +175,10 @@ def _load_today_context(
         is_holiday_default=(fest_def != "None"),
     )
 
-    model_p50 = joblib.load(config.OPTIMIZED_MODELS_DIR / "lightgbm_p50.pkl")
-    contribs = np.asarray(model_p50.booster_.predict(X_today, pred_contrib=True), dtype=np.float64)
-    raw_preds = np.asarray(model_p50.predict(X_today), dtype=np.float64)
+    model_p50, model_ver = _get_cached_explain_p50_model()
+    booster = model_p50.booster_ if hasattr(model_p50, "booster_") else model_p50
+    contribs = np.asarray(booster.predict(X_today, pred_contrib=True), dtype=np.float64)
+    raw_preds = np.asarray(booster.predict(X_today), dtype=np.float64)
     feat_names = list(X_today.columns)
 
     # Exact TreeSHAP additivity check: sum(feature contribs + bias) == raw model prediction
@@ -144,6 +188,7 @@ def _load_today_context(
         "today": today_str,
         "outlet_id": outlet_id,
         "mode": mode,
+        "model_version": model_ver,
         "weather_day": weather_day,
         "weather_source": str(meta.get("weather", {}).get("weather_source", "unknown")),
         "data_source": str(source_info["data_source"]),

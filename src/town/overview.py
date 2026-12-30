@@ -65,12 +65,14 @@ def _load_outlet_names() -> dict[str, str]:
     path = config.SIMULATED_DATA_DIR / "outlets.csv"
     if not path.exists():
         return {oid: oid for oid in OUTLET_IDS}
-    df = read_csv_safe(path)
+    from src.perf_cache import read_csv_cached
+    df = read_csv_cached(path)
     return {str(r.outlet_id): str(r.outlet_name) for r in df.itertuples(index=False)}
 
 
 def _load_7d_synthetic_sales_by_outlet(today_d: date) -> tuple[dict[str, list[dict[str, Any]]], str]:
     """Past 7 completed days [today-7d .. today-1d] from synthetic sales × regular_price."""
+    from src.perf_cache import read_csv_cached
     end_d = today_d - timedelta(days=1)
     start_d = today_d - timedelta(days=7)
     s_str = start_d.isoformat()
@@ -79,13 +81,17 @@ def _load_7d_synthetic_sales_by_outlet(today_d: date) -> tuple[dict[str, list[di
 
     frames: list[pd.DataFrame] = []
     if start_d.year <= 2025 and config.RAW_SALES_CSV.exists():
-        raw = read_csv_safe(config.RAW_SALES_CSV)
+        raw = read_csv_cached(config.RAW_SALES_CSV)
         price_col = "regular_price" if "regular_price" in raw.columns else "selling_price"
-        frames.append(raw[["date", "outlet_id", "demand_quantity", price_col]].rename(columns={price_col: "unit_price"}))
+        sub = raw.loc[(raw["date"] >= s_str) & (raw["date"] <= e_str)]
+        if not sub.empty:
+            frames.append(sub[["date", "outlet_id", "demand_quantity", price_col]].rename(columns={price_col: "unit_price"}))
     if EXTENDED_SYNTH_SALES_CSV.exists():
-        ext = read_csv_safe(EXTENDED_SYNTH_SALES_CSV)
+        ext = read_csv_cached(EXTENDED_SYNTH_SALES_CSV)
         price_col = "regular_price" if "regular_price" in ext.columns else "selling_price"
-        frames.append(ext[["date", "outlet_id", "demand_quantity", price_col]].rename(columns={price_col: "unit_price"}))
+        sub = ext.loc[(ext["date"] >= s_str) & (ext["date"] <= e_str)]
+        if not sub.empty:
+            frames.append(sub[["date", "outlet_id", "demand_quantity", price_col]].rename(columns={price_col: "unit_price"}))
 
     empty = {oid: [{"date": d, "revenue_inr": 0.0, "plates": 0.0} for d in dates] for oid in OUTLET_IDS}
     if not frames:

@@ -26,8 +26,9 @@ def build_waste_and_margin_insights(
     today: date | None = None,
 ) -> dict[str, Any]:
     from src.orders import sales_progress
+    from src.perf_cache import read_csv_cached
     today_d = today if today is not None else sales_progress.today_local_date()
-    ing_df = read_csv_safe(config.SIMULATED_DATA_DIR / "ingredients.csv")
+    ing_df = read_csv_cached(config.SIMULATED_DATA_DIR / "ingredients.csv")
     cost_map = {str(r.ingredient_id): float(r.default_unit_cost) for r in ing_df.itertuples(index=False)}
     name_map = {str(r.ingredient_id): str(r.ingredient_name) for r in ing_df.itertuples(index=False)}
     unit_map = {str(r.ingredient_id): str(r.unit) for r in ing_df.itertuples(index=False)}

@@ -87,6 +87,9 @@ def _load_optional_calendar(path: Path = OPTIONAL_CALENDAR_CSV) -> dict[str, dic
     return out
 
 
+_COMBINED_HISTORY_CACHE: dict[tuple[Any, ...], tuple[pd.DataFrame, pd.DataFrame, dict[str, Any]]] = {}
+
+
 def load_combined_sales_history(
     mode: Literal["synthetic", "uploaded"] = "synthetic",
     *,
@@ -98,11 +101,24 @@ def load_combined_sales_history(
     Real QR orders (``real_daily_sales``) are NEVER mixed silently into forecasts:
     they are overlaid ONLY when ``include_real_orders=True`` is explicitly passed.
 
-    Sparse-day gap problem:
-        LightGBM uses ``lag_1``, ``lag_7``, ``lag_14``, ``lag_28``, and rolling 7/14/28-day
-        means. Sparse real-order days leave gaps that break lag continuity and distort
-        predictions unless backed by uninterrupted daily history (e.g. >=28 consecutive days).
+    Cached by input file signatures (returns copies so callers can never mutate cached state).
     """
+    from src.perf_cache import file_sig
+
+    ext_path = EXTENDED_SYNTH_SALES_CSV if mode == "synthetic" else UPLOADED_SALES_CSV
+    o_path = Path(orders_db_path) if orders_db_path is not None else (config.SIMULATED_DATA_DIR / "customer_orders_v1.sqlite")
+    cache_key = (
+        str(mode),
+        bool(include_real_orders),
+        file_sig(config.RAW_SALES_CSV),
+        file_sig(ext_path),
+        file_sig(o_path) if include_real_orders else ("skip", -1, -1),
+        file_sig(Path(f"{o_path}-wal")) if include_real_orders else ("skip", -1, -1),
+    )
+    cached = _COMBINED_HISTORY_CACHE.get(cache_key)
+    if cached is not None:
+        return cached[0].copy(), cached[1].copy(), dict(cached[2])
+
     raw = read_csv_safe(config.RAW_SALES_CSV)
     meta_cols = [
         "outlet_id", "outlet_name", "city", "location", "location_type", "seating_capacity",
@@ -195,7 +211,10 @@ def load_combined_sales_history(
                 f"Real QR orders cover only {len(real_days)} day(s). "
                 "Sparse days break lag_1/lag_7/lag_14/lag_28 and rolling-mean features until continuous daily history exists."
             )
-    return combined, pairs_df, source_info
+    if len(_COMBINED_HISTORY_CACHE) >= 4:
+        _COMBINED_HISTORY_CACHE.clear()
+    _COMBINED_HISTORY_CACHE[cache_key] = (combined, pairs_df, dict(source_info))
+    return combined.copy(), pairs_df.copy(), dict(source_info)
 
 
 def _build_history_demand_dict(
@@ -204,11 +223,11 @@ def _build_history_demand_dict(
     cutoff_exclusive: pd.Timestamp,
 ) -> dict[tuple[str, str], dict[pd.Timestamp, float]]:
     """Build dict[(outlet, item)][date] = demand strictly for ``date < cutoff_exclusive``."""
-    sub = combined_df.loc[pd.to_datetime(combined_df["date"]) < cutoff_exclusive].copy()
+    cutoff_iso = cutoff_exclusive.strftime("%Y-%m-%d")
+    min_iso = (cutoff_exclusive - pd.Timedelta(days=45)).strftime("%Y-%m-%d")
+    date_col = combined_df["date"].astype(str)
+    sub = combined_df.loc[(date_col >= min_iso) & (date_col < cutoff_iso)].copy()
     sub["dt"] = pd.to_datetime(sub["date"])
-    # Keep last 45 days for speed (covers lags up to 28 + buffer)
-    min_dt = cutoff_exclusive - pd.Timedelta(days=45)
-    sub = sub.loc[sub["dt"] >= min_dt]
     hist: dict[tuple[str, str], dict[pd.Timestamp, float]] = {}
     for row in sub.itertuples(index=False):
         hist.setdefault((str(row.outlet_id), str(row.menu_item_id)), {})[row.dt] = float(row.demand_quantity)

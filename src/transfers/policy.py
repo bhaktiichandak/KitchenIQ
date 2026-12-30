@@ -8,7 +8,7 @@ from typing import Any
 import pandas as pd
 
 from src import config
-from src.io_utils import read_csv_safe
+from src.perf_cache import read_csv_cached
 
 
 @dataclass(frozen=True)
@@ -37,7 +37,7 @@ class TransferRoute:
 
 
 def load_transfer_policy() -> TransferPolicy:
-    df = read_csv_safe(config.SIMULATED_DATA_DIR / "policy_parameters.csv")
+    df = read_csv_cached(config.SIMULATED_DATA_DIR / "policy_parameters.csv")
     vals = {str(r.param_name): str(r.param_value) for r in df.itertuples(index=False)}
     return TransferPolicy(
         min_donor_cover_days=float(vals.get("min_donor_cover_days_after_transfer", 2.5)),
@@ -48,7 +48,7 @@ def load_transfer_policy() -> TransferPolicy:
 
 
 def load_transfer_routes(override_df: pd.DataFrame | None = None) -> dict[tuple[str, str], TransferRoute]:
-    df = override_df if override_df is not None else read_csv_safe(config.SIMULATED_DATA_DIR / "transfer_costs.csv")
+    df = override_df if override_df is not None else read_csv_cached(config.SIMULATED_DATA_DIR / "transfer_costs.csv")
     routes: dict[tuple[str, str], TransferRoute] = {}
     for r in df.itertuples(index=False):
         frm = str(r.from_outlet_id)
@@ -67,7 +67,7 @@ def load_transfer_routes(override_df: pd.DataFrame | None = None) -> dict[tuple[
 
 
 def load_ingredient_meta() -> dict[str, dict[str, Any]]:
-    df = read_csv_safe(config.SIMULATED_DATA_DIR / "ingredients.csv")
+    df = read_csv_cached(config.SIMULATED_DATA_DIR / "ingredients.csv")
     out: dict[str, dict[str, Any]] = {}
     for r in df.itertuples(index=False):
         sc = str(r.storage_category).strip().lower()
@@ -88,7 +88,7 @@ def compute_daily_p50_demand_by_outlet(forecast_df: pd.DataFrame) -> dict[tuple[
     """Return {(outlet_id, ingredient_id): [(date_str, p50_qty), ...]} sorted by date."""
     if forecast_df.empty:
         return {}
-    recipes = read_csv_safe(config.RECIPES_CSV)
+    recipes = read_csv_cached(config.RECIPES_CSV)
     fc = forecast_df[["date", "outlet_id", "menu_item_id", "p50"]].copy()
     fc["p50"] = fc["p50"].astype(float)
     fc["date"] = fc["date"].astype(str).str[:10]

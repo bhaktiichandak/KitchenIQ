@@ -162,16 +162,26 @@ export default function MenuPage({
     }
   }, [outletId]);
 
-  // Poll active customer order status every 5s while in Customer view
+  // Poll active customer order status every 5s while visible in Customer view;
+  // pause on hidden tabs and refresh immediately on return.
   useEffect(() => {
     if (view !== "customer" || !activeOrder || !activeOrderToken) return;
     if (activeOrder.status === "billed" || activeOrder.status === "cancelled") return;
-    const timer = window.setInterval(() => {
+    const pollOrder = () => {
+      if (document.hidden) return;
       customerGetOrder(activeOrder.order_id, activeOrderToken)
         .then((o) => setActiveOrder(o))
         .catch(() => undefined);
-    }, 5000);
-    return () => window.clearInterval(timer);
+    };
+    const timer = window.setInterval(pollOrder, 5000);
+    const onVis = () => {
+      if (!document.hidden) pollOrder();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVis);
+    };
   }, [view, activeOrder, activeOrderToken]);
 
   const load = useCallback(async () => {

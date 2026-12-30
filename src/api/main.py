@@ -575,6 +575,9 @@ def create_app(
     )
     allowed_origins_set = {o.lower() for o in allowed_origins}
 
+    from starlette.middleware.gzip import GZipMiddleware
+
+    app.add_middleware(GZipMiddleware, minimum_size=1024)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=allowed_origins,
@@ -949,10 +952,11 @@ def create_app(
         if status:
             filtered = [r for r in filtered if str(r["status"]) == status]
 
-        # Build conflict map for already-approved purchase orders across BOTH policies
+        # Build conflict map for already-approved purchase orders across BOTH policies (reuse already-fetched rows!)
         approved_po_keys: dict[tuple[str, str, str], str] = {}
         for pol_check in ("baseline_sS", "proposed_heuristic"):
-            for row in tools.get_recommendations(policy=pol_check, top_n=None)["rows"]:
+            check_rows = payload["rows"] if pol_check == policy else tools.get_recommendations(policy=pol_check, top_n=None)["rows"]
+            for row in check_rows:
                 if row["status"] == "approved" and row["type"] == "purchase_order":
                     k = (str(row["outlet_id"]), str(row["ingredient_id"]), str(row["origin"]))
                     approved_po_keys[k] = f"{row['id']} ({pol_check})"

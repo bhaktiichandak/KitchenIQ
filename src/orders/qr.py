@@ -84,14 +84,26 @@ def build_table_url(base_url: str, outlet_id: str, table_label: str) -> str:
     return f"{base}/menu/{oid}/{slug}"
 
 
+_QR_SVG_CACHE: dict[tuple[str, int, int], str] = {}
+_MAX_QR_CACHE = 256
+
+
 def render_qr_svg(url: str, *, scale: int = 5, border: int = 2) -> str:
     """Render a crisp, standalone SVG QR code with XML namespace (safe inside <img> data URIs)."""
     import io
 
+    key = (str(url), int(scale), int(border))
+    cached = _QR_SVG_CACHE.get(key)
+    if cached is not None:
+        return cached
     qr = segno.make(url, error="m")
     buf = io.BytesIO()
     qr.save(buf, kind="svg", xmldecl=False, scale=scale, border=border, dark="#0f172a", light="#ffffff")
-    return buf.getvalue().decode("utf-8")
+    svg = buf.getvalue().decode("utf-8")
+    if len(_QR_SVG_CACHE) >= _MAX_QR_CACHE:
+        _QR_SVG_CACHE.clear()
+    _QR_SVG_CACHE[key] = svg
+    return svg
 
 
 def build_qr_tables_payload(

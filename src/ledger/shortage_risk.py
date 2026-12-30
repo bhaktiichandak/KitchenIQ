@@ -58,6 +58,7 @@ def compute_shortage_risk_and_actions(
         }
 
     if forecast_df is None:
+        from src.perf_cache import read_csv_cached
         src_dir = EXTENDED_SYNTH_DIR if mode == "synthetic" else EXTENDED_UPLOADED_DIR
         fc_path = src_dir / "live_forecast_today.csv"
         if not fc_path.exists():
@@ -69,21 +70,27 @@ def compute_shortage_risk_and_actions(
                 "actions_to_order": [],
                 "expiry_offers": {"stock_available": False, "offers": [], "expired_excluded_count": 0},
             }
-        forecast_df = read_csv_safe(fc_path)
+        forecast_df = read_csv_cached(fc_path)
 
+    from src.perf_cache import read_csv_cached
     balances = ledger.get_estimated_balances(outlet_id, as_of_date=today_d.isoformat())
     bal_map = {b["ingredient_id"]: b for b in balances}
 
-    ing_meta = read_csv_safe(config.SIMULATED_DATA_DIR / "ingredients.csv").set_index("ingredient_id").to_dict("index")
-    policy_df = read_csv_safe(config.SIMULATED_DATA_DIR / "policy_parameters.csv")
+    ing_meta = read_csv_cached(config.SIMULATED_DATA_DIR / "ingredients.csv").set_index("ingredient_id").to_dict("index")
+    policy_df = read_csv_cached(config.SIMULATED_DATA_DIR / "policy_parameters.csv")
     policy_map = {str(r.param_name): float(r.param_value) for r in policy_df.itertuples(index=False) if str(r.param_type) in ("float", "int")}
-    supplier_items = read_csv_safe(config.SIMULATED_DATA_DIR / "supplier_items.csv")
-    sup_master = read_csv_safe(config.SIMULATED_DATA_DIR / "suppliers.csv").set_index("supplier_id")["supplier_name"].to_dict()
-    recipes = read_csv_safe(config.RECIPES_CSV)
+    supplier_items = read_csv_cached(config.SIMULATED_DATA_DIR / "supplier_items.csv")
+    sup_master = read_csv_cached(config.SIMULATED_DATA_DIR / "suppliers.csv").set_index("supplier_id")["supplier_name"].to_dict()
+    recipes = read_csv_cached(config.RECIPES_CSV)
 
-    primary_si: dict[str, pd.Series] = {}
-    for iid, grp in supplier_items.loc[supplier_items["outlet_id"] == outlet_id].groupby("ingredient_id"):
-        primary_si[str(iid)] = grp.sort_values(["unit_price", "supplier_id"]).iloc[0]
+    primary_si: dict[str, dict[str, Any]] = {}
+    best_key: dict[str, tuple[float, str]] = {}
+    for row in supplier_items.loc[supplier_items["outlet_id"] == outlet_id].to_dict("records"):
+        iid = str(row["ingredient_id"])
+        k = (float(row["unit_price"]), str(row["supplier_id"]))
+        if iid not in best_key or k < best_key[iid]:
+            best_key[iid] = k
+            primary_si[iid] = row
 
     fc_o = forecast_df.loc[forecast_df["outlet_id"] == outlet_id].copy()
     fc_o["p50"] = fc_o["p50"].astype(float)
@@ -290,10 +297,7 @@ def compute_expiry_offers_from_df(
     forecast_df: pd.DataFrame,
     sqlite_path=None,
 ) -> dict[str, Any]:
-    """Run ``compute_expiry_offers`` directly over an in-memory ledger batches DataFrame."""
-    import tempfile
-    from pathlib import Path
-
+    """Run ``compute_expiry_offers`` directly over an in-memory ledger batches DataFrame (no temp CSV!)."""
     if batches_df.empty:
         return {
             "stock_available": False,
@@ -305,19 +309,12 @@ def compute_expiry_offers_from_df(
             "uplift_assumption_pct": 30.0,
             "setup_cost_inr": 250.0,
         }
-    keep_cols = [c for c in ("outlet_id", "ingredient_id", "available_qty", "expiry_date", "batch_id", "batch_label") if c in batches_df.columns]
-    with tempfile.NamedTemporaryFile("w", suffix=".csv", delete=False, encoding="utf-8") as tmp:
-        batches_df[keep_cols].to_csv(tmp, index=False)
-        tmp_path = Path(tmp.name)
-    try:
-        res = compute_expiry_offers(
-            outlet_id=outlet_id,
-            today=today,
-            stock_path=tmp_path,
-            forecast_df=forecast_df,
-            sqlite_path=sqlite_path,
-        )
-        res["stock_source"] = "shared_fefo_stock_ledger"
-        return res
-    finally:
-        tmp_path.unlink(missing_ok=True)
+    res = compute_expiry_offers(
+        outlet_id=outlet_id,
+        today=today,
+        stock_df=batches_df,
+        forecast_df=forecast_df,
+        sqlite_path=sqlite_path,
+    )
+    res["stock_source"] = "shared_fefo_stock_ledger"
+    return res

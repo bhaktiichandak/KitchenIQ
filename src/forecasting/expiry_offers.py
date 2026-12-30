@@ -21,7 +21,7 @@ STRICT ECONOMIC & GOVERNANCE RULES:
 from __future__ import annotations
 
 import sqlite3
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal
 
@@ -172,24 +172,24 @@ def record_offer_decision(
     }
 
 
-def _fefo_allocate_ingredient_leftovers(
-    batches_oi: pd.DataFrame,
+def _fefo_allocate_ingredient_leftovers_rows(
+    batch_rows: list[dict[str, Any]],
     daily_need_map: dict[str, float],
     today_d: date,
 ) -> list[dict[str, Any]]:
-    """Allocate daily p50 demand FEFO across unexpired batches so demand is never double-counted."""
-    valid = batches_oi.loc[batches_oi["days_left"] >= 0].sort_values("expiry_date_obj").copy()
-    if valid.empty:
+    """Fast plain-Python FEFO demand allocation across unexpired batch dicts."""
+    valid = [r for r in batch_rows if r["days_left"] >= 0]
+    if not valid:
         return []
+    valid.sort(key=lambda r: r["expiry_date_obj"])
 
-    rem_qtys = valid["available_qty"].astype(float).to_list()
-    exp_objs: list[date] = valid["expiry_date_obj"].to_list()
+    rem_qtys = [float(r["available_qty"]) for r in valid]
+    exp_objs = [r["expiry_date_obj"] for r in valid]
 
     # Walk forward day by day up to max expiry inside the 3-day window (0..3)
     for d_off in range(EXPIRY_WINDOW_DAYS + 1):
-        d_cur = pd.Timestamp(today_d) + pd.Timedelta(days=d_off)
-        d_str = d_cur.strftime("%Y-%m-%d")
-        d_cur_obj = d_cur.date()
+        d_cur_obj = today_d + timedelta(days=d_off)
+        d_str = d_cur_obj.isoformat()
         dem_left = float(daily_need_map.get(d_str, 0.0))
         if dem_left <= 0.0:
             continue
@@ -203,27 +203,39 @@ def _fefo_allocate_ingredient_leftovers(
             dem_left -= take
 
     out: list[dict[str, Any]] = []
-    for idx, row in enumerate(valid.itertuples(index=False)):
-        days_left = int(row.days_left)
+    for idx, row in enumerate(valid):
+        days_left = int(row["days_left"])
         if 0 <= days_left <= EXPIRY_WINDOW_DAYS and rem_qtys[idx] > 1e-6:
-            bid_val = getattr(row, "batch_id", None)
-            blabel_val = getattr(row, "batch_label", None)
+            bid_val = row.get("batch_id")
+            blabel_val = row.get("batch_label")
             bid_str = str(bid_val).strip() if bid_val is not None else ""
             batch_id_clean = int(bid_val) if bid_str.isdigit() else None
             batch_label_clean = (
                 str(blabel_val).strip()
                 if blabel_val is not None and str(blabel_val).strip() not in ("", "nan", "None")
-                else (bid_str if bid_str and bid_str not in ("nan", "None") else f"EXP-{str(row.expiry_date)}")
+                else (bid_str if bid_str and bid_str not in ("nan", "None") else f"EXP-{row['expiry_date']}")
             )
             out.append({
                 "batch_id": batch_id_clean,
                 "batch_label": batch_label_clean,
-                "expiry_date": str(row.expiry_date),
+                "expiry_date": str(row["expiry_date"]),
                 "days_left": days_left,
-                "opening_batch_qty": round(float(row.available_qty), 3),
+                "opening_batch_qty": round(float(row["available_qty"]), 3),
                 "leftover_qty": round(float(rem_qtys[idx]), 3),
             })
     return out
+
+
+def _fefo_allocate_ingredient_leftovers(
+    batches_oi: pd.DataFrame,
+    daily_need_map: dict[str, float],
+    today_d: date,
+) -> list[dict[str, Any]]:
+    """Allocate daily p50 demand FEFO across unexpired batches so demand is never double-counted."""
+    if batches_oi.empty:
+        return []
+    rows = batches_oi.to_dict("records")
+    return _fefo_allocate_ingredient_leftovers_rows(rows, daily_need_map, today_d)
 
 
 def compute_expiry_offers(
@@ -232,16 +244,19 @@ def compute_expiry_offers(
     mode: Literal["synthetic", "uploaded"] = "synthetic",
     today: date | None = None,
     stock_path: Path | None = None,
+    stock_df: pd.DataFrame | None = None,
     forecast_df: pd.DataFrame | None = None,
     sqlite_path: Path | None = None,
 ) -> dict[str, Any]:
-    """Compute FEFO-allocated Expiry Offers for one outlet from uploaded current stock."""
+    """Compute FEFO-allocated Expiry Offers for one outlet from uploaded current stock or in-memory DataFrame."""
     from src.orders import sales_progress
+    from src.perf_cache import read_csv_cached
     today_d = today if today is not None else sales_progress.today_local_date()
+    today_iso = today_d.isoformat()
     s_path = Path(stock_path) if stock_path is not None else UPLOADED_STOCK_CSV
     db_path = Path(sqlite_path) if sqlite_path is not None else (config.SIMULATED_DATA_DIR / "approvals_v3.sqlite")
 
-    if not s_path.exists():
+    if stock_df is None and not s_path.exists():
         return {
             "stock_available": False,
             "message": "No current stock uploaded — upload a current stock CSV to see Expiry Offers.",
@@ -253,8 +268,8 @@ def compute_expiry_offers(
             "setup_cost_inr": SETUP_COST_INR,
         }
 
-    # Check policy cap explicitly
-    pol_df = read_csv_safe(config.SIMULATED_DATA_DIR / "policy_parameters.csv")
+    # Check policy cap explicitly (cached CSV copy)
+    pol_df = read_csv_cached(config.SIMULATED_DATA_DIR / "policy_parameters.csv")
     pol_map = {str(r.param_name): str(r.param_value) for r in pol_df.itertuples(index=False)}
     max_cap_pct = float(pol_map.get("max_promo_discount_pct", 25.0))
     if FIXED_OFFER_DISCOUNT_PCT > max_cap_pct:
@@ -265,11 +280,27 @@ def compute_expiry_offers(
         fc_path = src_dir / "live_forecast_today.csv"
         if not fc_path.exists():
             raise FileNotFoundError(f"Missing live forecast CSV for mode='{mode}': {fc_path}")
-        forecast_df = read_csv_safe(fc_path)
+        forecast_df = read_csv_cached(fc_path)
 
-    stock_df = read_csv_safe(s_path)
-    st_o = stock_df.loc[stock_df["outlet_id"] == outlet_id].copy()
-    if st_o.empty:
+    raw_stock_df = stock_df if stock_df is not None else read_csv_safe(s_path)
+    # Extract this outlet's rows directly into plain Python dicts (avoids repeated pandas indexing!)
+    stock_records = raw_stock_df.to_dict("records") if not raw_stock_df.empty else []
+    st_rows: list[dict[str, Any]] = []
+    for r in stock_records:
+        if str(r.get("outlet_id", "")) != outlet_id:
+            continue
+        exp_raw = str(r.get("expiry_date", ""))[:10]
+        exp_obj = date.fromisoformat(exp_raw)
+        st_rows.append({
+            "ingredient_id": str(r.get("ingredient_id", "")),
+            "available_qty": float(r.get("available_qty", 0.0)),
+            "expiry_date": exp_raw,
+            "expiry_date_obj": exp_obj,
+            "days_left": (exp_obj - today_d).days,
+            "batch_id": r.get("batch_id"),
+            "batch_label": r.get("batch_label"),
+        })
+    if not st_rows:
         return {
             "stock_available": True,
             "message": f"No stock rows found for outlet {outlet_id}.",
@@ -281,60 +312,65 @@ def compute_expiry_offers(
             "setup_cost_inr": SETUP_COST_INR,
         }
 
-    st_o["available_qty"] = st_o["available_qty"].astype(float)
-    st_o["expiry_date_obj"] = pd.to_datetime(st_o["expiry_date"]).dt.date
-    st_o["days_left"] = st_o["expiry_date_obj"].apply(lambda d: (d - today_d).days)
-
-    ing_meta = read_csv_safe(config.SIMULATED_DATA_DIR / "ingredients.csv")
-    ing_info = ing_meta.set_index("ingredient_id").to_dict("index")
+    ing_meta = read_csv_cached(config.SIMULATED_DATA_DIR / "ingredients.csv")
+    ing_info = {str(r["ingredient_id"]): r for r in ing_meta.to_dict("records")}
 
     # Separate expired stock (STRICTLY EXCLUDED from offers & partner availability!)
-    expired_df = st_o.loc[st_o["days_left"] < 0]
-    expired_excluded = [
-        {
-            "ingredient_id": str(r.ingredient_id),
-            "ingredient_name": str(ing_info.get(str(r.ingredient_id), {}).get("ingredient_name", r.ingredient_id)),
-            "available_qty": round(float(r.available_qty), 3),
-            "unit": str(ing_info.get(str(r.ingredient_id), {}).get("unit", "")),
-            "expiry_date": str(r.expiry_date),
-            "days_overdue": abs(int(r.days_left)),
-        }
-        for r in expired_df.itertuples(index=False)
-    ]
+    expired_excluded: list[dict[str, Any]] = []
+    unexp_by_ing: dict[str, list[dict[str, Any]]] = {}
+    unexp_stock_map: dict[str, float] = {}
+    for r in st_rows:
+        iid = r["ingredient_id"]
+        if r["days_left"] < 0:
+            im = ing_info.get(iid, {})
+            expired_excluded.append({
+                "ingredient_id": iid,
+                "ingredient_name": str(im.get("ingredient_name", iid)),
+                "available_qty": round(r["available_qty"], 3),
+                "unit": str(im.get("unit", "")),
+                "expiry_date": r["expiry_date"],
+                "days_overdue": abs(int(r["days_left"])),
+            })
+        else:
+            unexp_by_ing.setdefault(iid, []).append(r)
+            unexp_stock_map[iid] = unexp_stock_map.get(iid, 0.0) + r["available_qty"]
 
-    unexpired_df = st_o.loc[st_o["days_left"] >= 0].copy()
-    # Total unexpired stock per ingredient (used for partner-ingredient checks!)
-    unexp_stock_map = unexpired_df.groupby("ingredient_id")["available_qty"].sum().to_dict()
+    recipes = read_csv_cached(config.RECIPES_CSV)
+    rec_by_menu_list: dict[str, list[tuple[str, float]]] = {}
+    rec_by_ing_list: dict[str, list[tuple[str, float]]] = {}
+    for r in recipes.itertuples(index=False):
+        mid = str(r.menu_item_id)
+        iid = str(r.ingredient_id)
+        qp = float(r.qty_per_serving)
+        rec_by_menu_list.setdefault(mid, []).append((iid, qp))
+        rec_by_ing_list.setdefault(iid, []).append((mid, qp))
 
-    recipes = read_csv_safe(config.RECIPES_CSV)
-    rec_by_menu = {str(m): grp for m, grp in recipes.groupby("menu_item_id")}
-    rec_by_ing = {str(i): grp for i, grp in recipes.groupby("ingredient_id")}
-
-    fc_o = forecast_df.loc[forecast_df["outlet_id"] == outlet_id].copy()
-    fc_o["p50"] = fc_o["p50"].astype(float)
-    fc_o["regular_price"] = fc_o["regular_price"].astype(float)
-
-    # Daily p50 ingredient demand map (ingredient_id -> date -> qty)
-    fc_ing = fc_o[["date", "menu_item_id", "p50"]].merge(
-        recipes[["menu_item_id", "ingredient_id", "qty_per_serving"]],
-        on="menu_item_id",
-        how="inner",
-    )
-    fc_ing["need"] = fc_ing["p50"] * fc_ing["qty_per_serving"].astype(float)
-    daily_ing_need = fc_ing.groupby(["ingredient_id", "date"])["need"].sum().to_dict()
+    # Pre-index forecast rows for this outlet once into plain Python tuples!
+    # fc_by_dish[mid] = sorted list of (date_str, p50, menu_item_name, regular_price)
+    fc_by_dish: dict[str, list[tuple[str, float, str, float]]] = {}
     ing_daily_nested: dict[str, dict[str, float]] = {}
-    for (iid, ds), val in daily_ing_need.items():
-        ing_daily_nested.setdefault(str(iid), {})[str(ds)] = float(val)
+    fc_o = forecast_df.loc[forecast_df["outlet_id"] == outlet_id]
+    for r in fc_o.itertuples(index=False):
+        mid = str(r.menu_item_id)
+        ds = str(r.date)
+        p50 = float(r.p50)
+        m_name = str(r.menu_item_name)
+        reg_price = float(r.regular_price)
+        fc_by_dish.setdefault(mid, []).append((ds, p50, m_name, reg_price))
+        for iid_r, qp_r in rec_by_menu_list.get(mid, ()):
+            dmap = ing_daily_nested.setdefault(iid_r, {})
+            dmap[ds] = dmap.get(ds, 0.0) + p50 * qp_r
+    for rows_m in fc_by_dish.values():
+        rows_m.sort(key=lambda x: x[0])
 
     decisions = _get_offer_decisions(db_path)
     labels = _get_offer_labels(db_path)
     disc_frac = FIXED_OFFER_DISCOUNT_PCT / 100.0
     offers: list[dict[str, Any]] = []
 
-    for iid in sorted(unexpired_df["ingredient_id"].astype(str).unique().tolist()):
-        batches_oi = unexpired_df.loc[unexpired_df["ingredient_id"] == iid]
-        leftover_batches = _fefo_allocate_ingredient_leftovers(
-            batches_oi, ing_daily_nested.get(iid, {}), today_d
+    for iid in sorted(unexp_by_ing.keys()):
+        leftover_batches = _fefo_allocate_ingredient_leftovers_rows(
+            unexp_by_ing[iid], ing_daily_nested.get(iid, {}), today_d
         )
         if not leftover_batches:
             continue
@@ -357,98 +393,90 @@ def compute_expiry_offers(
                 if lb["batch_label"] not in by_exp[ed]["batch_labels"]:
                     by_exp[ed]["batch_labels"].append(lb["batch_label"])
 
+        cand_recs = rec_by_ing_list.get(iid, ())
         for exp_date_str, lb in sorted(by_exp.items()):
             days_left = int(lb["days_left"])
             leftover_qty = float(lb["leftover_qty"])
             if leftover_qty <= 1e-6:
                 continue
 
-            # Candidate dishes using this ingredient
-            cand_recs = rec_by_ing.get(iid)
             best_eval: dict[str, Any] | None = None
             all_reasons: list[str] = []
 
-            if cand_recs is not None and not cand_recs.empty:
-                for cr in cand_recs.itertuples(index=False):
-                    mid = str(cr.menu_item_id)
-                    q_per = float(cr.qty_per_serving)
-                    if q_per <= 0.0:
-                        continue
-                    fc_m = fc_o.loc[
-                        (fc_o["menu_item_id"] == mid)
-                        & (fc_o["date"] >= today_d.isoformat())
-                        & (fc_o["date"] <= exp_date_str)
-                    ]
-                    if fc_m.empty:
-                        continue
-                    m_name = str(fc_m["menu_item_name"].iloc[0])
-                    reg_price = float(fc_m["regular_price"].iloc[0])
-                    normal_plates = float(fc_m["p50"].sum())
-                    plates_to_clear = leftover_qty / q_per
-                    uplift_cap = normal_plates * ASSUMED_UPLIFT_FRACTION
-                    extra_plates = min(plates_to_clear, uplift_cap)
-                    cleared_qty = extra_plates * q_per
-                    rem_leftover = max(0.0, leftover_qty - cleared_qty)
+            for mid, q_per in cand_recs:
+                if q_per <= 0.0:
+                    continue
+                dish_rows = fc_by_dish.get(mid)
+                if not dish_rows:
+                    continue
+                win_rows = [row for row in dish_rows if today_iso <= row[0] <= exp_date_str]
+                if not win_rows:
+                    continue
+                m_name = win_rows[0][2]
+                reg_price = win_rows[0][3]
+                normal_plates = sum(row[1] for row in win_rows)
+                win_dates = {row[0] for row in win_rows}
+                plates_to_clear = leftover_qty / q_per
+                uplift_cap = normal_plates * ASSUMED_UPLIFT_FRACTION
+                extra_plates = min(plates_to_clear, uplift_cap)
+                cleared_qty = extra_plates * q_per
+                rem_leftover = max(0.0, leftover_qty - cleared_qty)
 
-                    # Partner ingredients must cover normal forecast demand + extra plates (unexpired stock only!)
-                    dish_recipe = rec_by_menu[mid]
-                    other_ing_cost = 0.0
-                    partner_short: list[str] = []
-                    for rj in dish_recipe.itertuples(index=False):
-                        jid = str(rj.ingredient_id)
-                        if jid == iid:
-                            continue
-                        jq = float(rj.qty_per_serving)
-                        j_cost = float(ing_info.get(jid, {}).get("default_unit_cost", 0.0))
-                        other_ing_cost += jq * j_cost
-                        j_norm_need = sum(
-                            ing_daily_nested.get(jid, {}).get(d_s, 0.0)
-                            for d_s in fc_m["date"].astype(str).unique()
-                        )
-                        j_total_need = j_norm_need + extra_plates * jq
-                        j_stock = float(unexp_stock_map.get(jid, 0.0))
-                        if j_stock + 1e-6 < j_total_need:
-                            j_name = str(ing_info.get(jid, {}).get("ingredient_name", jid))
-                            partner_short.append(f"{j_name} (need {j_total_need:.2f}, stock {j_stock:.2f})")
+                # Partner ingredients must cover normal forecast demand + extra plates (unexpired stock only!)
+                other_ing_cost = 0.0
+                partner_short: list[str] = []
+                for jid, jq in rec_by_menu_list.get(mid, ()):
+                    if jid == iid:
+                        continue
+                    jm = ing_info.get(jid, {})
+                    j_cost = float(jm.get("default_unit_cost", 0.0))
+                    other_ing_cost += jq * j_cost
+                    j_daily = ing_daily_nested.get(jid, {})
+                    j_norm_need = sum(j_daily.get(d_s, 0.0) for d_s in win_dates)
+                    j_total_need = j_norm_need + extra_plates * jq
+                    j_stock = float(unexp_stock_map.get(jid, 0.0))
+                    if j_stock + 1e-6 < j_total_need:
+                        j_name = str(jm.get("ingredient_name", jid))
+                        partner_short.append(f"{j_name} (need {j_total_need:.2f}, stock {j_stock:.2f})")
 
-                    discount_amt = reg_price * disc_frac
-                    discounted_price = reg_price - discount_amt
-                    # Exact formula: extra_plates * (discounted_price - other_ing_cost) - normal_plates * discount_amt - setup_cost
-                    unit_margin_after_disc = discounted_price - other_ing_cost
-                    net_benefit = extra_plates * unit_margin_after_disc - normal_plates * discount_amt - SETUP_COST_INR
-                    if unit_margin_after_disc > 0.0 and normal_plates > 0.0:
-                        be_extra = (normal_plates * discount_amt + SETUP_COST_INR) / unit_margin_after_disc
-                        be_uplift_pct: float | None = round(100.0 * be_extra / normal_plates, 1)
-                    else:
-                        be_uplift_pct = None
-                    cleared_pct = round(100.0 * cleared_qty / leftover_qty, 1) if leftover_qty > 0.0 else 0.0
-                    feasible = (len(partner_short) == 0) and (extra_plates > 0.0) and (unit_margin_after_disc > 0.0)
-                    ev = {
-                        "menu_item_id": mid,
-                        "menu_item_name": m_name,
-                        "normal_plates": round(normal_plates, 2),
-                        "extra_plates_needed": round(extra_plates, 2),
-                        "plates_to_clear_all": round(plates_to_clear, 2),
-                        "uplift_cap_plates": round(uplift_cap, 2),
-                        "cleared_qty": round(cleared_qty, 3),
-                        "remaining_leftover_qty": round(rem_leftover, 3),
-                        "leftover_cleared_pct": cleared_pct,
-                        "breakeven_uplift_pct": be_uplift_pct,
-                        "low_clearance_warning": cleared_pct < 50.0,
-                        "regular_price_inr": round(reg_price, 2),
-                        "discounted_price_inr": round(discounted_price, 2),
-                        "discount_amt_per_plate_inr": round(discount_amt, 2),
-                        "other_ing_cost_per_plate_inr": round(other_ing_cost, 2),
-                        "estimated_rupees_saved_inr": round(net_benefit, 2),
-                        "feasible": feasible,
-                        "partner_short": partner_short,
-                    }
-                    if feasible and (best_eval is None or not best_eval["feasible"] or net_benefit > best_eval["estimated_rupees_saved_inr"]):
+                discount_amt = reg_price * disc_frac
+                discounted_price = reg_price - discount_amt
+                # Exact formula: extra_plates * (discounted_price - other_ing_cost) - normal_plates * discount_amt - setup_cost
+                unit_margin_after_disc = discounted_price - other_ing_cost
+                net_benefit = extra_plates * unit_margin_after_disc - normal_plates * discount_amt - SETUP_COST_INR
+                if unit_margin_after_disc > 0.0 and normal_plates > 0.0:
+                    be_extra = (normal_plates * discount_amt + SETUP_COST_INR) / unit_margin_after_disc
+                    be_uplift_pct: float | None = round(100.0 * be_extra / normal_plates, 1)
+                else:
+                    be_uplift_pct = None
+                cleared_pct = round(100.0 * cleared_qty / leftover_qty, 1) if leftover_qty > 0.0 else 0.0
+                feasible = (len(partner_short) == 0) and (extra_plates > 0.0) and (unit_margin_after_disc > 0.0)
+                ev = {
+                    "menu_item_id": mid,
+                    "menu_item_name": m_name,
+                    "normal_plates": round(normal_plates, 2),
+                    "extra_plates_needed": round(extra_plates, 2),
+                    "plates_to_clear_all": round(plates_to_clear, 2),
+                    "uplift_cap_plates": round(uplift_cap, 2),
+                    "cleared_qty": round(cleared_qty, 3),
+                    "remaining_leftover_qty": round(rem_leftover, 3),
+                    "leftover_cleared_pct": cleared_pct,
+                    "breakeven_uplift_pct": be_uplift_pct,
+                    "low_clearance_warning": cleared_pct < 50.0,
+                    "regular_price_inr": round(reg_price, 2),
+                    "discounted_price_inr": round(discounted_price, 2),
+                    "discount_amt_per_plate_inr": round(discount_amt, 2),
+                    "other_ing_cost_per_plate_inr": round(other_ing_cost, 2),
+                    "estimated_rupees_saved_inr": round(net_benefit, 2),
+                    "feasible": feasible,
+                    "partner_short": partner_short,
+                }
+                if feasible and (best_eval is None or not best_eval["feasible"] or net_benefit > best_eval["estimated_rupees_saved_inr"]):
+                    best_eval = ev
+                elif not feasible:
+                    all_reasons.append(f"{m_name}: partner short {', '.join(partner_short)}" if partner_short else f"{m_name}: margin/uplift non-positive")
+                    if best_eval is None:
                         best_eval = ev
-                    elif not feasible:
-                        all_reasons.append(f"{m_name}: partner short {', '.join(partner_short)}" if partner_short else f"{m_name}: margin/uplift non-positive")
-                        if best_eval is None:
-                            best_eval = ev
 
             offer_id = f"EXPOFF_{today_d.strftime('%Y%m%d')}_{outlet_id}_{iid}_{exp_date_str.replace('-', '')}"
             dec = decisions.get(offer_id)

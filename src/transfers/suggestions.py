@@ -88,9 +88,10 @@ def generate_transfer_suggestions(
     today_s = today_d.isoformat()
 
     if forecast_df is None:
+        from src.perf_cache import read_csv_cached
         src_dir = EXTENDED_SYNTH_DIR if mode == "synthetic" else EXTENDED_UPLOADED_DIR
         fc_path = src_dir / "live_forecast_today.csv"
-        fc_df = read_csv_safe(fc_path) if fc_path.exists() else pd.DataFrame()
+        fc_df = read_csv_cached(fc_path) if fc_path.exists() else pd.DataFrame()
     else:
         fc_df = forecast_df
 
@@ -100,6 +101,9 @@ def generate_transfer_suggestions(
     demand_map = compute_daily_p50_demand_by_outlet(fc_df)
     open_pairs = set(active_transfer_pairs or set())
 
+    # Cache has_stock_data once per outlet instead of hitting SQLite inside nested loops (483x -> 5x).
+    has_stock_map: dict[str, bool] = {oid: ledger.has_stock_data(oid) for oid in ALL_OUTLETS}
+
     # Gather usable stock & shortages per outlet
     usable_by_oi: dict[tuple[str, str], float] = {}
     batches_by_oi: dict[tuple[str, str], list[dict[str, Any]]] = {}
@@ -107,7 +111,7 @@ def generate_transfer_suggestions(
     near_expiry_donors: list[tuple[str, str, dict[str, Any]]] = []
 
     for oid in ALL_OUTLETS:
-        if not ledger.has_stock_data(oid):
+        if not has_stock_map.get(oid, False):
             continue
         bdf = ledger.get_batches_df(oid)
         for b in bdf.itertuples(index=False):
@@ -297,7 +301,7 @@ def generate_transfer_suggestions(
             continue
         candidates = []
         for from_oid in ALL_OUTLETS:
-            if from_oid == to_oid or not ledger.has_stock_data(from_oid):
+            if from_oid == to_oid or not has_stock_map.get(from_oid, False):
                 continue
             cand = _try_pair(from_oid=from_oid, to_oid=to_oid, iid=iid, target_qty=sh["need_qty"], trigger_type="shortage")
             if cand is not None:
@@ -313,7 +317,7 @@ def generate_transfer_suggestions(
     for from_oid, iid, b in sorted(near_expiry_donors, key=lambda x: (x[2]["days_left"], -x[2]["remaining_qty"])):
         meta = ing_meta[iid]
         for to_oid in ALL_OUTLETS:
-            if to_oid == from_oid or not ledger.has_stock_data(to_oid):
+            if to_oid == from_oid or not has_stock_map.get(to_oid, False):
                 continue
             if (to_oid, iid) in open_pairs or (to_oid, iid) in suggested_pairs:
                 continue
