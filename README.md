@@ -235,7 +235,7 @@ No admin rights or global installs are required. Run commands inside `<project-r
 python -m venv venv
 .\venv\Scripts\python.exe -m pip install -r requirements-stage6.txt
 
-# Automated test suite (196 tests: parity, anti-leakage, causality, ledger, batches, RBAC, stale-data banner, default-password LAN guard, emails, agentic PO email & grounding guard, PO qty edit, CSV import, insights, TreeSHAP Q&A, supplier RAG, Menu, QR deep links, printable table QRs, real_daily_sales exact-once & midnight TZ, today_local_date midnight & differing-machine-TZ, repo hygiene for DBs/.env/keys/registry, verifier sign enforcement, sales progress, customer ordering/notifications/GST billing/privacy, security hardening/CSRF/rate limits, intraday 1 & 1b, Phase 2 uncertainty, transfers & emergency transfers, Phase 4 monthly retraining & challengers + CRLF-safe model loader, Phase 5 promotions & posters, ML lifecycle, auth, API)
+# Automated test suite (197 tests: parity, anti-leakage, causality, ledger, batches, RBAC, stale-data banner, default-password LAN guard, emails, agentic PO email & grounding guard, PO qty edit, CSV import, insights, TreeSHAP Q&A, supplier RAG, Menu, QR deep links, printable table QRs, real_daily_sales exact-once & midnight TZ, today_local_date midnight & differing-machine-TZ, repo hygiene for DBs/.env/keys/registry, verifier sign enforcement, sales progress, customer ordering/notifications/GST billing/privacy, security hardening/CSRF/rate limits, intraday 1 & 1b, Phase 2 uncertainty, transfers & emergency transfers, Phase 4 monthly retraining & challengers + CRLF-safe model loader, Phase 5 promotions & posters, ML lifecycle, auth, API)
 .\venv\Scripts\python.exe -m pytest -q tests/
 ```
 
