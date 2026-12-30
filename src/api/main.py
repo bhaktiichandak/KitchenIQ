@@ -1145,6 +1145,15 @@ def create_app(
 
         bt_path = EXTENDED_SYNTH_DIR / "backtest_2026_metrics.json"
         backtest_2026 = _read_json(bt_path) if bt_path.exists() else None
+        if isinstance(backtest_2026, dict):
+            from src.uncertainty.confidence import CALIBRATED_ON_MODEL, CALIBRATION_RECHECK_NOTE, _read_active_model_version
+
+            backtest_2026 = {
+                **backtest_2026,
+                "calibrated_on_model": CALIBRATED_ON_MODEL,
+                "active_model_version": _read_active_model_version(),
+                "calibration_note": CALIBRATION_RECHECK_NOTE,
+            }
 
         return {
             "outlet_id": outlet_id,

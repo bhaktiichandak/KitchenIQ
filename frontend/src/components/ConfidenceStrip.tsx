@@ -58,6 +58,11 @@ export default function ConfidenceStrip({
         <span className="text-[11px] text-slate-500">
           {plan.wording}
         </span>
+        {plan.active_model_version && plan.calibrated_on_model && plan.active_model_version !== plan.calibrated_on_model && (
+          <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300">
+            Calibrated on {plan.calibrated_on_model}; active is {plan.active_model_version} — recheck after model change
+          </span>
+        )}
         {plan.live_drift_overlay && (
           <span
             className="text-[10px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200 cursor-help"

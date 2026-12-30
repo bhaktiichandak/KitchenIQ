@@ -64,6 +64,23 @@ export default function ModelAccuracyPage({
           Compares our sales forecast against a simple &ldquo;same day last week&rdquo; guess across{" "}
           {bt.n_origins} weekly test dates ({bt.first_origin} to {bt.last_origin}).
         </p>
+        <div
+          className={`inline-flex flex-wrap items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs ${
+            bt.active_model_version && bt.calibrated_on_model && bt.active_model_version !== bt.calibrated_on_model
+              ? "bg-amber-50 border-amber-300 text-amber-950"
+              : "bg-slate-50 border-slate-200 text-slate-700"
+          }`}
+        >
+          <span>
+            {bt.calibration_note ??
+              `Calibrated on model ${bt.calibrated_on_model ?? "v0_optimized_baseline"}; recheck after a model change.`}
+          </span>
+          {bt.active_model_version && bt.calibrated_on_model && bt.active_model_version !== bt.calibrated_on_model && (
+            <strong className="font-semibold">
+              (Active model is now {bt.active_model_version} — metrics above are stale until re-evaluated.)
+            </strong>
+          )}
+        </div>
       </header>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

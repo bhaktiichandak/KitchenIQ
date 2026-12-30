@@ -230,3 +230,28 @@ def test_load_model_version_tolerates_crlf_line_endings(tmp_path: Path) -> None:
     for key in ("point", "p10", "p50", "p90"):
         assert crlf_boosters[key].num_trees() == orig_boosters[key].num_trees()
         assert crlf_boosters[key].model_to_string() == orig_boosters[key].model_to_string()
+
+
+def test_calibration_note_present_on_confidence_and_model_accuracy(tmp_path: Path) -> None:
+    """Model Accuracy and confidence hover must show which model calibrated them."""
+    from src.uncertainty.confidence import CALIBRATED_ON_MODEL, CALIBRATION_RECHECK_NOTE, get_live_confidence_bundle
+
+    conf = get_live_confidence_bundle(outlet_id="OUT01", mode="synthetic")
+    assert conf["calibrated_on_model"] == CALIBRATED_ON_MODEL
+    assert CALIBRATION_RECHECK_NOTE in conf["outlet_rule_explanation"]
+
+    app = create_app(
+        sqlite_path=tmp_path / "approvals.sqlite",
+        ledger_db_path=tmp_path / "ledger.sqlite",
+        auth_db_path=tmp_path / "auth.sqlite",
+        orders_db_path=tmp_path / "orders.sqlite",
+        intraday_db_path=tmp_path / "intraday.sqlite",
+        promotions_db_path=tmp_path / "promotions.sqlite",
+    )
+    owner = TestClient(app)
+    create_user_and_login(owner, app.state.auth_store, username="p4_cal_own", role="owner")
+    res = owner.get("/api/cafe/live?outlet_id=OUT01&mode=synthetic")
+    assert res.status_code == 200
+    bt = res.json()["backtest_2026"]
+    assert bt["calibrated_on_model"] == CALIBRATED_ON_MODEL
+    assert CALIBRATION_RECHECK_NOTE == bt["calibration_note"]

@@ -596,6 +596,11 @@ export default function TownDashboardPage({
             )}
 
             <p className="text-[10px] text-slate-400">{lifecycle.note}</p>
+            <p className="text-[10px] text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1">
+              <strong>Demo circularity note:</strong> The <code>--demo-synthetic</code> comparison trains and validates on a synthetic
+              continuation produced by an approximation fitted from the same 2024–2025 data, so a challenger winning there is expected
+              and is <strong>not</strong> evidence of real improvement.
+            </p>
 
             {showRetrainModal && (
               <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 space-y-2 text-xs text-amber-950">
@@ -610,7 +615,10 @@ export default function TownDashboardPage({
                     checked={retrainDemoMode}
                     onChange={(e) => setRetrainDemoMode(e.target.checked)}
                   />
-                  <span>Include synthetic continuation (<strong>demonstration only, not evidence</strong>)</span>
+                  <span>
+                    Include synthetic continuation (<strong>demonstration only, not evidence</strong> — trained/validated on an
+                    approximation fitted from the same 2024–2025 data)
+                  </span>
                 </label>
                 <div className="flex gap-2">
                   <Button

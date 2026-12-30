@@ -26,6 +26,25 @@ from src.uncertainty.config import DEFAULT_UNCERTAINTY_CONFIG, UncertaintyConfig
 CONFIDENCE_WORDING = (
     "Reflects the forecast range width and recent error — not a guarantee that the forecast is right."
 )
+CALIBRATED_ON_MODEL = "v0_optimized_baseline"
+CALIBRATION_RECHECK_NOTE = (
+    f"Calibrated on model {CALIBRATED_ON_MODEL}; recheck after a model change."
+)
+
+
+def _read_active_model_version() -> str | None:
+    """Read-only lookup of the active registry version id (never mutates)."""
+    import json
+
+    ptr = config.PROJECT_ROOT / "models" / "registry" / "active.json"
+    if not ptr.exists():
+        return None
+    try:
+        data = json.loads(ptr.read_text(encoding="utf-8"))
+        val = data.get("active_version")
+        return str(val) if val else None
+    except Exception:
+        return None
 
 _LIVE_CONF_CACHE: dict[tuple[Any, ...], dict[str, Any]] = {}
 
@@ -56,7 +75,7 @@ def score_confidence_label(
     rule_text = (
         f"{label.upper()} confidence (score {score:.2f}; high ≤ {cfg.high_max_score:.2f}, low ≥ {cfg.low_min_score:.2f}). "
         f"Range width (P90−P10)/P50 = {rel_width:.2f}; recent 28d WAPE = {rw_used:.1f}%. "
-        f"{CONFIDENCE_WORDING}"
+        f"{CONFIDENCE_WORDING} {CALIBRATION_RECHECK_NOTE}"
     )
     return {
         "confidence": label,
@@ -118,10 +137,12 @@ def get_live_confidence_bundle(
     fc_path = (EXTENDED_SYNTH_DIR if mode == "synthetic" else config.DATA_DIR / "extended" / "uploaded") / "live_forecast_today.csv"
     bt_path = config.PROJECT_ROOT / cfg.eval_csv_relpath
     drift_path = config.PROJECT_ROOT / "reports" / "ml_lifecycle" / "drift_status.json"
-    cache_key = (oid, mode, _file_sig((fc_path, bt_path, drift_path)))
+    active_ptr_path = config.PROJECT_ROOT / "models" / "registry" / "active.json"
+    cache_key = (oid, mode, _file_sig((fc_path, bt_path, drift_path, active_ptr_path)))
     cached = _LIVE_CONF_CACHE.get(cache_key)
     if cached is not None:
         return copy.deepcopy(cached)
+    active_model_version = _read_active_model_version()
 
     # Read live drift status ONLY as an explicitly unevaluated overlay note (never affects label!)
     live_drift_overlay = None
@@ -141,11 +162,14 @@ def get_live_confidence_bundle(
             "available": False,
             "outlet_id": oid,
             "wording": CONFIDENCE_WORDING,
+            "calibrated_on_model": CALIBRATED_ON_MODEL,
+            "active_model_version": active_model_version,
+            "calibration_note": CALIBRATION_RECHECK_NOTE,
             "live_drift_overlay": live_drift_overlay,
             "by_dish": {},
             "summary_counts": {"high": 0, "medium": 0, "low": 0},
             "outlet_label": "medium",
-            "outlet_rule_explanation": CONFIDENCE_WORDING,
+            "outlet_rule_explanation": f"{CONFIDENCE_WORDING} {CALIBRATION_RECHECK_NOTE}",
         }
         _LIVE_CONF_CACHE[cache_key] = copy.deepcopy(out)
         return out
@@ -158,11 +182,14 @@ def get_live_confidence_bundle(
             "available": False,
             "outlet_id": oid,
             "wording": CONFIDENCE_WORDING,
+            "calibrated_on_model": CALIBRATED_ON_MODEL,
+            "active_model_version": active_model_version,
+            "calibration_note": CALIBRATION_RECHECK_NOTE,
             "live_drift_overlay": live_drift_overlay,
             "by_dish": {},
             "summary_counts": {"high": 0, "medium": 0, "low": 0},
             "outlet_label": "medium",
-            "outlet_rule_explanation": CONFIDENCE_WORDING,
+            "outlet_rule_explanation": f"{CONFIDENCE_WORDING} {CALIBRATION_RECHECK_NOTE}",
         }
         _LIVE_CONF_CACHE[cache_key] = copy.deepcopy(out)
         return out
@@ -205,6 +232,9 @@ def get_live_confidence_bundle(
         "outlet_id": oid,
         "forecast_date": first_date,
         "wording": CONFIDENCE_WORDING,
+        "calibrated_on_model": CALIBRATED_ON_MODEL,
+        "active_model_version": active_model_version,
+        "calibration_note": CALIBRATION_RECHECK_NOTE,
         "cutoffs": {
             "med_rel_width": cfg.med_rel_width,
             "med_recent_wape_pct": cfg.med_recent_wape_pct,

@@ -411,6 +411,9 @@ export interface CafeLiveResponse {
     lightgbm_p50: { MAE: number; WAPE_pct: number; bias_pred_minus_act: number; p10_p90_coverage_pct: number };
     same_weekday_last_week_lag7: { MAE: number; WAPE_pct: number; bias_pred_minus_act: number };
     winner_by_wape: string;
+    calibrated_on_model?: string;
+    active_model_version?: string | null;
+    calibration_note?: string;
   } | null;
 }
 
@@ -2223,6 +2226,9 @@ export interface UncertaintyPlanResponse {
   outlet_id: string;
   forecast_date?: string;
   wording: string;
+  calibrated_on_model?: string;
+  active_model_version?: string | null;
+  calibration_note?: string;
   outlet_label: "high" | "medium" | "low";
   outlet_score?: number;
   outlet_rule_explanation: string;
