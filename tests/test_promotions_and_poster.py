@@ -193,3 +193,30 @@ def test_promotion_calendar_crud_rbac_csv_and_honest_uplift(tmp_path: Path, froz
 
     assert mgr1.delete(f"/api/promotions/calendar/{promo_id}").status_code == 200
     assert mgr1.get("/api/promotions/calendar?outlet_id=OUT01").json()["items"] == []
+
+
+def test_tagline_and_dish_name_are_html_escaped_in_svg() -> None:
+    """Injection characters in tagline or dish name must be escaped before entering SVG XML."""
+    import xml.etree.ElementTree as ET
+
+    evil_tagline = "<script>alert('xss')</script> & fresh!"
+    evil_dish = 'Paneer <img src=x> & "Bowl"'
+    svg = render_poster_svg(
+        outlet_name="Main <Cafe> & Co",
+        dish_name=evil_dish,
+        customer_label="Today's Special",
+        regular_price_inr=200.0,
+        discounted_price_inr=170.0,
+        discount_pct=15.0,
+        valid_until="2026-12-31",
+        template_style="cafe_warm",
+        tagline=evil_tagline,
+        qr_url="http://127.0.0.1:5173/menu/OUT01/walk-in",
+    )
+    assert "<script" not in svg.lower()
+    assert "<img" not in svg.lower()
+    assert "&lt;script&gt;" in svg
+    assert "&lt;img" in svg
+    assert "&amp;" in svg
+    ET.fromstring(svg)  # strictly valid XML with zero injected elements
+    assert BANNED_WORDS_RE.search(svg) is None

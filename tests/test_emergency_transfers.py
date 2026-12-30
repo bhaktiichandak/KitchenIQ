@@ -362,3 +362,174 @@ def test_reassigned_previous_donor_gets_409_and_cannot_double_dispatch(tmp_path:
     assert clients[first_donor].post(f"/api/transfers/{tid}/dispatch", json={"reason": "dup"}).status_code == 409
     assert clients[second_donor].post(f"/api/transfers/{tid}/dispatch", json={"reason": "dup"}).status_code == 409
 
+
+def test_policy_limits_cannot_be_overridden_in_emergency(tmp_path: Path, monkeypatch) -> None:
+    """Only the worth-it gate may be overridden; cold-chain, expiry buffer, donor cover & max share stay hard-enforced."""
+    from src.transfers import emergency as em
+    from src.transfers.policy import compute_daily_p50_demand_by_outlet, load_transfer_policy, load_transfer_routes
+
+    today_d = date(2026, 12, 29)
+    ledger = StockLedger(tmp_path / "ledger.sqlite")
+    policy = load_transfer_policy()
+    base_routes = load_transfer_routes()
+
+    # 1. Cold-chain blocked route (ING017 requires cold chain) -> rejected even WITH override_reason
+    no_cold_routes = {
+        k: TransferRoute(
+            from_outlet_id=v.from_outlet_id,
+            to_outlet_id=v.to_outlet_id,
+            distance_km=v.distance_km,
+            lead_time_days=v.lead_time_days,
+            fixed_cost=v.fixed_cost,
+            cost_per_unit=v.cost_per_unit,
+            cold_chain_allowed=False,
+            is_synthetic=v.is_synthetic,
+        )
+        for k, v in base_routes.items()
+    }
+    monkeypatch.setattr(em, "load_transfer_routes", lambda: no_cold_routes)
+    _seed_donor_stock(ledger, "OUT02", "ING017", 400.0, today_d, days_valid=12)
+    tstore = TransferStore(ledger=ledger)
+    try:
+        create_emergency_request(
+            transfer_store=tstore,
+            to_outlet_id="OUT04",
+            ingredient_id="ING017",
+            requested_qty=5.0,
+            gross_shortage_qty=20.0,
+            override_reason="imminent rush",
+            actor="own",
+            actor_role="owner",
+            actor_outlets=["OUT04"],
+            today=today_d,
+        )
+        raise AssertionError("Expected cold-chain block even with override_reason")
+    except TransferConflictError:
+        pass
+
+    # Restore real routes for remaining hard-limit checks
+    monkeypatch.setattr(em, "load_transfer_routes", lambda: base_routes)
+
+    # 2. Expiry buffer (expires tomorrow < arrival + expiry_buffer_days) -> rejected even WITH override_reason
+    ledger_exp = StockLedger(tmp_path / "ledger_exp.sqlite")
+    _seed_donor_stock(ledger_exp, "OUT02", "ING017", 400.0, today_d, days_valid=1)
+    tstore_exp = TransferStore(ledger=ledger_exp)
+    try:
+        create_emergency_request(
+            transfer_store=tstore_exp,
+            to_outlet_id="OUT04",
+            ingredient_id="ING017",
+            requested_qty=5.0,
+            gross_shortage_qty=20.0,
+            override_reason="imminent rush",
+            actor="own",
+            actor_role="owner",
+            actor_outlets=["OUT04"],
+            today=today_d,
+        )
+        raise AssertionError("Expected expiry-buffer block even with override_reason")
+    except TransferConflictError:
+        pass
+
+    # 3. Donor safety stock (min_donor_cover_days) -> rejected when stock <= donor_keep even WITH override_reason
+    ledger_cov = StockLedger(tmp_path / "ledger_cov.sqlite")
+    _seed_donor_stock(ledger_cov, "OUT02", "ING017", 0.5, today_d, days_valid=12)
+    tstore_cov = TransferStore(ledger=ledger_cov)
+    try:
+        create_emergency_request(
+            transfer_store=tstore_cov,
+            to_outlet_id="OUT04",
+            ingredient_id="ING017",
+            requested_qty=0.4,
+            gross_shortage_qty=20.0,
+            override_reason="imminent rush",
+            actor="own",
+            actor_role="owner",
+            actor_outlets=["OUT04"],
+            today=today_d,
+        )
+        raise AssertionError("Expected donor safety-stock block even with override_reason")
+    except TransferConflictError:
+        pass
+
+    # 4. max_transfer_share_of_surplus -> requested qty above allowed share is strictly capped, never overridden
+    ledger_cap = StockLedger(tmp_path / "ledger_cap.sqlite")
+    _seed_donor_stock(ledger_cap, "OUT02", "ING017", 400.0, today_d, days_valid=12)
+    tstore_cap = TransferStore(ledger=ledger_cap)
+    rank = em.rank_emergency_donors(
+        ledger=ledger_cap,
+        to_outlet_id="OUT04",
+        ingredient_id="ING017",
+        requested_qty=500.0,
+        gross_shortage_qty=500.0,
+        today=today_d,
+    )
+    donor_info = rank["ranked_donors"][0]
+    expected_cap = donor_info["max_transferable_qty"]
+    assert expected_cap < donor_info["available_qty"] - donor_info["donor_keep_qty"]
+    rec = create_emergency_request(
+        transfer_store=tstore_cap,
+        to_outlet_id="OUT04",
+        ingredient_id="ING017",
+        requested_qty=expected_cap + 50.0,  # tries to exceed max_transfer_share_of_surplus
+        gross_shortage_qty=500.0,
+        override_reason="imminent rush",
+        actor="own",
+        actor_role="owner",
+        actor_outlets=["OUT04"],
+        today=today_d,
+    )
+    assert rec["requested_qty"] <= expected_cap + 1e-3
+    assert rec["requested_qty"] < expected_cap + 50.0
+
+
+def test_single_timeout_produces_exactly_one_escalation_under_two_instances(tmp_path: Path) -> None:
+    """Two concurrent escalation workers sharing SQLite must produce EXACTLY ONE escalation for one timeout."""
+    import sqlite3
+    import threading
+
+    ledger = StockLedger(tmp_path / "ledger.sqlite")
+    tstore_a = TransferStore(ledger=ledger)
+    tstore_b = TransferStore(ledger=StockLedger(tmp_path / "ledger.sqlite"))
+    t0 = datetime(2026, 12, 29, 10, 0, tzinfo=timezone.utc)
+    today_d = t0.date()
+    _seed_donor_stock(ledger, "OUT02", "ING017", 400.0, today_d)
+    _seed_donor_stock(ledger, "OUT03", "ING017", 400.0, today_d)
+    _seed_donor_stock(ledger, "OUT01", "ING017", 1.0, today_d)
+
+    rec = create_emergency_request(
+        transfer_store=tstore_a,
+        to_outlet_id="OUT01",
+        ingredient_id="ING017",
+        requested_qty=4.0,
+        gross_shortage_qty=20.0,
+        actor="own",
+        actor_role="owner",
+        actor_outlets=["OUT01"],
+        timeout_minutes=DEFAULT_URGENT_TIMEOUT_MINUTES,
+        now_utc=t0,
+        today=today_d,
+    )
+    tid = rec["transfer_id"]
+    barrier = threading.Barrier(2)
+    results: list[list[dict]] = [[], []]
+
+    def _worker(idx: int, store: TransferStore) -> None:
+        barrier.wait()
+        results[idx] = check_and_escalate_overdue_urgent_requests(store, now_utc=t0 + timedelta(minutes=31))
+
+    ta = threading.Thread(target=_worker, args=(0, tstore_a))
+    tb = threading.Thread(target=_worker, args=(1, tstore_b))
+    ta.start()
+    tb.start()
+    ta.join()
+    tb.join()
+
+    # Follow-up tick at +32 min must also emit 0 duplicates
+    extra = check_and_escalate_overdue_urgent_requests(tstore_a, now_utc=t0 + timedelta(minutes=32))
+    assert len(results[0]) + len(results[1]) == 1
+    assert extra == []
+    with sqlite3.connect(tstore_a.sqlite_path) as conn:
+        n_esc = conn.execute("SELECT COUNT(*) FROM emergency_escalations WHERE transfer_id = ?", (tid,)).fetchone()[0]
+    assert int(n_esc) == 1
+

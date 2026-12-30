@@ -339,3 +339,50 @@ def test_api_rbac_demo_reason_log_and_assistant_tool(tmp_path: Path) -> None:
     cl = mgr_o1.post("/api/intraday/demo/clear", json={"outlet_id": "OUT01"})
     assert cl.status_code == 200
     assert cl.json()["deleted_rows"] > 0
+
+
+def test_intraday_get_opt_out_and_explicit_log_outlier_route(tmp_path: Path) -> None:
+    """GET with log_if_outlier=false never writes; POST /api/intraday/replan/log-outlier logs with RBAC."""
+    app = create_app(
+        sqlite_path=tmp_path / "approvals.sqlite",
+        ledger_db_path=tmp_path / "ledger.sqlite",
+        auth_db_path=tmp_path / "auth.sqlite",
+        orders_db_path=tmp_path / "orders.sqlite",
+        intraday_db_path=tmp_path / "intraday.sqlite",
+    )
+    store = app.state.auth_store
+    anon = TestClient(app)
+    owner = TestClient(app)
+    net_mgr = TestClient(app)
+    mgr_o1 = TestClient(app)
+    mgr_o2 = TestClient(app)
+    staff_o1 = TestClient(app)
+    create_user_and_login(owner, store, username="io_own", role="owner")
+    create_user_and_login(net_mgr, store, username="io_net", role="network_manager")
+    create_user_and_login(mgr_o1, store, username="io_mgr1", role="manager", outlets=["OUT01"])
+    create_user_and_login(mgr_o2, store, username="io_mgr2", role="manager", outlets=["OUT02"])
+    create_user_and_login(staff_o1, store, username="io_stf1", role="staff", outlets=["OUT01"])
+
+    assert owner.post(
+        "/api/intraday/demo/seed",
+        json={"outlet_id": "OUT01", "scenario": "busy_day", "through_hour": 17, "confirm": True},
+    ).status_code == 200
+
+    # Side-effect-free GET must detect the outlier WITHOUT writing to intraday_anomaly_logs
+    rep = mgr_o1.get("/api/intraday/replan?outlet_id=OUT01&source=demo&log_if_outlier=false")
+    assert rep.status_code == 200
+    assert rep.json()["is_outlier"] is True
+    assert mgr_o1.get("/api/intraday/anomalies?outlet_id=OUT01").json()["anomalies"] == []
+
+    # RBAC on explicit POST logging route
+    body = {"outlet_id": "OUT01", "mode": "synthetic", "source": "demo"}
+    assert anon.post("/api/intraday/replan/log-outlier", json=body).status_code == 401
+    assert staff_o1.post("/api/intraday/replan/log-outlier", json=body).status_code == 403
+    assert net_mgr.post("/api/intraday/replan/log-outlier", json=body).status_code == 403
+    assert mgr_o2.post("/api/intraday/replan/log-outlier", json=body).status_code == 403
+
+    pl = mgr_o1.post("/api/intraday/replan/log-outlier", json=body)
+    assert pl.status_code == 200
+    assert pl.json()["is_outlier"] is True
+    anoms = mgr_o1.get("/api/intraday/anomalies?outlet_id=OUT01").json()["anomalies"]
+    assert len(anoms) == 1

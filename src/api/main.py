@@ -308,6 +308,13 @@ class CustomerOrderBillRequest(BaseModel):
 
 class MarkNotificationsReadRequest(BaseModel):
     model_config = {"extra": "forbid"}
+
+
+class IntradayLogOutlierRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    outlet_id: str = Field(..., min_length=1, max_length=20)
+    mode: Literal["synthetic", "uploaded"] = "synthetic"
+    source: Literal["real", "demo"] = "real"
     outlet_id: str = Field(..., min_length=1, max_length=20)
     notif_id: int | None = None
 
@@ -2623,6 +2630,13 @@ def create_app(
         outlet_id: str = "OUT01",
         mode: Literal["synthetic", "uploaded"] = "synthetic",
         source: Literal["real", "demo"] = "real",
+        log_if_outlier: bool = Query(
+            default=True,
+            description=(
+                "Legacy default True preserves tests/test_intraday_replan.py:291-300. "
+                "New callers should pass log_if_outlier=false and call POST /api/intraday/replan/log-outlier."
+            ),
+        ),
         user: AuthUser = Depends(get_current_user),
     ) -> dict[str, Any]:
         from datetime import datetime, timezone
@@ -2649,6 +2663,7 @@ def create_app(
             oid,
             mode,
             source,
+            bool(log_if_outlier),
             now_local.date().isoformat(),
             now_local.hour,
             ver,
@@ -2675,13 +2690,14 @@ def create_app(
             mode=mode,
             source=source,
             approvals_db_path=db_path,
-            log_if_outlier=True,
+            log_if_outlier=bool(log_if_outlier),
         )
         # Recompute signature post-call so anomaly log write doesn't cause a wasted miss next call
         post_key = (
             oid,
             mode,
             source,
+            bool(log_if_outlier),
             now_local.date().isoformat(),
             now_local.hour,
             ver,
@@ -2699,6 +2715,34 @@ def create_app(
             cache.clear()
         cache[post_key] = result
         return result
+
+    @app.post("/api/intraday/replan/log-outlier")
+    def post_intraday_log_outlier(
+        body: IntradayLogOutlierRequest,
+        user: AuthUser = Depends(require_roles("owner", "manager")),
+    ) -> dict[str, Any]:
+        """Explicit state-changing route for logging an active intraday outlier (replaces legacy GET side effect)."""
+        _check_outlet(user, body.outlet_id)
+        oid = body.outlet_id.strip().upper()
+        result = compute_intraday_replan(
+            outlet_id=oid,
+            order_store=order_store,
+            intraday_store=intraday_store,
+            ledger=ledger,
+            transfer_store=transfer_store,
+            mode=body.mode,
+            source=body.source,
+            approvals_db_path=db_path,
+            log_if_outlier=True,
+        )
+        app.state._intraday_cache_version = int(getattr(app.state, "_intraday_cache_version", 0)) + 1
+        return {
+            "outlet_id": oid,
+            "is_outlier": bool(result.get("is_outlier")),
+            "outlier_direction": result.get("outlier_direction"),
+            "logged_anomaly_id": result.get("logged_anomaly_id"),
+            "legacy_get_note": "New callers should use GET /api/intraday/replan?log_if_outlier=false + this POST route.",
+        }
 
     @app.get("/api/intraday/noon-eval")
     def get_intraday_noon_eval(
